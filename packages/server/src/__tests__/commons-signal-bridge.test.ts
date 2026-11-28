@@ -114,6 +114,17 @@ describe('signal cards', () => {
     for (const card of cards) { expect(card.evidence_refs).toHaveLength(2); expect(card.evidence_refs.every((ref) => resolveRef(db, ref))).toBe(true); }
     expect(cards.find((c) => c.source === 'loop')!.failure_signature).toBe('test-gap||test_failure');
   });
+  it('gym and synthetic runs, gym skill outcomes and broadcast addresses are not platform signals', () => {
+    db.prepare("INSERT INTO loop_runs (id, loop_name, mode, status, created_at, updated_at) VALUES ('gym-run', 'evolution-gym', 'closed', 'failed', ?, ?), ('cv-run', 'cv-001', 'closed', 'failed', ?, ?)").run(iso(), iso(), iso(), iso());
+    db.prepare("INSERT INTO loop_runs (id, loop_name, mode, status, metadata, created_at, updated_at) VALUES ('syn-run', 'repo-maintenance-loop', 'closed', 'failed', ?, ?, ?)").run(JSON.stringify({ synthetic: true }), iso(), iso());
+    for (const [n, runId] of ['gym-run', 'gym-run', 'cv-run', 'cv-run', 'syn-run', 'syn-run'].entries()) {
+      lease(`noise-${n}`, runId, { metadata: { failure: { stage: 'maker', stderr_class: 'oom' } } });
+      db.prepare("INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at) VALUES (?, 'failure_cause', 'loop_run', ?, 'h', 'shadow', 'yes', 'cause=infra conf=0.9', ?)").run(`jn-${n}`, runId, iso());
+      db.prepare("INSERT INTO skill_outcomes (id, skill_id, success, domain, created_at) VALUES (?, 'loop-maker:gym:atomic', 0, 'gym', ?)").run(`gym-${n}`, iso());
+      db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, status, payload_json, timestamp) VALUES (?, 'djimitflo:evidence-room', 'commons', 'question', 'expired', ?, ?)").run(`bc-${n}`, JSON.stringify({ action: 'social.question' }), iso());
+    }
+    expect(collectSignals(db)).toEqual([]);
+  });
   it('invalid evidence is not evidence: unknown prefixes and missing rows do not resolve, and a card whose records are gone is not discussed', () => {
     failedLeases(2);
     expect(resolveRef(db, 'lease:l0')).toBe(true);
