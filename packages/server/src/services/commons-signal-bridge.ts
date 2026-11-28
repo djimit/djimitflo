@@ -6,6 +6,7 @@ import { runReceipt, staleRunningMs, type ExecutionReceipt } from './execution-r
 import { MemoryCandidateService } from './memory-candidate-service';
 import { guardTick, markRun, noteScheduler } from './scheduler-registry';
 import { redactSecrets } from './secret-patterns';
+import { syntheticRunSql } from './synthetic-runs';
 
 /**
  * Commons signal-to-goal bridge. COMMONS_SIGNAL_BRIDGE_MODE = off (default) | shadow | on.
@@ -61,6 +62,13 @@ const token = (v: unknown, max = 60): string => redactSecrets(String(v ?? 'unkno
 const ms = (t: string) => Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
 const rows = <T>(db: Database, sql: string, ...args: unknown[]): T[] => { try { return db.prepare(sql).all(...args) as T[]; } catch { return []; } }; // a table missing on this schema is no signal, not an error
 
+/**
+ * Work whose failures are not a platform signal (first prod shadow tick, 2026-11-28: the largest card was 198 failed
+ * `loop-maker:gym:atomic` outcomes at 46 % success — a training gym is supposed to fail often): gym and experiment runs
+ * (genome-apply.ts GYM_LOOPS) and synthetic PR-review bookkeeping runs (synthetic-runs.ts).
+ */
+const signalRunSql = (alias: string): string => `(${alias}.loop_name NOT IN ('evolution-gym', 'tg-001', 'pl-001') AND ${alias}.loop_name NOT LIKE 'cv-%' AND NOT ${syntheticRunSql(alias)})`;
+
 export type SignalSource = 'trace' | 'loop' | 'skill' | 'memory' | 'project_room' | 'commons';
 export type SignalDisposition = 'card' | 'insufficient_evidence' | 'operator_only';
 export interface SignalCard {
@@ -91,18 +99,19 @@ export function collectSignals(db: Database, now = Date.now()): SignalCard[] {
   const hits: Hit[] = [];
   // traces: how leases failed (lease-failure.ts writes one structured `failure` on every failed lease). Timestamps are ISO or
   // SQLite datetime text depending on the writer, so every window compares datetime() to datetime().
-  for (const r of rows<{ id: string; role: string; runtime: string; metadata: string; updated_at: string }>(db, "SELECT id, role, runtime, metadata, updated_at FROM worker_leases WHERE status = 'failed' AND datetime(updated_at) >= datetime(?) ORDER BY updated_at DESC LIMIT 500", since)) {
+  for (const r of rows<{ id: string; role: string; runtime: string; metadata: string; updated_at: string }>(db, `SELECT id, role, runtime, metadata, updated_at FROM worker_leases WHERE status = 'failed' AND datetime(updated_at) >= datetime(?)
+      AND EXISTS (SELECT 1 FROM loop_runs sr WHERE sr.id = worker_leases.loop_run_id AND ${signalRunSql('sr')}) ORDER BY updated_at DESC LIMIT 500`, since)) {
     const f = json(JSON.stringify(json(r.metadata).failure ?? {}));
     const kind = [r.role, r.runtime, f.stage, f.timed_out === true ? 'timeout' : f.stderr_class].map((v) => token(v)).join('|');
     hits.push({ source: 'trace', kind, title: `${token(r.role)} leases on ${token(r.runtime)} fail at ${token(f.stage)} (${token(f.timed_out === true ? 'timeout' : f.stderr_class)})`, ref: `lease:${r.id}`, at: r.updated_at });
   }
   // loop runs: the dream state's failure causes, by the failure agenda's own signature
   for (const r of rows<{ run_id: string; reason: string | null; created_at: string; loop_name: string; gates_json: string | null }>(db, `SELECT j.subject_id AS run_id, j.reason, j.created_at, r.loop_name, r.gates_json
-      FROM judgments j JOIN loop_runs r ON r.id = j.subject_id WHERE j.judgment = 'failure_cause' AND j.subject_type = 'loop_run' AND datetime(j.created_at) >= datetime(?) ORDER BY j.created_at DESC LIMIT 500`, since)) {
+      FROM judgments j JOIN loop_runs r ON r.id = j.subject_id WHERE j.judgment = 'failure_cause' AND j.subject_type = 'loop_run' AND datetime(j.created_at) >= datetime(?) AND ${signalRunSql('r')} ORDER BY j.created_at DESC LIMIT 500`, since)) {
     const sig = failureSignature(r.loop_name, r.gates_json, r.reason);
     hits.push({ source: 'loop', kind: token(sig, 160), title: `${token(r.loop_name)} runs fail with ${token(sig.split('|').slice(1).join(' / '), 120)}`, ref: `run:${r.run_id}`, at: r.created_at, failure_signature: sig });
   }
-  for (const r of rows<{ id: string; skill_id: string; created_at: string }>(db, 'SELECT id, skill_id, created_at FROM skill_outcomes WHERE success = 0 AND datetime(created_at) >= datetime(?) ORDER BY created_at DESC LIMIT 500', since)) {
+  for (const r of rows<{ id: string; skill_id: string; created_at: string }>(db, "SELECT id, skill_id, created_at FROM skill_outcomes WHERE success = 0 AND domain != 'gym' AND datetime(created_at) >= datetime(?) ORDER BY created_at DESC LIMIT 500", since)) {
     hits.push({ source: 'skill', kind: token(r.skill_id), title: `skill ${token(r.skill_id)} does not succeed`, ref: `skill_outcome:${r.id}`, at: r.created_at });
   }
   for (const r of rows<{ id: string; memory_type: string; store: string; updated_at: string }>(db, "SELECT id, memory_type, store, updated_at FROM memory_candidates WHERE status = 'rejected' AND datetime(updated_at) >= datetime(?) ORDER BY updated_at DESC LIMIT 500", since)) {
@@ -112,8 +121,9 @@ export function collectSignals(db: Database, now = Date.now()): SignalCard[] {
     const code = /^[A-Z][A-Z0-9_]{3,}/.exec(r.error ?? '')?.[0] ?? 'no_code';
     hits.push({ source: 'project_room', kind: `${token(r.profile)}|${token(r.status)}|${token(code)}`, title: `project room ${token(r.profile)} calls end ${token(r.status)} (${token(code)})`, ref: `project_room_call:${r.id}`, at: r.started_at });
   }
-  // Commons / interaction board: questions nobody answered before they expired
-  for (const r of rows<{ id: string; to_agent: string; timestamp: string }>(db, "SELECT id, to_agent, timestamp FROM agent_messages WHERE status = 'expired' AND json_extract(payload_json, '$.action') = 'social.question' AND datetime(timestamp) >= datetime(?) ORDER BY timestamp DESC LIMIT 500", since)) {
+  // Commons / interaction board: questions a registered agent did not answer before they expired. A broadcast address is no
+  // agent (prod 2026-11-28: 150 evidence-room posts to `commons` expire by design)
+  for (const r of rows<{ id: string; to_agent: string; timestamp: string }>(db, "SELECT id, to_agent, timestamp FROM agent_messages WHERE status = 'expired' AND json_extract(payload_json, '$.action') = 'social.question' AND to_agent IN (SELECT id FROM agents) AND datetime(timestamp) >= datetime(?) ORDER BY timestamp DESC LIMIT 500", since)) {
     hits.push({ source: 'commons', kind: `unanswered|${token(r.to_agent)}`, title: `Commons questions to ${token(r.to_agent)} expire unanswered`, ref: `message:${r.id}`, at: r.timestamp });
   }
 

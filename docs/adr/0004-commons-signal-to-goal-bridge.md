@@ -1,6 +1,6 @@
 # ADR 0004: Commons signal-to-goal bridge — a connection, not a new subsystem
 
-Status: proposed 2026-11-28 (PR #1379). Default off; not active anywhere.
+Status: accepted 2026-11-28 (operator; PR #1379 merged as `3c1962bd`). Default off; production runs it in shadow since 2026-11-28.
 
 ## Context
 
@@ -91,6 +91,9 @@ Both are in `EVOLUTION_FLAGS`, `fitness-contracts.ts`, the runbook flag table an
   `project_room_call`, `message`, `task`) and must resolve to a row. Refs that do not resolve are dropped.
 - Dispositions: `card` (may be discussed in `on`), `insufficient_evidence` (never discussed), `operator_only` (auth,
   secret, token, credential, deploy: never discussed).
+- Not a signal: failed leases and failure causes of gym, experiment and synthetic PR-review runs, skill outcomes of the
+  `gym` domain, and expired questions to an address that is no registered agent. First production shadow tick
+  (2026-11-28): the two largest cards were 198 gym outcomes and 150 evidence-room posts to the `commons` broadcast address.
 - A card stays a hypothesis. A row written in shadow is never acted on; after a switch to `on` the kind is recorded again.
 
 ## Receipt contract
