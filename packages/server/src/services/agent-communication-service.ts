@@ -21,7 +21,7 @@ import { boardMessageFingerprint, boardProtocolError, boardReplyTargetError, typ
 import { failureRecurrence, failureSignature, type FailureRecurrence } from './commons-failure-recurrence';
 import { REFLECTION_PROPOSAL_DISPOSITION, reflectionProposalPolicy, SelfImprovementService, type ReflectionProposalDecision, type ReflectionProposalPolicy, type ReflectionProposalReason } from './self-improvement-service';
 import { commonsGroundingAgendaEnabled, pickGroundingTopic, recordCommonsGrounding } from './commons-grounding';
-import { pickSignalTopic } from './commons-signal-bridge';
+import { isSignalThread, pickSignalTopic } from './commons-signal-bridge';
 import { buildInvestigationEvidence, classifyInvestigationReply, investigationArtefactRef, investigationBrief, investigationMode, investigationReplyParams, recordInvestigationEvidence, recordInvestigationReply, type InvestigationEvidence } from './commons-investigation';
 import { AgentAssuranceService } from './agent-assurance-service';
 import { redactSecrets } from './secret-patterns';
@@ -871,6 +871,8 @@ export class AgentCommunicationService {
             whatFailed: [], lessonsLearned: [`Unverified peer proposal: ${answer}`, `Uncertainty: ${uncertainty}`],
             proposedImprovements: [`${ecosystemComponent}: ${improvement}\nTest: ${nextStep}\nStop condition: ${stopCondition}`],
             reflectionId: reflectionId ?? undefined,
+            // the signal quota only for a thread the bridge opened; a posted `signal:` topic_ref stays on the shared cap
+            ...(topicRef.startsWith('signal:') && isSignalThread(this.db, threadId, topicRef.slice('signal:'.length)) ? { signalSignature: topicRef.slice('signal:'.length) } : {}),
           }, true);
           if (outcome.failed) { proposalFailure.decision = outcome.decisions.at(-1); throw outcome.error; }
           const [proposal] = outcome.proposals;

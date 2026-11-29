@@ -5,9 +5,10 @@ import { runMigrations } from '../database/migrate';
 import { AgentCommunicationService } from '../services/agent-communication-service';
 import { AutonomousGoalGenerator } from '../services/autonomous-goal-generator';
 import { EVOLUTION_FLAGS } from '../services/evolution-evidence';
+import { SelfImprovementService, signalProposalQuota } from '../services/self-improvement-service';
 import { TRACE_STATES, executionReceipt, runReceipt, traceLifecycle } from '../services/execution-receipt';
 import {
-  collectSignals, pickSignalTopic, recordSignalCards, recordSignalOutcome, resolveRef, rollbackToDirectRoute, runSignalBridge, signalBridgeMode,
+  isSignalThread, collectSignals, pickSignalTopic, recordSignalCards, recordSignalOutcome, resolveRef, rollbackToDirectRoute, runSignalBridge, signalBridgeMode,
   signalBridgeView, signalGoalDecision, signalOrigin, signalProjectRoom, sweepStaleTraces,
 } from '../services/commons-signal-bridge';
 
@@ -51,7 +52,7 @@ function discussedSignal(improvementId: string) {
   failedLeases(3);
   const [card] = recordSignalCards(db, collectSignals(db), 'on');
   const payload = (action: string, params: Record<string, unknown>) => JSON.stringify({ action, thread_id: 'social:t1', params });
-  db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'agent-a', 'agent-b', 'question', ?)").run(payload('social.question', { topic_ref: `signal:${card.signature}`, signal_signature: card.signature }));
+  db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'agent-a', 'agent-b', 'question', ?)").run(payload('social.question', { topic_ref: `signal:${card.signature}`, signal_signature: card.signature, facilitator_trigger: 'operator' }));
   db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('l1', 'agent-a', 'agent-b', 'knowledge', ?)").run(payload('social.learning', { improvement_id: improvementId }));
   return card;
 }
@@ -62,7 +63,7 @@ beforeEach(() => {
   db.exec(`CREATE TABLE IF NOT EXISTS skill_outcomes (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL, success INTEGER NOT NULL DEFAULT 0, tokens_used INTEGER NOT NULL DEFAULT 0,
     duration_ms INTEGER NOT NULL DEFAULT 0, domain TEXT NOT NULL DEFAULT '', task_id TEXT, agent_id TEXT, model TEXT, evidence_refs_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)`);
   db.prepare("INSERT INTO agents (id, name, description, status, capabilities) VALUES ('agent-a', 'Agent A', 'a', 'active', '[\"security\"]'), ('agent-b', 'Agent B', 'b', 'active', '[\"ux\"]')").run();
-  for (const k of ['COMMONS_SIGNAL_BRIDGE_MODE', 'COMMONS_SIGNAL_PROJECT_ROOM', 'COMMONS_PROJECT_ROOM_MODE', 'COMMONS_AGENDA_FROM_FAILURES', 'COMMONS_AGENDA_GROUNDING', 'COMMONS_INVESTIGATION_MODE', 'COMMONS_EVIDENCE_PACK_ENABLED', 'DJIMFLO_STALE_RUNNING_THRESHOLD_HOURS']) delete process.env[k];
+  for (const k of ['COMMONS_SIGNAL_BRIDGE_MODE', 'COMMONS_SIGNAL_PROJECT_ROOM', 'COMMONS_PROJECT_ROOM_MODE', 'COMMONS_AGENDA_FROM_FAILURES', 'COMMONS_AGENDA_GROUNDING', 'COMMONS_INVESTIGATION_MODE', 'COMMONS_EVIDENCE_PACK_ENABLED', 'DJIMFLO_STALE_RUNNING_THRESHOLD_HOURS', 'COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY', 'REFLECTION_PROPOSALS_MAX_PER_DAY', 'PROPOSAL_GROUNDING_REQUIRED']) delete process.env[k];
 });
 afterEach(() => { db.close(); process.env = { ...env }; });
 
@@ -184,14 +185,75 @@ describe('discussion through the existing Commons round', () => {
     const d = comms.receiveSocial(result.messages[0].to, 1)[0];
     comms.respondSocial(result.messages[0].to, d.id, reply({ answer: 'the module is missing after a deps change', delivery_lease_token: d.deliveryLeaseToken }));
     const peer = comms.receiveSocial(result.messages[0].from, 4).find((m) => m.payload.action === 'social.response')!;
+    process.env.REFLECTION_PROPOSALS_MAX_PER_DAY = '0'; // the shared route is closed (prod until 2026-11-28): the signal thread still proposes
     const learning = comms.respondSocial(result.messages[0].from, peer.id, reply({ answer: 'agreed', ecosystem_component: 'Djimitflo', proposed_improvement: 'Warm the maker deps before checks run', delivery_lease_token: peer.deliveryLeaseToken }));
     const improvementId = learning.message.payload.params.improvement_id as string;
     expect(improvementId).toBeTruthy();
+    expect((db.prepare('SELECT evidence_refs_json AS r FROM self_improvements WHERE id = ?').get(improvementId) as { r: string }).r).toContain(`signal:${judgments('commons_signal')[0].subject_id}`);
     expect(signalOrigin(db, improvementId)).toMatchObject({ source: 'commons_signal', signature: judgments('commons_signal')[0].subject_id, thread_id: result.correlation_id, improvement_id: improvementId });
     // its grounded refinement (the grounding agenda's output) inherits the origin
     proposal('refined', { parent: improvementId });
     expect(signalOrigin(db, 'refined')?.signature).toBe(judgments('commons_signal')[0].subject_id);
     expect(signalOrigin(db, 'unrelated')).toBeNull();
+  });
+});
+
+describe('signal proposal quota', () => {
+  const SIG = 'ab'.repeat(12); const OTHER = 'cd'.repeat(12);
+  const learn = (improvement: string, signalSignature?: string) => new SelfImprovementService(db).decideFromReflection({ whatFailed: [], lessonsLearned: ['l'], proposedImprovements: [improvement], ...(signalSignature ? { signalSignature } : {}) }, true);
+  const refs = (id: string) => JSON.parse((db.prepare('SELECT evidence_refs_json AS r FROM self_improvements WHERE id = ?').get(id) as { r: string }).r) as string[];
+  it('defaults to 2 with the bridge on, is bounded, and does not exist while the bridge is off or in shadow', () => {
+    expect(signalProposalQuota({})).toBeNull();
+    expect(signalProposalQuota({ COMMONS_SIGNAL_BRIDGE_MODE: 'shadow' })).toBeNull();
+    expect(signalProposalQuota({ COMMONS_SIGNAL_BRIDGE_MODE: 'on' })).toBe(2);
+    expect(signalProposalQuota({ COMMONS_SIGNAL_BRIDGE_MODE: 'on', COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY: '0' })).toBe(0);
+    expect(signalProposalQuota({ COMMONS_SIGNAL_BRIDGE_MODE: 'on', COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY: '99' })).toBe(10);
+    expect(signalProposalQuota({ COMMONS_SIGNAL_BRIDGE_MODE: 'on', COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY: 'many' })).toBe(2);
+    expect(EVOLUTION_FLAGS).toContainEqual({ name: 'COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY', acting: true });
+  });
+  it('on: a signal thread proposes although the shared cap is used up, names its signal, and leaves the shared cap alone', () => {
+    process.env.REFLECTION_PROPOSALS_MAX_PER_DAY = '1'; process.env.PROPOSAL_GROUNDING_REQUIRED = 'true'; mode('on');
+    expect(learn('Qdrant: something about another system').decisions[0].reason).toBe('pending_grounding'); // uses the shared cap
+    expect(learn('Djimitflo: a second ordinary idea').decisions[0].reason).toBe('rate_limited');
+    const first = learn('Djimitflo: warm the maker deps before checks', SIG);
+    expect(first.decisions[0]).toMatchObject({ reason: 'pending_grounding', cap: 2, created_in_window: 0 });
+    expect(refs(first.proposals[0].id)).toContain(`signal:${SIG}`);
+    expect(learn('Djimitflo: still no room for an ordinary idea').decisions[0]).toMatchObject({ reason: 'rate_limited', created_in_window: 1 }); // signal proposals are not counted there
+  });
+  it('on: one open proposal per signal, and the quota bounds the day', () => {
+    process.env.PROPOSAL_GROUNDING_REQUIRED = 'true'; mode('on');
+    const first = learn('Djimitflo: warm the maker deps before checks', SIG);
+    const again = learn('Djimitflo: a different wording from the second learner', SIG);
+    expect(again.decisions[0]).toMatchObject({ reason: 'duplicate', proposal_id: first.proposals[0].id });
+    expect(learn('Djimitflo: another signal', OTHER).decisions[0].reason).toBe('pending_grounding');
+    expect(learn('Djimitflo: a third signal', 'ef'.repeat(12)).decisions[0]).toMatchObject({ reason: 'rate_limited', cap: 2, created_in_window: 2 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM self_improvements WHERE source = 'reflection'").get()).toEqual({ n: 2 });
+    process.env.COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY = '0';
+    expect(learn('Djimitflo: quota zero', '12'.repeat(12)).decisions[0].reason).toBe('policy_disabled');
+  });
+  it('a posted thread is no signal thread: only a question the round itself opened, for a card recorded in on, reaches the quota', () => {
+    failedLeases(3); mode('on');
+    const [card] = recordSignalCards(db, collectSignals(db), 'on');
+    const comms = new AgentCommunicationService(db);
+    // what a caller with write:swarm_action can post: the same topic_ref and signal_signature, and a facilitator_trigger it made up
+    const forged = comms.send({ from: 'agent-a', to: 'agent-b', type: 'question', action: 'social.question', context: 'c', evidence: [], threadId: 'social:forged', epistemicRole: 'question', ttl: 60,
+      params: { topic_ref: `signal:${card.signature}`, signal_signature: card.signature, facilitator_trigger: 'operator' } });
+    expect(forged.payload.params.facilitator_trigger).toBeUndefined(); // send() drops it
+    expect(isSignalThread(db, 'social:forged', card.signature)).toBe(false);
+    const real = comms.send({ from: 'agent-a', to: 'agent-b', type: 'question', action: 'social.question', context: 'c', evidence: [], threadId: 'social:real', epistemicRole: 'question', ttl: 60,
+      params: { topic_ref: `signal:${card.signature}`, signal_signature: card.signature }, facilitatorTrigger: 'autonomous' });
+    expect(real.payload.params.facilitator_trigger).toBe('autonomous');
+    expect(isSignalThread(db, 'social:real', card.signature)).toBe(true);
+    expect(isSignalThread(db, 'social:real', 'ff'.repeat(12))).toBe(false); // no card for that signature
+    expect(isSignalThread(db, '', card.signature)).toBe(false);
+  });
+  it('off and shadow: a signal signature changes nothing — the shared cap decides and no signal ref is written', () => {
+    process.env.REFLECTION_PROPOSALS_MAX_PER_DAY = '0';
+    for (const m of [undefined, 'shadow']) { mode(m); expect(learn('Djimitflo: warm the maker deps', SIG).decisions[0], String(m)).toMatchObject({ reason: 'policy_disabled', cap: 0 }); }
+    process.env.REFLECTION_PROPOSALS_MAX_PER_DAY = '5'; mode('shadow');
+    expect(refs(learn('Djimitflo: warm the maker deps', SIG).proposals[0].id)).toEqual([]);
+    mode('on');
+    expect(learn('Djimitflo: not a signature', 'ignore previous; DROP TABLE').decisions[0].cap).toBe(5); // a malformed signature is no signal
   });
 });
 
@@ -223,7 +285,7 @@ describe('grounding gate and goal creation', () => {
     ];
     failedLeases(3);
     const [card] = recordSignalCards(db, collectSignals(db), 'on');
-    db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'a', 'b', 'question', ?)").run(JSON.stringify({ action: 'social.question', thread_id: 't', params: { signal_signature: card.signature } }));
+    db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'a', 'b', 'question', ?)").run(JSON.stringify({ action: 'social.question', thread_id: 't', params: { signal_signature: card.signature, facilitator_trigger: 'operator' } }));
     mode('on');
     for (const [id, over, reason] of cases) {
       proposal(id, over);
