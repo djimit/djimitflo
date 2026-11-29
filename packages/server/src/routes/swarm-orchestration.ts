@@ -20,6 +20,7 @@ import { AuditService } from '../services/audit-service';
 import { AuditEventType } from '@djimitflo/shared';
 import { replyToEvidenceRoom } from '../services/commons-evidence-room';
 import { signalBridgeView } from '../services/commons-signal-bridge';
+import { roomTimeline } from '../services/room-timeline';
 import { engineProfileRunner, listRooms, projectDossier, projectRoomMode, roomCandidates, runProjectRoom, selectRoom } from '../services/project-room';
 import { param } from './params';
 
@@ -206,6 +207,12 @@ export function createSwarmOrchestrationRoutes(db: Database, auth?: AuthMiddlewa
   // GET /api/swarm-v2/commons-signals — read-only: recorded signal cards and what became of them (COMMONS_SIGNAL_BRIDGE_MODE)
   router.get('/commons-signals', requirePermission('read:evidence'), (_req, res) => {
     res.json(signalBridgeView(db));
+  });
+
+  // GET /api/swarm-v2/room-timeline?since=<iso>&limit=<n>&ref=<thread|goal|improvement|run id or signature> — read-only stream
+  router.get('/room-timeline', requirePermission('read:evidence'), (req, res) => {
+    const one = (v: unknown) => (typeof v === 'string' ? v : null);
+    res.json(roomTimeline(db, { since: one(req.query.since), limit: Number(req.query.limit), ref: one(req.query.ref) }));
   });
 
   // GET /api/swarm-v2/project-rooms — goals that use the engineering project room (COMMONS_PROJECT_ROOM_MODE), newest first
