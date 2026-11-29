@@ -410,6 +410,7 @@ export const FITNESS_EXEMPT_FLAGS: Readonly<Record<string, string>> = {
   MAKER_FORECAST_MODE: 'one line asking the maker for a self-forecast that is only recorded and scored (evolution-evidence maker_forecast), not a scored component',
   COMMONS_PROJECT_ROOM_MODE: 'which plan block a goal that selected the project room hands to its maker; the run is scored by the existing gates, and the route itself by the registered A/B/C comparison (docs/research/project-room/)',
   COMMONS_SIGNAL_BRIDGE_MODE: 'which recorded signals become a Commons topic and which source a goal carries; a signal goal is scored by the existing gates and its outcome by the execution receipt (independent checker + check exit codes), not a scored component',
+  COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY: 'how many proposals per day a signal thread may add, apart from the shared reflection cap; inflow routing, not a scored component',
   COMMONS_SIGNAL_PROJECT_ROOM: 'whether a gated signal goal selects the project room route; the route keeps its own mode and its registered A/B/C comparison',
   DREAM_KNOWLEDGE_SEED_MODE: 'which titles a dream mutation prompt may cite; the genome it writes is scored by the existing trial and K1, not a scored component itself',
   APPROVAL_INHERIT_ENABLED: 'approval plumbing: a re-run inherits the original approval within a TTL',

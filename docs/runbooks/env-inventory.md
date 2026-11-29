@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 675
-- In the registry: 189
-- In the runbook: 237
+- Read by the server: 676
+- In the registry: 190
+- In the runbook: 238
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -94,8 +94,9 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMMONS_PROPOSAL_REVIEW_INTERVAL_MS` | no | no | `services/commons-proposal-review-service.ts` |
 | `COMMONS_PROPOSAL_REVIEW_MAX_OPEN` | no | no | `services/commons-proposal-review-service.ts` |
 | `COMMONS_PROPOSAL_REVIEW_TIMEOUT_MS` | no | no | `services/commons-proposal-review-service.ts` |
-| `COMMONS_SIGNAL_BRIDGE_MODE` | yes | yes | `services/commons-signal-bridge.ts` |
+| `COMMONS_SIGNAL_BRIDGE_MODE` | yes | yes | `services/commons-signal-bridge.ts`, `services/self-improvement-service.ts` |
 | `COMMONS_SIGNAL_PROJECT_ROOM` | yes | yes | `services/commons-signal-bridge.ts` |
+| `COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY` | yes | yes | `services/self-improvement-service.ts` |
 | `COMMONS_THREAD_GATE_ENABLED` | yes | yes | `services/agent-social-autopilot-service.ts`, `services/value-allocator.ts` |
 | `COMPLIANCE_REPORT_INTERVAL_HOURS` | no | no | `services/compliance-report-scheduler.ts` |
 | `COMPLIANCE_REPORT_SCHEDULER_ENABLED` | no | no | `services/compliance-report-scheduler.ts` |

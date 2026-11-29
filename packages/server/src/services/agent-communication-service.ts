@@ -871,6 +871,7 @@ export class AgentCommunicationService {
             whatFailed: [], lessonsLearned: [`Unverified peer proposal: ${answer}`, `Uncertainty: ${uncertainty}`],
             proposedImprovements: [`${ecosystemComponent}: ${improvement}\nTest: ${nextStep}\nStop condition: ${stopCondition}`],
             reflectionId: reflectionId ?? undefined,
+            ...(topicRef.startsWith('signal:') ? { signalSignature: topicRef.slice('signal:'.length) } : {}),
           }, true);
           if (outcome.failed) { proposalFailure.decision = outcome.decisions.at(-1); throw outcome.error; }
           const [proposal] = outcome.proposals;

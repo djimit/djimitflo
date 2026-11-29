@@ -26,6 +26,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   COMMONS_PROJECT_ROOM_MODE: 'off (`shadow`, `on`)',
   COMMONS_SIGNAL_BRIDGE_MODE: 'off (`shadow`, `on`)',
   COMMONS_SIGNAL_PROJECT_ROOM: 'off (`on`)',
+  COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY: '2 (0–10)',
   COMMONS_THREAD_GATE_ENABLED: 'off',
   CONTENT_DRAFTS_MODE: 'off (`shadow`, `on`)',
   COUNCIL_JUDGE_ROUTING_MODE: 'off (`shadow` records independent-judge relative-rank outcomes and a candidate routing decision without changing counci…',
