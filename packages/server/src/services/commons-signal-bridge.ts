@@ -202,6 +202,23 @@ export function pickSignalTopic(db: Database, env: NodeJS.ProcessEnv = process.e
   return null;
 }
 
+/**
+ * A question the Commons round itself opened. `facilitator_trigger` is set by socialize() only: send() drops that param from
+ * anything a caller passes (agent-communication-service.ts), so a message posted through the API cannot carry it.
+ */
+const FACILITATED_SQL = (alias: string): string => `json_type(${alias}.payload_json, '$.params.facilitator_trigger') = 'text'`;
+
+/**
+ * Is this thread a signal thread the bridge opened? The round's own question in it names the signature, and a card for that
+ * signature was recorded in mode `on`. A `signal:` topic_ref alone proves nothing: any caller with write:swarm_action can
+ * post one, and the signal proposal quota must not be reachable that way.
+ */
+export function isSignalThread(db: Database, threadId: string, signature: string): boolean {
+  if (!threadId || !latestCard(db, signature, 'on')) return false;
+  return rows<{ x: number }>(db, `SELECT 1 AS x FROM agent_messages q WHERE json_extract(q.payload_json, '$.thread_id') = ? AND json_extract(q.payload_json, '$.action') = 'social.question'
+    AND json_extract(q.payload_json, '$.params.signal_signature') = ? AND ${FACILITATED_SQL('q')} LIMIT 1`, threadId, signature).length > 0;
+}
+
 export interface SignalOrigin { source: 'commons_signal'; signature: string; thread_id: string; evidence_refs: string[]; improvement_id: string }
 
 /**
@@ -214,7 +231,7 @@ export function signalOrigin(db: Database, improvementId: string, mode: BridgeMo
     const [hit] = rows<{ thread_id: string; signature: string }>(db, `SELECT json_extract(m.payload_json, '$.thread_id') AS thread_id, json_extract(q.payload_json, '$.params.signal_signature') AS signature
       FROM agent_messages m JOIN agent_messages q ON json_extract(q.payload_json, '$.thread_id') = json_extract(m.payload_json, '$.thread_id')
       WHERE json_extract(m.payload_json, '$.params.improvement_id') = ? AND json_extract(q.payload_json, '$.action') = 'social.question'
-        AND json_type(q.payload_json, '$.params.signal_signature') = 'text' LIMIT 1`, id);
+        AND json_type(q.payload_json, '$.params.signal_signature') = 'text' AND ${FACILITATED_SQL('q')} LIMIT 1`, id);
     if (hit) return { source: 'commons_signal', signature: hit.signature, thread_id: hit.thread_id, evidence_refs: latestCard(db, hit.signature, mode)?.evidence_refs ?? [], improvement_id: improvementId };
     id = rows<{ p: string | null }>(db, 'SELECT refined_from_id AS p FROM self_improvements WHERE id = ?', id)[0]?.p ?? null;
   }

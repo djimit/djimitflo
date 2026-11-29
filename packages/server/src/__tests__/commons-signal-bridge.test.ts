@@ -8,7 +8,7 @@ import { EVOLUTION_FLAGS } from '../services/evolution-evidence';
 import { SelfImprovementService, signalProposalQuota } from '../services/self-improvement-service';
 import { TRACE_STATES, executionReceipt, runReceipt, traceLifecycle } from '../services/execution-receipt';
 import {
-  collectSignals, pickSignalTopic, recordSignalCards, recordSignalOutcome, resolveRef, rollbackToDirectRoute, runSignalBridge, signalBridgeMode,
+  isSignalThread, collectSignals, pickSignalTopic, recordSignalCards, recordSignalOutcome, resolveRef, rollbackToDirectRoute, runSignalBridge, signalBridgeMode,
   signalBridgeView, signalGoalDecision, signalOrigin, signalProjectRoom, sweepStaleTraces,
 } from '../services/commons-signal-bridge';
 
@@ -52,7 +52,7 @@ function discussedSignal(improvementId: string) {
   failedLeases(3);
   const [card] = recordSignalCards(db, collectSignals(db), 'on');
   const payload = (action: string, params: Record<string, unknown>) => JSON.stringify({ action, thread_id: 'social:t1', params });
-  db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'agent-a', 'agent-b', 'question', ?)").run(payload('social.question', { topic_ref: `signal:${card.signature}`, signal_signature: card.signature }));
+  db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'agent-a', 'agent-b', 'question', ?)").run(payload('social.question', { topic_ref: `signal:${card.signature}`, signal_signature: card.signature, facilitator_trigger: 'operator' }));
   db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('l1', 'agent-a', 'agent-b', 'knowledge', ?)").run(payload('social.learning', { improvement_id: improvementId }));
   return card;
 }
@@ -231,6 +231,22 @@ describe('signal proposal quota', () => {
     process.env.COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY = '0';
     expect(learn('Djimitflo: quota zero', '12'.repeat(12)).decisions[0].reason).toBe('policy_disabled');
   });
+  it('a posted thread is no signal thread: only a question the round itself opened, for a card recorded in on, reaches the quota', () => {
+    failedLeases(3); mode('on');
+    const [card] = recordSignalCards(db, collectSignals(db), 'on');
+    const comms = new AgentCommunicationService(db);
+    // what a caller with write:swarm_action can post: the same topic_ref and signal_signature, and a facilitator_trigger it made up
+    const forged = comms.send({ from: 'agent-a', to: 'agent-b', type: 'question', action: 'social.question', context: 'c', evidence: [], threadId: 'social:forged', epistemicRole: 'question', ttl: 60,
+      params: { topic_ref: `signal:${card.signature}`, signal_signature: card.signature, facilitator_trigger: 'operator' } });
+    expect(forged.payload.params.facilitator_trigger).toBeUndefined(); // send() drops it
+    expect(isSignalThread(db, 'social:forged', card.signature)).toBe(false);
+    const real = comms.send({ from: 'agent-a', to: 'agent-b', type: 'question', action: 'social.question', context: 'c', evidence: [], threadId: 'social:real', epistemicRole: 'question', ttl: 60,
+      params: { topic_ref: `signal:${card.signature}`, signal_signature: card.signature }, facilitatorTrigger: 'autonomous' });
+    expect(real.payload.params.facilitator_trigger).toBe('autonomous');
+    expect(isSignalThread(db, 'social:real', card.signature)).toBe(true);
+    expect(isSignalThread(db, 'social:real', 'ff'.repeat(12))).toBe(false); // no card for that signature
+    expect(isSignalThread(db, '', card.signature)).toBe(false);
+  });
   it('off and shadow: a signal signature changes nothing — the shared cap decides and no signal ref is written', () => {
     process.env.REFLECTION_PROPOSALS_MAX_PER_DAY = '0';
     for (const m of [undefined, 'shadow']) { mode(m); expect(learn('Djimitflo: warm the maker deps', SIG).decisions[0], String(m)).toMatchObject({ reason: 'policy_disabled', cap: 0 }); }
@@ -269,7 +285,7 @@ describe('grounding gate and goal creation', () => {
     ];
     failedLeases(3);
     const [card] = recordSignalCards(db, collectSignals(db), 'on');
-    db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'a', 'b', 'question', ?)").run(JSON.stringify({ action: 'social.question', thread_id: 't', params: { signal_signature: card.signature } }));
+    db.prepare("INSERT INTO agent_messages (id, from_agent, to_agent, type, payload_json) VALUES ('q1', 'a', 'b', 'question', ?)").run(JSON.stringify({ action: 'social.question', thread_id: 't', params: { signal_signature: card.signature, facilitator_trigger: 'operator' } }));
     mode('on');
     for (const [id, over, reason] of cases) {
       proposal(id, over);
