@@ -16,12 +16,12 @@ export function mergeEvents(held: RoomTimelineEvent[], incoming: RoomTimelineEve
   return [...byId.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id.localeCompare(b.id))).slice(0, KEEP);
 }
 
-export function TimelineBody({ events, unavailable, onRef, activeRef }: { events: RoomTimelineEvent[]; unavailable: string[]; onRef: (ref: string | null) => void; activeRef: string | null }) {
+export function TimelineBody({ events, unavailable, onRef, activeRef, window }: { events: RoomTimelineEvent[]; unavailable: string[]; onRef: (ref: string | null) => void; activeRef: string | null; window: number | null }) {
   return (
     <div className="space-y-3 p-8">
       {activeRef && <p className="text-sm text-foreground-secondary">Following <code>{activeRef}</code> · <button type="button" className="text-accent hover:underline" onClick={() => onRef(null)}>show everything</button></p>}
       {unavailable.length > 0 && <p role="status" className="text-sm text-status-warning">Not readable, so missing here (not empty): {unavailable.join(', ')}</p>}
-      {events.length === 0 && <p className="text-sm text-foreground-secondary">No events{activeRef ? ' for this reference' : ''} yet.</p>}
+      {events.length === 0 && <p className="text-sm text-foreground-secondary">No events{activeRef ? ' for this reference' : ''} among the newest {window ?? '—'} records per source. Older records are not searched.</p>}
       <ol className="space-y-2">
         {events.map((e) => (
           <li key={e.id} className="rounded-lg border border-border bg-background-secondary p-3 text-sm">
@@ -48,23 +48,28 @@ export function CommonsTimeline() {
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ref, setRef] = useState<string | null>(null);
+  const [window, setWindow] = useState<number | null>(null);
   const latest = useRef<string | null>(null);
   const scope = useRef(0);
+  const busy = useRef(false);
 
   const poll = useCallback(async (mine: number, activeRef: string | null) => {
+    // one call at a time, and none while nobody is looking: a slow server is not asked again before it answered
+    if (busy.current || (typeof document !== 'undefined' && document.hidden)) return;
+    busy.current = true;
     try {
       const t: RoomTimeline = await api.getRoomTimeline({ since: latest.current, ref: activeRef });
       if (mine !== scope.current) return; // the reference changed while this call was out
-      if (t.latest) latest.current = t.latest;
-      setUnavailable(t.unavailable);
+      if (t.latest && (!latest.current || t.latest > latest.current)) latest.current = t.latest;
+      setUnavailable(t.unavailable); setWindow(t.window);
       setEvents((held) => mergeEvents(held, t.events));
       setError(null);
-    } catch (err) { if (mine === scope.current) setError(err instanceof Error ? err.message : String(err)); }
+    } catch (err) { if (mine === scope.current) setError(err instanceof Error ? err.message : String(err)); } finally { if (mine === scope.current) busy.current = false; }
   }, []);
 
   useEffect(() => {
     const mine = ++scope.current;
-    latest.current = null; setEvents([]);
+    latest.current = null; busy.current = false; setEvents([]); setUnavailable([]); setError(null);
     void poll(mine, ref);
     const timer = setInterval(() => void poll(mine, ref), TIMELINE_POLL_MS);
     return () => clearInterval(timer);
@@ -73,7 +78,7 @@ export function CommonsTimeline() {
   return (
     <>
       {error && <p role="alert" className="px-8 pt-8 text-sm text-status-error">Timeline unavailable: {error} (showing what was loaded)</p>}
-      <TimelineBody events={events} unavailable={unavailable} onRef={setRef} activeRef={ref} />
+      <TimelineBody events={events} unavailable={unavailable} onRef={setRef} activeRef={ref} window={window} />
     </>
   );
 }

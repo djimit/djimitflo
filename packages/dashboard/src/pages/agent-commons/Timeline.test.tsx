@@ -16,7 +16,7 @@ it('merges by id, newest first, and a re-sent event replaces the held one', () =
 });
 
 it('shows missing detail, state and an unreadable source as missing, not as empty', () => {
-  render(<TimelineBody events={[event('run:r1:completed', 5, { kind: 'run', title: 'Run test-gap', detail: null, state: null, actor: null, refs: { run_id: 'r1' } })]} unavailable={['specialist_panels']} onRef={() => undefined} activeRef={null} />);
+  render(<TimelineBody events={[event('run:r1:completed', 5, { kind: 'run', title: 'Run test-gap', detail: null, state: null, actor: null, refs: { run_id: 'r1' } })]} unavailable={['specialist_panels']} onRef={() => undefined} activeRef={null} window={400} />);
   expect(screen.getByText('Run · Run test-gap')).toBeTruthy();
   expect(screen.getAllByText('—').length).toBe(2);
   expect(screen.getByRole('status').textContent).toContain('specialist_panels');
@@ -24,8 +24,8 @@ it('shows missing detail, state and an unreadable source as missing, not as empt
 
 it('follows along: polls with the newest event as cursor and appends what is new', async () => {
   const get = vi.spyOn(api, 'getRoomTimeline')
-    .mockResolvedValueOnce({ events: [event('a', 1)], since: null, latest: event('a', 1).at, unavailable: [] })
-    .mockResolvedValue({ events: [event('b', 2)], since: event('a', 1).at, latest: event('b', 2).at, unavailable: [] });
+    .mockResolvedValueOnce({ events: [event('a', 1)], since: null, latest: event('a', 1).at, unavailable: [], window: 400 })
+    .mockResolvedValue({ events: [event('b', 2)], since: event('a', 1).at, latest: event('b', 2).at, unavailable: [], window: 400 });
   render(<CommonsTimeline />);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText('detail a')).toBeTruthy();
@@ -37,9 +37,9 @@ it('follows along: polls with the newest event as cursor and appends what is new
 
 it('a failing poll keeps what was loaded; following a reference restarts the stream for it', async () => {
   const get = vi.spyOn(api, 'getRoomTimeline')
-    .mockResolvedValueOnce({ events: [event('a', 1)], since: null, latest: event('a', 1).at, unavailable: [] })
+    .mockResolvedValueOnce({ events: [event('a', 1)], since: null, latest: event('a', 1).at, unavailable: [], window: 400 })
     .mockRejectedValueOnce(new Error('HTTP 503'))
-    .mockResolvedValue({ events: [event('t', 3)], since: null, latest: event('t', 3).at, unavailable: [] });
+    .mockResolvedValue({ events: [event('t', 3)], since: null, latest: event('t', 3).at, unavailable: [], window: 400 });
   render(<CommonsTimeline />);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   await act(async () => { await vi.advanceTimersByTimeAsync(TIMELINE_POLL_MS); });
@@ -50,4 +50,10 @@ it('a failing poll keeps what was loaded; following a reference restarts the str
   expect(screen.queryByText('detail a')).toBeNull();
   expect(screen.getByText('detail t')).toBeTruthy();
   expect(screen.getByText('show everything')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull(); // the old stream's error does not hang over the new one
+});
+
+it('an empty result names the window it searched instead of claiming there is nothing', () => {
+  render(<TimelineBody events={[]} unavailable={[]} onRef={() => undefined} activeRef="social:t1" window={2000} />);
+  expect(screen.getByText('No events for this reference among the newest 2000 records per source. Older records are not searched.')).toBeTruthy();
 });

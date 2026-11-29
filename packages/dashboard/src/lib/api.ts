@@ -1999,7 +1999,7 @@ export interface RoomTimelineEvent {
   actor: string | null; title: string; detail: string | null; state: string | null;
   refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; signature?: string };
 }
-export interface RoomTimeline { events: RoomTimelineEvent[]; since: string | null; latest: string | null; unavailable: string[] }
+export interface RoomTimeline { events: RoomTimelineEvent[]; since: string | null; latest: string | null; unavailable: string[]; window: number }
 
 export interface ProjectRoomSummary { id: string; objective: string; status: string; updated_at: string; plan_version: number | null; runs: number }
 export interface ProjectRoomLease { id: string; role: string; runtime: string; status: string; superseded: boolean; task: { id: string; status: string | null } | null;
