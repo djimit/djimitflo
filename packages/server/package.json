@@ -32,7 +32,7 @@
     "jsonwebtoken": "^9.0.3",
     "tar-stream": "^3.2.1",
     "typescript-parser": "npm:typescript@6.0.3",
-    "ws": "^8.22.1",
+    "ws": "^8.23.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
