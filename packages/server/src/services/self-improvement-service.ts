@@ -42,6 +42,8 @@ type ReflectionInput = {
   proposedImprovements: string[];
   loopRunId?: string;
   reflectionId?: string;
+  /** set by the Commons for a learning in a `signal:<signature>` thread (commons-signal-bridge.ts) */
+  signalSignature?: string;
 };
 
 type ProposalInput = Pick<ImprovementProposal, 'type' | 'title' | 'description' | 'rationale' | 'source' | 'priority'> & {
@@ -81,9 +83,24 @@ export function reflectionProposalCap(env: NodeJS.ProcessEnv = process.env): num
   return Number.isFinite(cap) && cap >= 0 ? cap : null;
 }
 
-function reflectionProposalsInWindow(db: Database, now = Date.now()): number {
-  return (db.prepare("SELECT COUNT(*) AS n FROM self_improvements WHERE source = 'reflection' AND created_at >= ?")
+/** A proposal from a signal thread carries the ref `signal:<signature>`; it draws on its own quota, not on the shared cap. */
+const SIGNAL_REF_SQL = `evidence_refs_json LIKE '%"signal:%'`;
+function reflectionProposalsInWindow(db: Database, now = Date.now(), signal = false): number {
+  return (db.prepare(`SELECT COUNT(*) AS n FROM self_improvements WHERE source = 'reflection' AND created_at >= ? AND ${signal ? '' : 'NOT '}${SIGNAL_REF_SQL}`)
     .get(new Date(now - REFLECTION_PROPOSAL_WINDOW_MS).toISOString()) as { n: number }).n;
+}
+
+/**
+ * COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY (default 2, 0–10): proposals per 24 h from signal threads, only with
+ * COMMONS_SIGNAL_BRIDGE_MODE=on. Prod 2026-11-29: the shared cap of 2 was used up by two proposals about other systems,
+ * which the grounding agenda skips, and 11 later ones were refused unseen. A signal card is built from Djimitflo's own
+ * records, so what its thread proposes is the part of the inflow the grounding guild can place. One open proposal per
+ * signature. Everything after creation (grounding, panel, approval) is the same path as any reflection proposal.
+ */
+export function signalProposalQuota(env: NodeJS.ProcessEnv = process.env): number | null {
+  if (env.COMMONS_SIGNAL_BRIDGE_MODE !== 'on') return null;
+  const n = Math.trunc(Number(env.COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY));
+  return env.COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY !== undefined && env.COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY !== '' && Number.isFinite(n) ? Math.min(10, Math.max(0, n)) : 2;
 }
 
 export interface ReflectionProposalPolicy {
@@ -144,21 +161,29 @@ export class SelfImprovementService {
    * (earlier items stay committed, as before) — reported as `failed` + a runtime_failure decision instead of a throw.
    */
   decideFromReflection(reflection: ReflectionInput, includeExisting = false): ReflectionProposalOutcome {
+    // a signal thread's learning (bridge on) is counted against the signal quota instead of the shared cap, and names its signal
+    const signalQuota = reflection.signalSignature && /^[0-9a-f]{8,64}$/.test(reflection.signalSignature) ? signalProposalQuota() : null;
+    const signalRef = signalQuota !== null ? `signal:${reflection.signalSignature}` : null;
     const evidenceRefs = [
       reflection.loopRunId && `loop:${reflection.loopRunId}`,
       reflection.reflectionId && `reflection:${reflection.reflectionId}`,
+      signalRef,
     ].filter((ref): ref is string => Boolean(ref));
     // J4: a daily cap on reflection proposals (REFLECTION_PROPOSALS_MAX_PER_DAY, unset = no cap). Prod 2026-09-24: 139 a day,
     // almost all parked in needs_grounding, 0 ever verified; the grounding guild (G10) can only drain a bounded inflow.
-    const cap = reflectionProposalCap();
+    const cap = signalRef ? signalQuota : reflectionProposalCap();
     const outcome: ReflectionProposalOutcome = { proposals: [], decisions: [], failed: false };
     for (const description of reflection.proposedImprovements) {
       let createdInWindow: number | null = null;
       const decide = (reason: ReflectionProposalReason, proposalId: string | null, extra: Partial<ReflectionProposalDecision> = {}) =>
         outcome.decisions.push({ reason, proposal_id: proposalId, cap, created_in_window: createdInWindow, window: 'rolling_24h', scope: 'global', source: 'reflection', ...extra });
       try {
-        createdInWindow = reflectionProposalsInWindow(this.db);
+        createdInWindow = reflectionProposalsInWindow(this.db, Date.now(), Boolean(signalRef));
         if (cap !== null && createdInWindow >= cap) { decide(cap === 0 ? 'policy_disabled' : 'rate_limited', null); continue; }
+        if (signalRef) { // one open proposal per signal: a second learner in the thread, or a later thread, does not add another
+          const open = this.db.prepare(`SELECT id FROM self_improvements WHERE status NOT IN ('rejected', 'archived', 'no_change', 'regressed', 'infra_failed') AND evidence_refs_json LIKE ? LIMIT 1`).get(`%"${signalRef}"%`) as { id: string } | undefined;
+          if (open) { decide('duplicate', includeExisting ? open.id : null); if (includeExisting) outcome.proposals.push(this.getImprovement(open.id)); continue; }
+        }
         const type = this.classifyImprovement(description);
         const { proposal, duplicateOf } = this.createProposalWithOutcome({
           type,
