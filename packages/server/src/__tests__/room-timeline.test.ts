@@ -109,3 +109,79 @@ it('reads only: no row is written', () => {
   expect(db.prepare('SELECT total_changes() AS n').get()).toEqual(changes); // no INSERT, UPDATE or DELETE on any table
   expect(db.pragma('data_version', { simple: true })).toBe(before);
 });
+
+it('emits grounding, goal-gate and outcome events for the other commons judgment kinds (not all signal cards)', () => {
+  db.prepare("INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at) VALUES ('jg', 'commons_grounding', 'improvement', 'imp-1', 'h', 'panel', 'grounded', 'ok', ?)").run(at(10));
+  db.prepare("INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at) VALUES ('jgg', 'commons_signal_goal', 'improvement', 'imp-2', 'h', 'panel', 'approved', 'ok', ?)").run(at(11));
+  db.prepare("INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at) VALUES ('jo', 'commons_signal_outcome', 'goal', 'goal-9', 'h', 'panel', 'met', 'ok', ?)").run(at(12));
+  const t = roomTimeline(db, { since: at(9) });
+  expect(t.events.map((e) => [e.id, e.kind])).toEqual([
+    ['outcome:jo', 'run'], ['goal_gate:jgg', 'goal'], ['grounding:jg', 'grounding'],
+  ]);
+  expect(t.events.find((e) => e.id === 'grounding:jg')!.refs).toEqual({ improvement_id: 'imp-1' });
+  expect(t.events.find((e) => e.id === 'goal_gate:jgg')!.refs).toEqual({ improvement_id: 'imp-2' });
+  expect(t.events.find((e) => e.id === 'outcome:jo')!.refs).toEqual({ goal_id: 'goal-9' });
+});
+
+it('message and run titles carry the actor names and the action, not just question marks', () => {
+  const t = roomTimeline(db);
+  const q = t.events.find((e) => e.id === 'message:q1')!;
+  expect(q.title).toContain('agent-a');
+  expect(q.title).toContain('agent-b');
+  expect(q.title).toContain('question');
+  expect(t.events.find((e) => e.id === 'message:l1')!.title).toContain('learning');
+  expect(t.events.find((e) => e.id === 'run:r1:completed')!.title).toContain('test-gap');
+});
+
+it('a judgment with an unparseable timestamp is dropped, never an event with a null at', () => {
+  db.prepare("INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at) VALUES ('jbad', 'commons_signal', 'signal', 'sig-x', 'h', 'shadow', 'card', 'r', 'not a date')").run();
+  const t = roomTimeline(db);
+  expect(t.events.some((e) => e.id === 'signal_card:jbad')).toBe(false);
+  expect(t.events.every((e) => e.at !== null)).toBe(true);
+});
+
+it('a panel in a non-terminal status and a panel with a bad timestamp are not Room events', () => {
+  db.prepare("INSERT INTO specialist_panels (id, topic, question, status, risk_class, consensus_json, metadata, updated_at) VALUES ('panel-planned', 'planned topic', 'q', 'planned', 'low', '{}', '{}', ?)").run(at(15));
+  db.prepare("INSERT INTO specialist_panels (id, topic, question, status, risk_class, consensus_json, metadata, updated_at) VALUES ('panel-bad', 'bad ts', 'q', 'consensus_ready', 'low', '{}', '{}', 'not a date')").run();
+  const t = roomTimeline(db);
+  expect(t.events.some((e) => e.kind === 'panel' && !e.id.startsWith('panel:panel-1:'))).toBe(false);
+  expect(t.events.every((e) => e.at !== null)).toBe(true);
+});
+
+it('a source read several times is listed once in unavailable when every read fails', () => {
+  db.exec('DROP TABLE judgments');
+  const t = roomTimeline(db);
+  expect(t.unavailable).toEqual(['judgments']);
+});
+
+it('repo-maintenance and synthetic runs are excluded even when only one of the two reasons applies', () => {
+  db.prepare("INSERT INTO loop_runs (id, loop_name, mode, status, metadata, created_at, updated_at) VALUES ('rm-real', 'repo-maintenance-loop', 'closed', 'completed', '{}', ?, ?)").run(at(20), at(20));
+  db.prepare("INSERT INTO loop_runs (id, loop_name, mode, status, metadata, created_at, updated_at) VALUES ('syn-real', 'real-loop', 'closed', 'completed', ?, ?, ?)").run(JSON.stringify({ synthetic: true }), at(21), at(21));
+  db.prepare("INSERT INTO loop_runs (id, loop_name, mode, status, metadata, created_at, updated_at) VALUES ('bad-ts', 'real-loop', 'closed', 'completed', '{}', 'not a date', 'not a date')").run();
+  const runs = roomTimeline(db).events.filter((e) => e.kind === 'run');
+  expect(runs.map((e) => e.id)).toEqual(['run:r1:completed']);
+  expect(runs.every((e) => e.at !== null && e.refs.run_id !== undefined)).toBe(true);
+});
+
+it('a goal with malformed metadata is still emitted (the json helper swallows the parse error)', () => {
+  db.prepare("INSERT INTO goals (id, objective, risk_class, status, metadata, created_at, updated_at) VALUES ('g-bad', 'bad meta', 'low', 'created', '{not json', ?, ?)").run(at(25), at(25));
+  const g = roomTimeline(db, { since: at(24) }).events.find((e) => e.id === 'goal:g-bad:created')!;
+  expect(g).toBeDefined();
+  expect(g.refs).toEqual({ goal_id: 'g-bad' });
+  expect(g.actor).toBeNull();
+});
+
+it('events at the same instant tie-break by id localeCompare, not source insertion order', () => {
+  db.prepare("INSERT INTO specialist_panels (id, topic, question, status, risk_class, consensus_json, metadata, updated_at) VALUES ('p-tie', 'tie', 'q', 'consensus_ready', 'low', '{}', '{}', ?)").run(at(35));
+  db.prepare("INSERT INTO goals (id, objective, risk_class, status, metadata, created_at, updated_at) VALUES ('g-tie', 'tie', 'low', 'created', '{}', ?, ?)").run(at(35), at(35));
+  const t = roomTimeline(db, { since: at(34) });
+  expect(t.events.map((e) => e.id)).toEqual(['goal:g-tie:created', 'panel:p-tie:consensus_ready']);
+});
+
+it('a completed run with no maker lease stays unknown (actor null, detail null), never accessing a null receipt', () => {
+  db.prepare("INSERT INTO loop_runs (id, loop_name, mode, status, created_at, updated_at) VALUES ('r-nolease', 'real-loop', 'closed', 'completed', ?, ?)").run(at(40), at(40));
+  const run = roomTimeline(db, { since: at(39) }).events.find((e) => e.id === 'run:r-nolease:completed')!;
+  expect(run).toBeDefined();
+  expect(run.actor).toBeNull();
+  expect(run.detail).toBeNull();
+});
