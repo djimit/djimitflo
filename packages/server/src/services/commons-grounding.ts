@@ -81,6 +81,10 @@ const SIGNAL_SOURCE_FILES: Record<string, string> = {
   trace: 'packages/server/src/services/lease-failure.ts',
   memory: 'packages/server/src/services/memory-candidate-service.ts',
   project_room: 'packages/server/src/services/project-room.ts',
+  // an unanswered question is expired in agent-communication-service.ts, too broad to be a target; why the addressee did
+  // not answer (never connected, lapsed, no runtime) is this read model. Prod 2026-12-01: the proposal from "Commons
+  // questions to opencode-macbook expire unanswered" got no candidate at all and was skipped by every round.
+  commons: 'packages/server/src/services/agent-connection-state.ts',
 };
 export function signalSeedFile(db: Database, evidenceRefsJson: string | null | undefined, root: string): string | null {
   let refs: unknown = [];
