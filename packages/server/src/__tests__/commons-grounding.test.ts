@@ -175,6 +175,13 @@ it('a signal proposal is offered the file that writes its kind of record first (
   expect(signalSeedFile(db, JSON.stringify([`signal:${'ef'.repeat(12)}`]), root)).toBeNull();
   card('12'.repeat(12), 'memory', 'on');
   expect(signalSeedFile(db, JSON.stringify([`signal:${'12'.repeat(12)}`]), root)).toBeNull(); // memory-candidate-service.ts is not in this checkout
+  // a proposal whose words match no file is still offered its source's file, instead of being skipped by every round
+  write('packages/server/src/services/agent-connection-state.ts', 'export const state = 1;\n');
+  card('34'.repeat(12), 'commons', 'on');
+  db.prepare(`INSERT INTO self_improvements (id, type, title, description, rationale, source, status, priority, evidence_refs_json, created_at, updated_at)
+    VALUES ('sig-2', 'bug_fix', 'Zzqx anchor', 'qqvvzz poll-cadence', 'r', 'reflection', 'needs_grounding', 0.5, ?, ?, ?)`)
+    .run(JSON.stringify([`signal:${'34'.repeat(12)}`]), new Date(Date.now() + 1000).toISOString(), new Date().toISOString());
+  expect(pickGroundingTopic(db, root)!.evidence).toEqual(['proposal:sig-2', 'file:packages/server/src/services/agent-connection-state.ts']);
   write('packages/server/src/services/lease-failure.ts', 'x\n'.repeat(900));
   expect(signalSeedFile(db, JSON.stringify([`signal:${SIG}`]), root)).toBeNull();
 });
