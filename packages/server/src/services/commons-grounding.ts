@@ -23,7 +23,7 @@ export function repoRoot(env: NodeJS.ProcessEnv = process.env): string {
 const STOP = new Set(['about', 'after', 'agent', 'agents', 'before', 'being', 'change', 'could', 'djimitflo', 'every', 'evidence', 'first', 'improve', 'improvement', 'means', 'other', 'peer', 'proposal', 'should', 'system', 'their', 'there', 'these', 'thing', 'through', 'unverified', 'where', 'which', 'while', 'would']);
 // Never ground into these: the same boundary as the evolve-loop design (no security/auth/deploy changes by the loop).
 const MAX_TARGET_LINES = 800;
-const SENSITIVE = /(^|\/)(auth|secrets?|deploy|\.env|\.github)(\/|\.|$)|middleware\/auth|spawn-token/i;
+export const SENSITIVE = /(^|\/)(auth|secrets?|deploy|\.env|\.github)(\/|\.|$)|middleware\/auth|spawn-token/i;
 
 /** Distinctive words of a proposal: identifiers first (camelCase, kebab, snake), then long words. */
 export function keywords(text: string, max = 6): string[] {
@@ -70,22 +70,55 @@ export function wikiPagesFor(files: string[], root: string, max = 3): string[] {
   return pages.sort().slice(0, max);
 }
 
+/**
+ * A proposal from a signal thread (evidence ref `signal:<signature>`, commons-signal-bridge.ts) is about a kind of record,
+ * and the file that writes that record is the first place to look. Prod 2026-11-30: the first signal proposal ("maker
+ * leases fail at maker (unknown)") was offered shipped-code-scan.ts and segml-psychometry-bridge.ts — keyword hits on
+ * "content-hash" and "instrumentation" — and the resident duly picked the scanner. Only sources with one focused,
+ * non-protected writer are listed; the others keep the keyword search.
+ */
+const SIGNAL_SOURCE_FILES: Record<string, string> = {
+  trace: 'packages/server/src/services/lease-failure.ts',
+  memory: 'packages/server/src/services/memory-candidate-service.ts',
+  project_room: 'packages/server/src/services/project-room.ts',
+  // an unanswered question is expired in agent-communication-service.ts, too broad to be a target; why the addressee did
+  // not answer (never connected, lapsed, no runtime) is this read model. Prod 2026-12-01: the proposal from "Commons
+  // questions to opencode-macbook expire unanswered" got no candidate at all and was skipped by every round.
+  commons: 'packages/server/src/services/agent-connection-state.ts',
+};
+export function signalSeedFile(db: Database, evidenceRefsJson: string | null | undefined, root: string): string | null {
+  let refs: unknown = [];
+  try { refs = JSON.parse(evidenceRefsJson || '[]'); } catch { return null; }
+  const signature = (Array.isArray(refs) ? refs : []).map((r) => /^signal:([0-9a-f]{8,64})$/.exec(String(r))?.[1]).find(Boolean);
+  if (!signature) return null;
+  let source: string | null = null;
+  try {
+    source = (db.prepare("SELECT json_extract(answers_json, '$.source') AS source FROM judgments WHERE judgment = 'commons_signal' AND subject_id = ? AND mode = 'on' ORDER BY created_at DESC LIMIT 1")
+      .get(signature) as { source: string | null } | undefined)?.source ?? null;
+  } catch { return null; }
+  const file = source ? SIGNAL_SOURCE_FILES[source] : undefined;
+  // the same limits as any candidate: it exists, is not sensitive and is focused enough to be a valid target
+  try { return file && !SENSITIVE.test(file) && readFileSync(resolve(root, file), 'utf8').split('\n').length <= MAX_TARGET_LINES ? file : null; } catch { return null; }
+}
+
 export interface GroundingTopic { topic: string; topicRef: string; evidence: string[]; contexts: [string, string] }
 
 /** Newest parked proposal not discussed yet that the code search can place; skips ones triage already called another system. */
 export function pickGroundingTopic(db: Database, root = repoRoot()): GroundingTopic | null {
   const discussed = `('proposal:' || s.id) NOT IN (SELECT json_extract(payload_json, '$.params.topic_ref') FROM agent_messages
     WHERE json_extract(payload_json, '$.action') = 'social.question' AND json_type(payload_json, '$.params.topic_ref') = 'text')`;
-  let rows: Array<{ id: string; title: string; description: string }>;
+  let rows: Array<{ id: string; title: string; description: string; refs: string | null }>;
   try {
-    rows = db.prepare(`SELECT s.id, s.title, s.description FROM self_improvements s
+    rows = db.prepare(`SELECT s.id, s.title, s.description, s.evidence_refs_json AS refs FROM self_improvements s
       WHERE s.status = 'needs_grounding' AND s.refined_at IS NULL AND ${discussed}
         AND NOT EXISTS (SELECT 1 FROM judgments j WHERE j.judgment = 'reflection_triage' AND j.subject_id = s.id
           AND (j.reason LIKE '%jev=other_system%' OR j.reason LIKE '%jev=aspiration%'))
       ORDER BY s.created_at DESC LIMIT 10`).all() as typeof rows;
   } catch { return null; } // agent_messages/judgments missing on minimal schemas
   for (const p of rows) {
-    const files = candidateFiles(`${p.title} ${p.description}`, root);
+    const seed = signalSeedFile(db, p.refs, root);
+    const found = candidateFiles(`${p.title} ${p.description}`, root);
+    const files = seed ? [seed, ...found.filter((f) => f !== seed)].slice(0, 5) : found;
     if (!files.length) continue;
     const topicRef = `proposal:${p.id}`;
     const wiki = wikiPagesFor(files, root);
@@ -108,8 +141,11 @@ export function pickGroundingTopic(db: Database, root = repoRoot()): GroundingTo
 /** The last TARGET:/TEST: lines of an answer. */
 export function parseGrounding(text: string): { target?: string; test?: string } {
   // trailing punctuation is prose, not part of the path (prod 2026-09-25: "TARGET: none," was read as the file "none,")
-  const last = (label: string) => [...text.matchAll(new RegExp(`${label}:\\s*\`?([^\\s\`"]+)`, 'gi'))].at(-1)?.[1]?.replace(/[.,;:)\]'"]+$/, '');
-  return { target: last('TARGET'), test: last('TEST') };
+  const all = (label: string) => [...text.matchAll(new RegExp(`${label}:\\s*\`?([^\\s\`"]+)`, 'gi'))].map((m) => m[1]?.replace(/[.,;:)\]'"]+$/, ''));
+  const last = (label: string) => all(label).at(-1);
+  // "Falsifiable test: constructing two records…" is prose, not the TEST line (prod 2026-11-30: read as the test file
+  // "constructing"). The last match that looks like a path wins; without one the last match stands, as before.
+  return { target: last('TARGET'), test: all('TEST').filter((t) => t?.includes('/')).at(-1) ?? last('TEST') };
 }
 
 const inside = (root: string, p: string) => { const base = resolve(root); const full = resolve(base, p); return full.startsWith(base + sep) ? full : null; };

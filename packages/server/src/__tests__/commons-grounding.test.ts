@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { AgentCommunicationService } from '../services/agent-communication-service';
-import { candidateFiles, parseGrounding, pickGroundingTopic, recordCommonsGrounding, validateGrounding } from '../services/commons-grounding';
+import { candidateFiles, parseGrounding, pickGroundingTopic, recordCommonsGrounding, signalSeedFile, validateGrounding } from '../services/commons-grounding';
 
 let db: Database.Database; let root: string;
 const env = { ...process.env };
@@ -148,4 +148,56 @@ it('never offers a file too broad to be a target as a candidate', () => {
   write('packages/server/src/services/huge-sweepZombies.ts', 'sweepZombies\n'.repeat(900));
   execFileSync('git', ['-C', root, 'add', '.']);
   expect(candidateFiles('Make sweepZombies close stale runs', root)).toEqual(['packages/server/src/services/queue-hygiene-service.ts']);
+});
+
+it('a signal proposal is offered the file that writes its kind of record first (prod 2026-11-30: it got a scanner and picked it)', () => {
+  const SIG = 'ab'.repeat(12);
+  write('packages/server/src/services/lease-failure.ts', 'export const failure = 1;\n');
+  write('packages/server/src/services/shipped-code-scan.ts', 'export const contentHash = "content-hash instrumentation";\n');
+  execFileSync('git', ['-C', root, 'add', '.']);
+  const card = (signature: string, source: string, mode: string) => db.prepare("INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at) VALUES (?, 'commons_signal', 'signal', ?, 'h', ?, 'card', 'r', ?, ?)")
+    .run(`c-${signature}-${mode}`, signature, mode, JSON.stringify({ signature, source }), new Date().toISOString());
+  card(SIG, 'trace', 'on');
+  db.prepare(`INSERT INTO self_improvements (id, type, title, description, rationale, source, status, priority, evidence_refs_json, created_at, updated_at)
+    VALUES ('sig-1', 'bug_fix', 'Causal-Trace Anchor', 'the failure record must include a content-hash; add instrumentation', 'r', 'reflection', 'needs_grounding', 0.5, ?, ?, ?)`)
+    .run(JSON.stringify(['reflection:x', `signal:${SIG}`]), new Date().toISOString(), new Date().toISOString());
+  const topic = pickGroundingTopic(db, root)!;
+  expect(topic.evidence.slice(0, 3)).toEqual(['proposal:sig-1', 'file:packages/server/src/services/lease-failure.ts', 'file:packages/server/src/services/shipped-code-scan.ts']);
+  expect(topic.contexts[0]).toContain('candidate files: packages/server/src/services/lease-failure.ts, packages/server/src/services/shipped-code-scan.ts');
+
+  expect(signalSeedFile(db, JSON.stringify([`signal:${SIG}`]), root)).toBe('packages/server/src/services/lease-failure.ts');
+  // not a signal proposal, no card in `on`, a source without one focused writer, a missing or too broad file: the keyword search only
+  expect(signalSeedFile(db, '["reflection:x"]', root)).toBeNull();
+  expect(signalSeedFile(db, 'not json', root)).toBeNull();
+  card('cd'.repeat(12), 'trace', 'shadow');
+  expect(signalSeedFile(db, JSON.stringify([`signal:${'cd'.repeat(12)}`]), root)).toBeNull();
+  card('ef'.repeat(12), 'loop', 'on');
+  expect(signalSeedFile(db, JSON.stringify([`signal:${'ef'.repeat(12)}`]), root)).toBeNull();
+  card('12'.repeat(12), 'memory', 'on');
+  expect(signalSeedFile(db, JSON.stringify([`signal:${'12'.repeat(12)}`]), root)).toBeNull(); // memory-candidate-service.ts is not in this checkout
+  // a proposal whose words match no file is still offered its source's file, instead of being skipped by every round
+  write('packages/server/src/services/agent-connection-state.ts', 'export const state = 1;\n');
+  card('34'.repeat(12), 'commons', 'on');
+  db.prepare(`INSERT INTO self_improvements (id, type, title, description, rationale, source, status, priority, evidence_refs_json, created_at, updated_at)
+    VALUES ('sig-2', 'bug_fix', 'Zzqx anchor', 'qqvvzz poll-cadence', 'r', 'reflection', 'needs_grounding', 0.5, ?, ?, ?)`)
+    .run(JSON.stringify([`signal:${'34'.repeat(12)}`]), new Date(Date.now() + 1000).toISOString(), new Date().toISOString());
+  expect(pickGroundingTopic(db, root)!.evidence).toEqual(['proposal:sig-2', 'file:packages/server/src/services/agent-connection-state.ts']);
+  write('packages/server/src/services/lease-failure.ts', 'x\n'.repeat(900));
+  expect(signalSeedFile(db, JSON.stringify([`signal:${SIG}`]), root)).toBeNull();
+});
+
+it('a signal proposal the keyword search cannot place is still offered its writer', () => {
+  write('packages/server/src/services/lease-failure.ts', 'export const failure = 1;\n');
+  execFileSync('git', ['-C', root, 'add', '.']);
+  db.prepare("INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at) VALUES ('c', 'commons_signal', 'signal', ?, 'h', 'on', 'card', 'r', ?, ?)")
+    .run('ab'.repeat(12), JSON.stringify({ source: 'trace' }), new Date().toISOString());
+  db.prepare(`INSERT INTO self_improvements (id, type, title, description, rationale, source, status, priority, evidence_refs_json, created_at, updated_at)
+    VALUES ('sig-2', 'bug_fix', 'xyzzy plugh', 'frobnicate', 'r', 'reflection', 'needs_grounding', 0.5, ?, ?, ?)`).run(JSON.stringify([`signal:${'ab'.repeat(12)}`]), new Date().toISOString(), new Date().toISOString());
+  expect(pickGroundingTopic(db, root)!.evidence).toEqual(['proposal:sig-2', 'file:packages/server/src/services/lease-failure.ts']);
+});
+
+it('the TEST line is a path: "Falsifiable test: constructing…" in the prose is not the test file (prod 2026-11-30)', () => {
+  expect(parseGrounding('TARGET: packages/a.ts\nTEST: packages/server/src/__tests__/a.test.ts\nFalsifiable test: constructing two records must differ')).toEqual({ target: 'packages/a.ts', test: 'packages/server/src/__tests__/a.test.ts' });
+  expect(parseGrounding('TARGET: packages/a.ts. Falsifiable test: constructing two records')).toEqual({ target: 'packages/a.ts', test: 'constructing' }); // no path anywhere: the last match stands, and validation refuses it
+  expect(parseGrounding('TEST: packages/server/src/__tests__/a.test.ts\nTEST: packages/server/src/__tests__/b.test.ts').test).toBe('packages/server/src/__tests__/b.test.ts');
 });

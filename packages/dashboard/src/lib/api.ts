@@ -1994,6 +1994,13 @@ async function apiError(response: Response, prefix: string): Promise<ApiError> {
   });
 }
 
+export interface RoomTimelineEvent {
+  id: string; at: string; kind: 'message' | 'signal_card' | 'grounding' | 'proposal' | 'panel' | 'goal' | 'run';
+  actor: string | null; title: string; detail: string | null; state: string | null;
+  refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; signature?: string };
+}
+export interface RoomTimeline { events: RoomTimelineEvent[]; since: string | null; latest: string | null; unavailable: string[]; window: number }
+
 export interface ProjectRoomSummary { id: string; objective: string; status: string; updated_at: string; plan_version: number | null; runs: number }
 export interface ProjectRoomLease { id: string; role: string; runtime: string; status: string; superseded: boolean; task: { id: string; status: string | null } | null;
   /** delivered = the plan block's receipt is on the lease; loaded = the prompt sent contained the plan digest (null = not measured) */
@@ -2802,6 +2809,12 @@ class ApiClient {
   async getAgentInteractions(params: { agent_id?: string; correlation_id?: string; status?: string; source?: string; limit?: number } = {}): Promise<{ interactions: AgentInteractionRecord[]; data_quality?: 'COMPLETE' | 'DEGRADED'; unavailable_sources?: string[] }> {
     const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]));
     return this.request(`/swarms/intelligence/interactions${query.size ? `?${query}` : ''}`);
+  }
+
+  /** Room timeline: one read-only stream of messages, signal cards, groundings, proposals, panel decisions, goals and runs. */
+  async getRoomTimeline(params: { since?: string | null; limit?: number; ref?: string | null } = {}): Promise<RoomTimeline> {
+    const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '').map(([key, value]) => [key, String(value)]));
+    return this.request(`/swarm-v2/room-timeline${query.size ? `?${query}` : ''}`);
   }
 
   /** Engineering project room (COMMONS_PROJECT_ROOM_MODE): goals that use it, and one goal's dossier. */
