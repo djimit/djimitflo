@@ -138,7 +138,7 @@ export function expertUnitDedupe(db: Database, opts: { limit?: number; now?: num
     }
   }
 
-  let knowledge_fitness: { inventory_before: number; inventory_after: number; used_items_before: number; used_items_after: number; used_items_in_duplicate_clusters: number; unused_before: number; unused_after: number } | null = null;
+  let knowledge_fitness: { inventory_before: number; inventory_after: number; used_items_before: number; used_items_after: number; used_items_in_duplicate_clusters: number; unused_before: number; unused_after: number } | null;
   try {
     const fitness = knowledgeFitness(db, opts.now ?? Date.now(), Number.MAX_SAFE_INTEGER);
     const used = new Set(fitness.top.filter((i) => i.kind === 'expert_unit' && canonicalOf.has(i.id)).map((i) => i.id));
