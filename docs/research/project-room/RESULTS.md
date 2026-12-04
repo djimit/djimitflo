@@ -16,4 +16,9 @@ hidden check needs (step 1 of the protocol exists to find that out).
 
 ## Deviations
 
-None yet.
+2026-12-04 development preflight on task `d932cbdf3a82`, with no model sessions. The frozen command passed a
+repository-relative test path to Vitest running inside the server workspace. Both the parent and the known solution
+exited zero with no tests discovered. The runner now passes absolute paths and requires a report with executed
+assertions for every hidden file. With dependencies installed, five assertions ran on the parent (one failed) and
+the same five passed on the known solution. Parent-only fetches also accept a shallow source checkout. The frozen
+task selection, arm order and outcome definitions are unchanged. This check contributes no task-arm observations.

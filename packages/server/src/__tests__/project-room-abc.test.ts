@@ -72,6 +72,20 @@ it('runs each arm in its own workspace without the solution, with the same maker
   expect(broken).toMatchObject({ observation: 'EVALUATION_ERROR', reason: expect.stringMatching(/check did not run/) });
 });
 
+it('refuses to score a workspace test script that exits zero without running hidden tests', async () => {
+  git('checkout', '-q', 'HEAD~1');
+  fs.mkdirSync(path.join(repo, 'packages/server'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ private: true, workspaces: ['packages/server'] }));
+  fs.writeFileSync(path.join(repo, 'packages/server/package.json'), JSON.stringify({ name: '@djimitflo/server', scripts: { test: 'node empty.cjs' } }));
+  fs.writeFileSync(path.join(repo, 'packages/server/empty.cjs'), 'process.exitCode = 0;');
+  commit('add workspace fixture');
+  git('cherry-pick', '--no-commit', solution);
+  solution = commit('sum adds its arguments');
+  const m = freezeManifest(repo, { seed: 1, dev: 1, holdout: 0, check: ['npm', 'run', 'test', '-w', '@djimitflo/server', '--', '{tests}'], mine });
+  const result = await runArm(m, m.tasks[0], 'A', repo, deps([]), path.join(root, 'work'));
+  expect(result.observation).toBe('EVALUATION_ERROR');
+});
+
 it('analysis keeps every task in the denominator and reports paired differences only where both arms were scored', () => {
   const tasks = Array.from({ length: 8 }, (_, i) => ({ id: `t${i}`, set: 'holdout' as const, commit: '', parent: '', source: '', tests: [], subject: '' }));
   const m = { schema_version: 1 as const, experiment: 'PR-ABC-001' as const, frozen_at_commit: '', seed: 1, budget: { max_tokens: 1, max_runtime_ms: 1 }, check: [], tasks, digest: 'x' };

@@ -75,7 +75,7 @@ export async function runArm(manifest: AbcManifest, task: AbcTask, arm: Arm, rep
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(clone, { recursive: true });
     // only the parent and its ancestors: the solution commit is not in this repository
     git(clone, ['init', '-q']);
-    git(clone, ['-c', 'uploadpack.allowAnySHA1InWant=true', 'fetch', '-q', '--no-tags', repo, task.parent]);
+    git(clone, ['-c', 'uploadpack.allowAnySHA1InWant=true', 'fetch', '-q', '--update-shallow', '--no-tags', repo, task.parent]);
     git(clone, ['checkout', '-q', '-B', 'main', 'FETCH_HEAD']);
     try { git(clone, ['cat-file', '-e', `${task.commit}^{commit}`]); return row('EVALUATION_ERROR', 'the workspace contains the solution commit'); } catch { /* as intended */ }
     db.exec(schema); runMigrations(db); db.pragma('foreign_keys = OFF');
@@ -104,9 +104,26 @@ export async function runArm(manifest: AbcManifest, task: AbcTask, arm: Arm, rep
     // hidden acceptance check: the solution commit's tests, placed only now
     const wt = lease.worktree_path!;
     for (const t of task.tests) { fs.mkdirSync(path.dirname(path.join(wt, t)), { recursive: true }); fs.writeFileSync(path.join(wt, t), execFileSync('git', ['show', `${task.commit}:${t}`], { cwd: repo, maxBuffer: 16 * 1024 * 1024 })); }
-    const argv = manifest.check.flatMap((a) => (a === '{tests}' ? task.tests : [a]));
+    const workspaceVitest = manifest.check.join(' ') === 'npm run test -w @djimitflo/server -- {tests}';
+    const report = path.join(dir, 'hidden-vitest.json');
+    const testArgs = workspaceVitest
+      ? ['--reporter=json', `--outputFile=${report}`, ...task.tests.map((file) => path.resolve(wt, file))]
+      : task.tests;
+    const argv = manifest.check.flatMap((a) => (a === '{tests}' ? testArgs : [a]));
     const check = spawnSync(argv[0], argv.slice(1), { cwd: wt, encoding: 'utf8', timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
     if (check.error || check.status === null) return row('EVALUATION_ERROR', `check did not run: ${check.error?.message ?? `signal ${check.signal}`}`.slice(0, 200), { tokens, plan_version: planVersion });
+    if (workspaceVitest) {
+      if (!fs.existsSync(report)) return row('EVALUATION_ERROR', 'hidden Vitest report missing', { tokens, plan_version: planVersion });
+      const { testResults } = JSON.parse(fs.readFileSync(report, 'utf8')) as {
+        testResults: Array<{ name: string; assertionResults: Array<{ status: string }> }>;
+      };
+      for (const file of task.tests) {
+        const suite = testResults.find((result) => path.resolve(result.name) === fs.realpathSync(path.resolve(wt, file)));
+        if (!suite?.assertionResults.some((test) => test.status === 'passed' || test.status === 'failed')) {
+          return row('EVALUATION_ERROR', `no hidden assertions ran in ${file}`, { tokens, plan_version: planVersion });
+        }
+      }
+    }
     return row(check.status === 0 ? 'PASS' : 'FAIL', check.status === 0 ? null : `hidden check exit ${check.status}`, { tokens, plan_version: planVersion });
   } catch (error) {
     return row('EVALUATION_ERROR', (error instanceof Error ? error.message : String(error)).slice(0, 200));
