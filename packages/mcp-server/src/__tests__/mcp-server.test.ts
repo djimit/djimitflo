@@ -130,12 +130,71 @@ describe('MCP Server Tools', () => {
     expect(toolNames).toContain('djimitflo_get_mission_control');
     expect(toolNames).toContain('djimitflo_get_system_health');
     expect(toolNames).toContain('djimitflo_get_data_provenance');
+    expect(toolNames).toContain('djimitflo_get_operational_readiness');
+    expect(toolNames).toContain('djimitflo_get_trace_health');
     expect(toolNames).toContain('notebook_list');
     expect(toolNames).toContain('explainer_create_task');
     expect(toolNames).toContain('djimitflo_authority_emit');
     expect(toolNames).toContain('djimitflo_authority_trace');
     expect(toolNames).toContain('djimitflo_generate_export');
     expect(toolNames).toContain('djimitflo_council_ask');
+  });
+
+  it('reports operational readiness as read-only and preserves unknown signals', async () => {
+    const tool = (server as any)._registeredTools['djimitflo_get_operational_readiness'];
+    const result = await tool.handler({ staleAfterMinutes: 30, recentErrorLimit: 5 });
+    const parsed = JSON.parse(result.content[0].text);
+    expect(parsed.read_only).toBe(true);
+    expect(parsed.database.instance_id).toBeNull();
+    expect(parsed.signals.active_loops).toBe(0);
+    expect(parsed.signals.pending_approvals).toBeNull();
+    expect(parsed.unknown_signals).toContain('approvals.status unavailable');
+  });
+
+  it('reports trace health without turning missing trace tables into zero', async () => {
+    const tool = (server as any)._registeredTools['djimitflo_get_trace_health'];
+    const result = await tool.handler({ limit: 5 });
+    const parsed = JSON.parse(result.content[0].text);
+    expect(parsed.read_only).toBe(true);
+    expect(parsed.mcp_tool_usage).toBeDefined();
+    expect(parsed.token_usage_quality.rows).toBe(0);
+    expect(parsed.trace_tables.authority_events).toBeNull();
+    expect(parsed.unknown_signals).toContain('authority_events unavailable');
+  });
+
+  it('counts all stale sidecars, omits the catalog and expires historical errors', async () => {
+    dbHandle.db.exec(`
+      ALTER TABLE approvals ADD COLUMN status TEXT;
+      INSERT INTO mcp_servers (id, status) VALUES ('djimitflo-runtime', 'running');
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 53)
+        INSERT INTO mcp_servers (id, status) SELECT 'sidecar-' || i, 'running' FROM n;
+      INSERT INTO loop_events (id, level, created_at) VALUES ('old', 'error', '2000-01-01');
+    `);
+    const tool = (server as any)._registeredTools.djimitflo_get_operational_readiness;
+    const run = async () => JSON.parse((await tool.handler({})).content[0].text);
+    const first = await run();
+    expect(first.signals.stale_mcp_servers).toBe(53);
+    expect(first.stale_mcp_servers).toHaveLength(50);
+    expect(first.recent_errors).toEqual([]);
+    dbHandle.db.exec('DROP TABLE approvals; DROP TABLE goals;');
+    const incomplete = await run();
+    expect(incomplete.status).toBe('insufficient');
+    expect(incomplete.unknown_signals).toEqual(expect.arrayContaining(['approvals.status unavailable', 'pending_goals unavailable']));
+  });
+
+  it('marks corrupt token usage and missing quality columns', async () => {
+    dbHandle.db.exec(`
+      CREATE TABLE authority_events (id TEXT);
+      CREATE TABLE execution_summaries (id TEXT);
+      INSERT INTO token_usage_log (id, model, provider, cost, total_tokens) VALUES ('bad','m','p',-1,-1);
+    `);
+    const tool = (server as any)._registeredTools.djimitflo_get_trace_health;
+    const run = async () => JSON.parse((await tool.handler({})).content[0].text);
+    expect((await run()).status).toBe('needs_attention');
+    dbHandle.db.exec('ALTER TABLE token_usage_log DROP COLUMN cost');
+    const partial = await run();
+    expect(partial.status).toBe('insufficient');
+    expect(partial.unknown_signals).toContain('token_usage_quality.negative_cost unavailable');
   });
 
   it('list_loop_runs returns empty array when no runs', async () => {
