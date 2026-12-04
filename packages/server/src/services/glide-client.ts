@@ -13,15 +13,16 @@ export interface GlideRequest {
   questions: Record<string, GlideQuestion>;
 }
 
+const probability = z.number().min(0).max(1);
 const answerFields = z.object({
-  confidence: z.number().optional(),
-  expected_level: z.number().optional(),
-  probabilities: z.record(z.string(), z.number()).optional(),
+  confidence: probability.optional(),
+  expected_level: z.number().nonnegative().optional(),
+  probabilities: z.record(z.string(), probability).optional(),
 });
 const answerSchema = z.discriminatedUnion('type', [
   answerFields.extend({ type: z.literal('choice'), choice: z.string() }),
-  answerFields.extend({ type: z.literal('noul'), noul: z.number() }),
-  answerFields.extend({ type: z.literal('score'), score: z.number() }),
+  answerFields.extend({ type: z.literal('noul'), noul: probability }),
+  answerFields.extend({ type: z.literal('score'), score: z.number().int().nonnegative() }),
 ]);
 const responseSchema = z.object({
   model: z.string().optional(),
@@ -58,7 +59,17 @@ export class GlideClient {
     const result = responseSchema.safeParse(await response.json());
     if (!result.success) throw new Error('GLIDE_INVALID_RESPONSE');
     for (const [name, question] of Object.entries(request.questions)) {
-      if (result.data.answers[name]?.type !== question.type) throw new Error('GLIDE_INVALID_RESPONSE');
+      const answer = result.data.answers[name];
+      if (answer?.type !== question.type) throw new Error('GLIDE_INVALID_RESPONSE');
+      if (answer.type === 'choice' && question.criteria && !Object.hasOwn(question.criteria, answer.choice)) {
+        throw new Error('GLIDE_INVALID_RESPONSE');
+      }
+      if (answer.type === 'score') {
+        const levels = question.criteria ? Object.keys(question.criteria).length : question.levels?.length;
+        if (levels !== undefined && (answer.score >= levels || (answer.expected_level ?? 0) > levels - 1)) {
+          throw new Error('GLIDE_INVALID_RESPONSE');
+        }
+      }
     }
     return result.data;
   }

@@ -26,6 +26,20 @@ describe('GlideClient', () => {
     },
   );
 
+  it('checks probabilities, score levels and the allowed choice keys', async () => {
+    const questions = {
+      urgent: { type: 'noul', instructions: 'Urgent?' },
+      route: { type: 'choice', instructions: 'Where?', criteria: { local: '' } },
+      risk: { type: 'score', instructions: 'Risk?', criteria: { '0': 'low', '1': 'high' } },
+    } as const;
+    const valid = { urgent: { type: 'noul', noul: 0.8 }, route: { type: 'choice', choice: 'local' }, risk: { type: 'score', score: 1, expected_level: 0.8 } };
+    const decide = (answers: unknown) => new GlideClient('http://glide', '', 5_000, vi.fn(async () => response({ answers }))).decide({ questions, state: {} });
+    await expect(decide(valid)).resolves.toMatchObject({ answers: valid });
+    for (const change of [{ urgent: { type: 'noul', noul: -1 } }, { risk: { type: 'score', score: 2 } }, { route: { type: 'choice', choice: 'other' } }]) {
+      await expect(decide({ ...valid, ...change })).rejects.toThrow('GLIDE_INVALID_RESPONSE');
+    }
+  });
+
   it('fails closed on HTTP and malformed responses', async () => {
     await expect(new GlideClient('http://glide', '', 5_000, vi.fn(async () => response({ error: 'down' }, false, 503))).decide({ state: 'x', questions: {} })).rejects.toThrow('GLIDE_HTTP_503');
     await expect(new GlideClient('http://glide', '', 5_000, vi.fn(async () => response({ nope: true }))).decide({ state: 'x', questions: {} })).rejects.toThrow('GLIDE_INVALID_RESPONSE');
