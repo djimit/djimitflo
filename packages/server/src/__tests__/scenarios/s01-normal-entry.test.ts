@@ -29,6 +29,9 @@ import { startHarness, makeFixtureRepo, until, envSnapshot, recordObs, type Harn
 import { LoopDaemon } from '../../services/loop-daemon';
 import { LoopService } from '../../services/loop-service';
 
+// Keep scenario admission independent of the wall clock; expiry has its own engine test.
+vi.mock('../../execution/runtime-admission', () => import('../helpers/admission-now').then((m) => m.admissionAtFixedNow()));
+
 const failing = process.env.SCENARIO_STRICT === '1' ? it : it.fails;
 const ENV_KEYS = ['SELF_IMPROVEMENT_OBJECTIVE_LOOP_ENABLED', 'LOOP_DAEMON_MAKER_RUNTIME', 'LOOP_DAEMON_REPOSITORY_PATH',
   'LOOP_DAEMON_AUTOMATED_CHECKER_ENABLED', 'LOOP_DAEMON_AUTOMATED_SECURITY_CHECKER_ENABLED', 'LOOP_WORKTREE_ROOT',
@@ -175,6 +178,7 @@ describe('S1 normal entry (E3, mock executor)', { timeout: 120_000 }, () => {
 
     const executed = await h.api('POST', `/tasks/${taskId}/execute`, { executor: 'mock' });
     expect(executed.status).toBe(200);
+    expect(executed.body.status, executed.body.reason ?? executed.body.message).toBe('started');
     const statuses: string[] = [];
     const final = await until(async () => {
       const t = await h.api('GET', `/tasks/${taskId}`);
