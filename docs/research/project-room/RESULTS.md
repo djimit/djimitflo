@@ -1,18 +1,21 @@
 # PR-ABC-001: results
 
-**Status: NOT_RUN.** No task-arm has been executed with a model. Every cell below is NOT_RUN, not a zero and not a failure.
+**Status: development smoke blocked before model execution.** The one-task live attempt on `d932cbdf3a82` produced three
+evaluation errors. No task received a PASS or FAIL. The frozen holdout has not been opened.
 
 | Set | Arm A | Arm B | Arm C |
 | --- | --- | --- | --- |
-| development (20) | NOT_RUN | NOT_RUN | NOT_RUN |
+| development (20) | 1 EVALUATION_ERROR, 19 NOT_RUN | 1 EVALUATION_ERROR, 19 NOT_RUN | 1 EVALUATION_ERROR, 19 NOT_RUN |
 | holdout (10) | NOT_RUN | NOT_RUN | NOT_RUN |
 
-What exists: the frozen manifest and protocol, the runner, and its local verification with scripted adapters on a fixture
-repository (`packages/server/src/__tests__/project-room-abc.test.ts`): isolation of the workspace from the solution commit,
-the hidden check, the arm schedule and the paired analysis. That verifies the pipeline; it says nothing about the effect.
+The maker returned `LOOP_WORKER_EXECUTION_DENIED`. The two planner workflows stopped when the task execution policy
+required approval. Their reported model usage was zero. Maker usage was unreported. The runner creates a new in-memory
+database for each arm and closes it when the arm returns. An approval from those attempts cannot be resumed.
+The first-attempt rows are in [dev-smoke-20261204.jsonl](dev-smoke-20261204.jsonl). Preserve them in the rows ledger if
+the experiment resumes so the registered retry limit holds. There are no usable pairs.
 
-Not verified: a live run on any runtime; that a maker worktree made from a parent-only repository has the dependencies the
-hidden check needs (step 1 of the protocol exists to find that out).
+Scripted adapters verify the workflow mechanics. The development preflight below verifies the hidden test in a
+dependency-equipped checkout. A live maker reaching that check remains unverified.
 
 ## Deviations
 
