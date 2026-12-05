@@ -86,6 +86,22 @@ and a repository scan requires both `create:task` and `execute:task`.
   Record the before/after differences and the deployment identity. An operator
   with `manage:config` applies the reviewed runtime sync when needed.
 
+## Swarm Mission Control proof checkout
+
+The December 5 production inspection found the service working in `/app`.
+Git could resolve the deployed commit in `/workspace/djimitflo`, the configured
+loop checkout. Run Proof had persisted `/app` as its repository. Plan Capacity
+uses worker leases and queue classes and has a separate execution path.
+
+- [x] Reproduce the HTTP proof failure with a server working directory outside
+  Git. Use the proof-specific checkout first, then the configured loop checkout.
+  Verify real Git worktree creation at the expected source commit in isolation.
+- [ ] After deployment, verify the release checkout inside the container using
+  the [proof runbook](../proof-runbook.md#mission-control-checkout). For an
+  operator-authorized real proof, record the run ID, source commit, maker and
+  checker outcomes and deterministic checks. Worktree readiness alone does
+  not establish a successful proof.
+
 ## Phase 3 — knowledge and skill evaluation
 
 Use existing Engram, Qdrant, GraphStore and skill registries with additional

@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { createSwarmRoutes } from '../routes/swarms';
+import { LoopService } from '../services/loop-service';
 import { errorHandler } from '../middleware/error-handler';
 
 let inGitRepo = true;
@@ -284,6 +285,28 @@ describeOrSkip('swarm proof runs', { hookTimeout: 30_000, testTimeout: 30_000 },
     expect(claims).not.toContain('The remaining runtime upgrade is replacing mock execution with Codex/OpenCode process spawn.');
   });
 
+  it('prepares the real proof worktree from the loop checkout when the server cwd is not a repository', async () => {
+    vi.stubEnv('PROOF_RUN_REPOSITORY_PATH', '');
+    vi.stubEnv('LOOP_DAEMON_REPOSITORY_PATH', tempRepoDir);
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(evidenceRoot);
+    const create = LoopService.prototype.createWorktree;
+    let worktree: string | undefined;
+    const prepare = vi.spyOn(LoopService.prototype, 'createWorktree').mockImplementation(function (this: LoopService, ...args) {
+      worktree = create.apply(this, args);
+      throw new Error('test stopped after real worktree creation');
+    });
+    try {
+      const response = await fetch(`${baseUrl}/swarms/proof-runs`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runtime: 'codex' }),
+      });
+      expect(response.status).toBe(503);
+      expect(prepare.mock.calls[0]?.[0]).toBe(tempRepoDir);
+      expect(worktree).toBeDefined();
+      const head = (dir: string) => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      expect(head(worktree!)).toBe(head(tempRepoDir));
+    } finally { prepare.mockRestore(); cwd.mockRestore(); vi.unstubAllEnvs(); }
+  });
+
   it('returns a deterministic 503 PROOF_RUN_RUNTIME_FAILED when worktree creation fails', async () => {
     // Point the explicit repository path at a non-git dir so createWorktree's
     // `git rev-parse`/`git worktree add` fails. createRuntimeProofRun wraps that
@@ -300,6 +323,7 @@ describeOrSkip('swarm proof runs', { hookTimeout: 30_000, testTimeout: 30_000 },
       expect(res.status).toBe(503);
       const body = await res.json() as any;
       expect(body.error.code).toBe('PROOF_RUN_RUNTIME_FAILED');
+      expect(body.error.message).toContain('Check PROOF_RUN_REPOSITORY_PATH');
       // AUTHZ-F1: the distilled failure rule (it embeds the raw error text) is proposed, never self-promoted into the
       // engineering rules that assignment-context injects into maker prompts; only the operator's promote route can do that.
       const rules = db.prepare("SELECT status, promotion_status, metadata FROM memory_candidates WHERE memory_type = 'engineering_rule'").all() as Array<{ status: string; promotion_status: string; metadata: string }>;
