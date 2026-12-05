@@ -28,6 +28,27 @@
 - [ ] Backup endpoints return 403 for non-admin
 - [ ] Export audit endpoint returns 403 for non-admin
 
+## MCP runtime catalog
+
+- [ ] Record the deployed commit and artifact identity. Use the MCP server and
+  database belonging to that release. Check `djimitflo_get_data_provenance`
+  for live mode and the expected database instance.
+- [ ] Run `djimitflo_mcp_doctor` with `{}`. Record
+  `drift.current_tools_missing_registry_rows`, `drift.registry_tools_not_in_current_server`
+  and `drift.db_tools_without_permission`. A failed read leaves the result unknown.
+- [ ] Preview `djimitflo_sync_mcp_catalog` with `{"apply": false}`. Review the
+  missing names against the deployed registry. Catalog-only names require
+  separate review. Runtime sync retains historical rows.
+- [ ] If the inventory needs an update and the deployed version preserves
+  reviewed decisions, the operator with `manage:config` runs the same tool
+  with `{"apply": true}`. Capture existing decisions before applying so their
+  risk, reason and policy can be compared afterwards.
+- [ ] Repeat the doctor and preview. Verify zero missing runtime tools,
+  reconcile any remaining permission gaps by server, and check the recorded
+  decisions against the pre-sync values. Confirm the new sync time on
+  `/mcp-permissions`. Record outstanding differences separately from
+  execution authorization.
+
 ## Export & Reporting
 
 - [ ] `POST /api/exports/task/:taskId` returns JSON, CSV, and Markdown
