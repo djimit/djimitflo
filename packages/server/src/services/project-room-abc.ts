@@ -9,7 +9,7 @@
  * A task is a commit mined from the repository's own history (gym-task-miner): the arm works on the PARENT commit, in a
  * repository that does not contain the solution commit, with the commit subject as its finding. The commit's own test files
  * are the hidden acceptance check: copied in and run only after the maker is done, never shown to planner or maker.
- * Every task-arm runs in a fresh fetch of the parent, a fresh in-memory database and a fresh LoopService: no room history,
+ * Every task-arm runs in a fresh fetch of the parent, a fresh database and a fresh LoopService: no room history,
  * memory or solution can cross arms.
  * ponytail: arms run one after another in this process (the room mode is process environment); parallel arms need a
  * child process per arm.
@@ -57,8 +57,8 @@ export function armOrder(taskId: string): Arm[] {
   return perms[parseInt(createHash('sha256').update(`pr-abc-001:${taskId}`).digest('hex').slice(0, 8), 16) % 6];
 }
 
-export interface AbcDeps { runtime: string; profileRunner: (db: Database.Database) => ProfileRunner;
-  /** test seam: replaces the execution engine of the arm's LoopService; undefined = the real engine and runtime */
+export interface AbcDeps { retainDatabase?: boolean; runtime: string; profileRunner: (db: Database.Database) => ProfileRunner;
+  /** Optional experiment engine for operator review or a scripted test adapter. */
   engine?: (db: Database.Database) => unknown;
   /** before the maker is prepared (tests: mark the runtime available) */
   prepare?: (loops: LoopService) => void }
@@ -70,12 +70,17 @@ export async function runArm(manifest: AbcManifest, task: AbcTask, arm: Arm, rep
   const row = (observation: Observation, reason: string | null, extra: Partial<AbcRow> = {}): AbcRow => ({ task: task.id, set: task.set, arm, order, observation, reason, tokens: null, duration_ms: Date.now() - started, plan_version: null, ...extra });
   const dir = path.join(workRoot, `${task.id}-${arm}`); const clone = path.join(dir, 'repo');
   const saved = { mode: process.env.COMMONS_PROJECT_ROOM_MODE, wt: process.env.LOOP_WORKTREE_ROOT };
-  const db = new Database(':memory:');
+  if (deps.retainDatabase) {
+    fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(dir, { mode: 0o700 }); // exclusive: never overwrite a pending arm
+  }
+  const db = new Database(deps.retainDatabase ? path.join(dir, 'arm.sqlite') : ':memory:');
   try {
-    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(clone, { recursive: true });
+    if (!deps.retainDatabase) fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(clone, { recursive: true });
     // only the parent and its ancestors: the solution commit is not in this repository
     git(clone, ['init', '-q']);
-    git(clone, ['-c', 'uploadpack.allowAnySHA1InWant=true', 'fetch', '-q', '--no-tags', repo, task.parent]);
+    git(clone, ['-c', 'uploadpack.allowAnySHA1InWant=true', 'fetch', '-q', '--update-shallow', '--no-tags', repo, task.parent]);
     git(clone, ['checkout', '-q', '-B', 'main', 'FETCH_HEAD']);
     try { git(clone, ['cat-file', '-e', `${task.commit}^{commit}`]); return row('EVALUATION_ERROR', 'the workspace contains the solution commit'); } catch { /* as intended */ }
     db.exec(schema); runMigrations(db); db.pragma('foreign_keys = OFF');
@@ -104,9 +109,26 @@ export async function runArm(manifest: AbcManifest, task: AbcTask, arm: Arm, rep
     // hidden acceptance check: the solution commit's tests, placed only now
     const wt = lease.worktree_path!;
     for (const t of task.tests) { fs.mkdirSync(path.dirname(path.join(wt, t)), { recursive: true }); fs.writeFileSync(path.join(wt, t), execFileSync('git', ['show', `${task.commit}:${t}`], { cwd: repo, maxBuffer: 16 * 1024 * 1024 })); }
-    const argv = manifest.check.flatMap((a) => (a === '{tests}' ? task.tests : [a]));
+    const workspaceVitest = manifest.check.join(' ') === 'npm run test -w @djimitflo/server -- {tests}';
+    const report = path.join(dir, 'hidden-vitest.json');
+    const testArgs = workspaceVitest
+      ? ['--reporter=json', `--outputFile=${report}`, ...task.tests.map((file) => path.resolve(wt, file))]
+      : task.tests;
+    const argv = manifest.check.flatMap((a) => (a === '{tests}' ? testArgs : [a]));
     const check = spawnSync(argv[0], argv.slice(1), { cwd: wt, encoding: 'utf8', timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
     if (check.error || check.status === null) return row('EVALUATION_ERROR', `check did not run: ${check.error?.message ?? `signal ${check.signal}`}`.slice(0, 200), { tokens, plan_version: planVersion });
+    if (workspaceVitest) {
+      if (!fs.existsSync(report)) return row('EVALUATION_ERROR', 'hidden Vitest report missing', { tokens, plan_version: planVersion });
+      const { testResults } = JSON.parse(fs.readFileSync(report, 'utf8')) as {
+        testResults: Array<{ name: string; assertionResults: Array<{ status: string }> }>;
+      };
+      for (const file of task.tests) {
+        const suite = testResults.find((result) => path.resolve(result.name) === fs.realpathSync(path.resolve(wt, file)));
+        if (!suite?.assertionResults.some((test) => test.status === 'passed' || test.status === 'failed')) {
+          return row('EVALUATION_ERROR', `no hidden assertions ran in ${file}`, { tokens, plan_version: planVersion });
+        }
+      }
+    }
     return row(check.status === 0 ? 'PASS' : 'FAIL', check.status === 0 ? null : `hidden check exit ${check.status}`, { tokens, plan_version: planVersion });
   } catch (error) {
     return row('EVALUATION_ERROR', (error instanceof Error ? error.message : String(error)).slice(0, 200));

@@ -71,7 +71,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `CLINE_OUTPUT_FORMAT` | no | no | `execution/executors/editor-executor.ts` |
 | `CLINE_SKIP_PERMISSIONS` | no | no | `execution/executors/editor-executor.ts` |
 | `CODEX_API_KEY` | no | no | `routes/swarm-knowledge.ts` |
-| `CODEX_BIN_PATH` | no | no | `execution/executors/codex-executor.ts`, `services/runtime-command-service.ts` +2 |
+| `CODEX_BIN_PATH` | no | no | `execution/executors/codex-executor.ts`, `scripts/project-room-abc.ts` +3 |
 | `CODEX_EXECUTION_TIMEOUT_MS` | no | no | `execution/executors/codex-executor.ts` |
 | `CODEX_HOME` | no | no | `execution/executors/subscription-env.ts`, `services/subscription-gym.ts` |
 | `CODEX_OUTPUT_FORMAT` | no | no | `execution/executors/codex-executor.ts` |
@@ -361,7 +361,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `JEV_CHALLENGER_MODEL` | yes | yes | `services/judgment-service.ts` |
 | `JEV_CHALLENGER_SAMPLE` | no | no | `services/judgment-service.ts` |
 | `JWT_EXPIRES_IN` | no | no | `services/auth-service.ts` |
-| `JWT_SECRET` | no | no | `config/env.ts`, `services/auth-service.ts` +1 |
+| `JWT_SECRET` | no | no | `config/env.ts`, `scripts/project-room-approval.ts` +2 |
 | `KB_CONTEXT_ENABLED` | yes | yes | `services/kb-corpus.ts` |
 | `KNOWLEDGE_GAP_MODE` | yes | yes | `services/knowledge-gaps.ts` |
 | `KNOWLEDGE_MAINTENANCE_ENABLED` | no | no | `services/knowledge-maintenance-service.ts` |
@@ -454,7 +454,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `MUTATION_GAP_MAX_PER_DAY` | yes | no | `services/test-gap-source-service.ts` |
 | `NEEDS_GROUNDING_TRIAGE_ENABLED` | no | no | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
 | `NE_GENERATOR_CHECK_MODE` | yes | yes | `services/negative-evidence-check.ts` |
-| `NODE_ENV` | no | no | `config/env.ts`, `database/index.ts` +8 |
+| `NODE_ENV` | no | no | `config/env.ts`, `database/index.ts` +9 |
 | `NVIDIA_API_KEY` | no | no | `services/content-safety.ts`, `services/kb-corpus.ts` +1 |
 | `NVIDIA_BASE_URL` | no | no | `services/content-safety.ts`, `services/proposal-dedupe.ts` +1 |
 | `OCR_SHADOW_REVIEW_MODE` | no | no | `services/ocr-review-adapter.ts` |
