@@ -9,7 +9,7 @@
  * A task is a commit mined from the repository's own history (gym-task-miner): the arm works on the PARENT commit, in a
  * repository that does not contain the solution commit, with the commit subject as its finding. The commit's own test files
  * are the hidden acceptance check: copied in and run only after the maker is done, never shown to planner or maker.
- * Every task-arm runs in a fresh fetch of the parent, a fresh in-memory database and a fresh LoopService: no room history,
+ * Every task-arm runs in a fresh fetch of the parent, a fresh database and a fresh LoopService: no room history,
  * memory or solution can cross arms.
  * ponytail: arms run one after another in this process (the room mode is process environment); parallel arms need a
  * child process per arm.
@@ -57,8 +57,8 @@ export function armOrder(taskId: string): Arm[] {
   return perms[parseInt(createHash('sha256').update(`pr-abc-001:${taskId}`).digest('hex').slice(0, 8), 16) % 6];
 }
 
-export interface AbcDeps { runtime: string; profileRunner: (db: Database.Database) => ProfileRunner;
-  /** test seam: replaces the execution engine of the arm's LoopService; undefined = the real engine and runtime */
+export interface AbcDeps { retainDatabase?: boolean; runtime: string; profileRunner: (db: Database.Database) => ProfileRunner;
+  /** Optional experiment engine for operator review or a scripted test adapter. */
   engine?: (db: Database.Database) => unknown;
   /** before the maker is prepared (tests: mark the runtime available) */
   prepare?: (loops: LoopService) => void }
@@ -70,9 +70,14 @@ export async function runArm(manifest: AbcManifest, task: AbcTask, arm: Arm, rep
   const row = (observation: Observation, reason: string | null, extra: Partial<AbcRow> = {}): AbcRow => ({ task: task.id, set: task.set, arm, order, observation, reason, tokens: null, duration_ms: Date.now() - started, plan_version: null, ...extra });
   const dir = path.join(workRoot, `${task.id}-${arm}`); const clone = path.join(dir, 'repo');
   const saved = { mode: process.env.COMMONS_PROJECT_ROOM_MODE, wt: process.env.LOOP_WORKTREE_ROOT };
-  const db = new Database(':memory:');
+  if (deps.retainDatabase) {
+    fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(dir, { mode: 0o700 }); // exclusive: never overwrite a pending arm
+  }
+  const db = new Database(deps.retainDatabase ? path.join(dir, 'arm.sqlite') : ':memory:');
   try {
-    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(clone, { recursive: true });
+    if (!deps.retainDatabase) fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(clone, { recursive: true });
     // only the parent and its ancestors: the solution commit is not in this repository
     git(clone, ['init', '-q']);
     git(clone, ['-c', 'uploadpack.allowAnySHA1InWant=true', 'fetch', '-q', '--update-shallow', '--no-tags', repo, task.parent]);

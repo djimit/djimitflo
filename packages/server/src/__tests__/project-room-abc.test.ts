@@ -103,3 +103,13 @@ it('analysis keeps every task in the denominator and reports paired differences 
   expect(a.paired[1]).toMatchObject({ comparison: 'B − A', usable_pairs: 1, ci95: null, status: 'insufficient' }); // too few pairs: not "no difference"
   expect(analyse(m, [row('t0', 'C', 'PASS', null)], 'holdout').arms.C.tokens_per_pass).toBeNull(); // unknown cost stays unknown
 });
+
+it('retains the isolated arm evidence when operator review is enabled', async () => {
+  const manifest = freezeManifest(repo, { seed: 1, dev: 1, holdout: 0, check: ['node', '--test', '{tests}'], mine });
+  const task = manifest.tasks[0];
+  const work = path.join(root, 'experiment');
+  const row = await runArm(manifest, task, 'B', repo, { ...deps([]), retainDatabase: true }, work);
+  expect(row.observation).toBe('PASS');
+  expect(fs.statSync(path.join(work, task.id + '-B', 'arm.sqlite')).size).toBeGreaterThan(0);
+  await expect(runArm(manifest, task, 'B', repo, { ...deps([]), retainDatabase: true }, work)).rejects.toThrow(/EEXIST/);
+});

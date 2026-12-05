@@ -10,6 +10,8 @@
  * has a PASS or FAIL row is skipped; an EVALUATION_ERROR may be rerun once, for every arm alike.
  */
 import fs from 'fs';
+import { checkAdmission } from '../execution/runtime-admission';
+import { ExperimentEngine, operatorIdentity } from './project-room-approval';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
@@ -48,11 +50,34 @@ async function main() {
   if (execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== manifest.frozen_at_commit) console.error('note: the checkout moved since the freeze; tasks are replayed from their own commits');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-abc-'));
   process.env.PROJECT_ROOM_RUNTIME = runtime;
-  for (const { t, arm } of todo) {
-    const row = await runArm(manifest, t, arm, repo, { runtime, profileRunner: (db) => engineProfileRunner(db) }, work);
-    fs.appendFileSync(rowsFile, `${JSON.stringify(row)}\n`);
-    console.error(`${t.id} ${arm}: ${row.observation}${row.reason ? ` (${row.reason})` : ''}`);
+  const users = arg('approval-users');
+  if (flag('approval-users') && (!users || set !== 'dev' || tasks.length !== 1 || !only)) {
+    throw new Error('--approval-users requires a local user database and one explicit development task');
   }
+  if (users) {
+    const version = execFileSync(process.env.CODEX_BIN_PATH || 'codex', ['--version'], { encoding: 'utf8', timeout: 5000 }).trim();
+    const admission = checkAdmission(runtime, version);
+    if (!version || !admission.allowed) throw new Error(`Development runtime unavailable: ${admission.reasons.join(', ')}`);
+  }
+  const identity = users ? operatorIdentity(path.resolve(users)) : undefined;
+  try {
+    for (const { t, arm } of todo) {
+      const row = await runArm(manifest, t, arm, repo, {
+        runtime, retainDatabase: !!identity,
+        prepare: identity ? (loops) => {
+          const contract = loops.getRuntimeContract(runtime);
+          const admission = checkAdmission(runtime, contract.version ?? null);
+          if (!contract.available || !contract.version || !admission.allowed) {
+            throw new Error(`Development runtime unavailable: ${contract.reason || admission.reasons.join(', ')}`);
+          }
+        } : undefined,
+        engine: identity ? (db) => new ExperimentEngine(db, identity.service) : undefined,
+        profileRunner: (db) => engineProfileRunner(db, identity ? new ExperimentEngine(db, identity.service) : undefined),
+      }, work);
+      fs.appendFileSync(rowsFile, `${JSON.stringify(row)}\n`);
+      console.error(`${t.id} ${arm}: ${row.observation}${row.reason ? ` (${row.reason})` : ''}`);
+    }
+  } finally { identity?.close(); }
   console.log(JSON.stringify(analyse(manifest, readRows(rowsFile), set), null, 2));
 }
 

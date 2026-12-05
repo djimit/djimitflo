@@ -1,3 +1,5 @@
 {"task":"d932cbdf3a82","set":"dev","arm":"A","order":0,"observation":"EVALUATION_ERROR","reason":"LOOP_WORKER_EXECUTION_DENIED","tokens":null,"duration_ms":2260,"plan_version":null}
 {"task":"d932cbdf3a82","set":"dev","arm":"B","order":1,"observation":"EVALUATION_ERROR","reason":"PROJECT_ROOM_CALL_NOT_STARTED: Matched policy: Require approval for medium+ task execution","tokens":0,"duration_ms":1772,"plan_version":null}
 {"task":"d932cbdf3a82","set":"dev","arm":"C","order":2,"observation":"EVALUATION_ERROR","reason":"PROJECT_ROOM_CALL_NOT_STARTED: Matched policy: Require approval for medium+ task execution","tokens":0,"duration_ms":1807,"plan_version":null}
+{"task":"d932cbdf3a82","set":"dev","arm":"A","order":0,"observation":"EVALUATION_ERROR","reason":"LOOP_WORKER_EXECUTION_DENIED","tokens":null,"duration_ms":1806,"plan_version":null}
+{"task":"d932cbdf3a82","set":"dev","arm":"B","order":1,"observation":"EVALUATION_ERROR","reason":"Runner interrupted before dispatch: local runtime version differed from the admitted version; approval remained pending.","tokens":0,"duration_ms":null,"plan_version":null}
