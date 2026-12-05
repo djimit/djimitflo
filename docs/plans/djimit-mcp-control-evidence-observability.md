@@ -116,6 +116,36 @@ lineage rather than another database:
 Promotion remains a governed action and candidates remain candidates until an
 independent gate is satisfied.
 
+### General maker and task-specific skills
+
+Use the existing maker for regression tests. Give it a versioned procedure when
+a paired evaluation shows it helps. Retain the independent checker lease.
+Reserve specialist councils for work that benefits from independent judgments
+or parallel investigation. A skill supplies instructions within the maker's
+current tool permissions. It cannot grant an approval.
+
+This applies the modular skills described by [Anthropic](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills)
+to the architecture discussed in [Estari's article](https://medium.com/@UdaykiranEstari/anthropic-says-stop-building-ai-agents-heres-what-that-actually-means-54aa96e074e9).
+Djimitflo's [PL-001 repair trial](../research/procedure-loop/PL-001_RESULT.md)
+recorded 28 verified repairs without its procedure and 24 with it on 60 pairs.
+
+- [x] Run a local regression-test pilot against two gym helper contracts. After
+  correcting the whitespace contract, each arm verified 0/2 tasks. Keep the
+  procedure experimental. The [six inference traces](../research/procedure-loop/regression-test-skill-smoke.json)
+  include the original pair and both corrected runs.
+- [ ] Before any larger trial, have an independent checker freeze unseen
+  regression tasks, validate each reference and mutant with a witness, and
+  exclude these pilot inputs and previously exposed evaluation tasks.
+- [ ] Use the gym worker's existing `write_test`, procedure digest and production
+  gates. Pair the same maker, model digest, base commit, token and time limits.
+  Counterbalance order and isolate arm context. Count a success only if the
+  submission stays in scope, passes the reference and required checks, and
+  catches a hidden mutant. Keep unavailable checks unknown.
+- [ ] Preregister the sample size, stop rule and paired decision threshold
+  before the first claim. Record wins, regressions, invalid pairs, time, tokens
+  and measured cost per verified success. Submit a candidate for independent
+  review only if it meets the registered threshold and resource limits.
+
 ## Gates and risks
 
 - Local tests do not prove the persistent OpenCode service has reloaded its
