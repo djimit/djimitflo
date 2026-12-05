@@ -31,8 +31,8 @@ describe('MCP write tools require the permission of their HTTP route twin', () =
       CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT, description TEXT, status TEXT, command TEXT, args TEXT, env TEXT,
         url TEXT, version TEXT, last_ping_at TEXT, error_message TEXT, metadata TEXT DEFAULT '{}', created_at TEXT, updated_at TEXT);
       CREATE TABLE mcp_tools (id TEXT PRIMARY KEY, server_id TEXT, name TEXT, description TEXT, permission TEXT, risk_level TEXT,
-        input_schema TEXT, metadata TEXT DEFAULT '{}', created_at TEXT, updated_at TEXT);
-      CREATE TABLE mcp_tool_permissions (id TEXT PRIMARY KEY, tool_id TEXT, decision TEXT, risk_level TEXT, reason TEXT,
+        input_schema TEXT, metadata TEXT DEFAULT '{}', created_at TEXT, updated_at TEXT, UNIQUE(server_id,name));
+      CREATE TABLE mcp_tool_permissions (id TEXT PRIMARY KEY, tool_id TEXT UNIQUE, decision TEXT, risk_level TEXT, reason TEXT,
         last_seen_at TEXT, metadata TEXT DEFAULT '{}', created_at TEXT, updated_at TEXT);
     `);
     db.exec(fullSchema); // explainer tables; the mcp_* tables above win (IF NOT EXISTS)
@@ -64,6 +64,38 @@ describe('MCP write tools require the permission of their HTTP route twin', () =
     expect(JSON.parse(preview.content[0].text)).toMatchObject({ apply: false });
     const applied = await asRole(UserRole.ADMIN, () => tools.djimitflo_sync_mcp_catalog.handler({ apply: true }));
     expect(JSON.parse(applied.content[0].text)).toMatchObject({ apply: true });
+  });
+
+  it('keeps an operator denial when an authorized admin refreshes the runtime inventory', async () => {
+    const sync = handlers(server).djimitflo_sync_mcp_catalog;
+    const apply = () => asRole(UserRole.ADMIN, () => sync.handler({ apply: true }));
+    await apply();
+    const id = 'djimitflo-runtime:djimitflo_sync_mcp_catalog';
+    db.prepare("UPDATE mcp_tools SET permission='denied', risk_level='high' WHERE id=?").run(id);
+    db.prepare("UPDATE mcp_tool_permissions SET decision='denied', risk_level='high', reason='operator reviewed' WHERE tool_id=?").run(id);
+    await apply();
+    expect(db.prepare('SELECT decision,risk_level,reason FROM mcp_tool_permissions WHERE tool_id=?').get(id))
+      .toEqual({ decision: 'denied', risk_level: 'high', reason: 'operator reviewed' });
+  });
+
+  it('preserves reviewed decisions across syncs, including historical IDs and tools missing a decision row', async () => {
+    const sync = handlers(server).djimitflo_sync_mcp_catalog;
+    const apply = () => asRole(UserRole.ADMIN, () => sync.handler({ apply: true }));
+    await apply();
+    const name = 'djimitflo_sync_mcp_catalog';
+    const id = 'djimitflo-runtime:' + name;
+    db.prepare("UPDATE mcp_tools SET id='legacy', permission='denied', risk_level='critical' WHERE id=?").run(id);
+    db.prepare("UPDATE mcp_tool_permissions SET id='operator-row', tool_id='legacy', decision='denied', risk_level='critical', reason='operator review', metadata='{}' WHERE tool_id=?").run(id);
+    db.prepare("DELETE FROM mcp_tools WHERE name='djimitflo_mcp_doctor'").run();
+    const preview = await asRole(UserRole.VIEWER, () => sync.handler({ apply: false }));
+    expect(JSON.parse(preview.content[0].text).would_create_tool_names).toEqual(['djimitflo_mcp_doctor']);
+    await apply();
+    expect(db.prepare("SELECT permission,risk_level FROM mcp_tools WHERE id='legacy'").get()).toEqual({ permission: 'denied', risk_level: 'critical' });
+    expect(db.prepare("SELECT decision,risk_level,reason,metadata FROM mcp_tool_permissions WHERE id='operator-row'").get())
+      .toEqual({ decision: 'denied', risk_level: 'critical', reason: 'operator review', metadata: '{}' });
+    db.prepare("DELETE FROM mcp_tool_permissions WHERE tool_id='legacy'").run();
+    await apply();
+    expect(db.prepare("SELECT decision,risk_level FROM mcp_tool_permissions WHERE tool_id='legacy'").get()).toEqual({ decision: 'denied', risk_level: 'critical' });
   });
 
   it('refuses explainer task creation and runs without write:governance and writes nothing', async () => {
