@@ -23,7 +23,7 @@ const flag = (name: string) => process.argv.includes(`--${name}`);
 const readRows = (file: string): AbcRow[] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as AbcRow) : []);
 const readManifest = (file: string): AbcManifest => { const m = JSON.parse(fs.readFileSync(file, 'utf8')) as AbcManifest; if (!manifestIntact(m)) throw new Error('PR_ABC_MANIFEST_CHANGED: the digest does not match the content'); return m; };
 
-async function main() {
+async function execute() {
   const command = process.argv[2];
   const repo = path.resolve(arg('repo', execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()));
   if (command === 'freeze') {
@@ -79,6 +79,21 @@ async function main() {
     }
   } finally { identity?.close(); }
   console.log(JSON.stringify(analyse(manifest, readRows(rowsFile), set), null, 2));
+}
+
+async function main() {
+  const rows = arg('rows');
+  if (process.argv[2] !== 'run' || !flag('live') || !rows) return execute();
+  const ledger = fs.existsSync(rows) ? fs.realpathSync(rows) : path.resolve(rows);
+  const lock = ledger + '.running';
+  const descriptor = fs.openSync(lock, 'wx', 0o600);
+  try {
+    fs.writeFileSync(descriptor, String(process.pid));
+    await execute();
+  } finally {
+    fs.closeSync(descriptor);
+    fs.unlinkSync(lock);
+  }
 }
 
 if (require.main === module && /project-room-abc\.[cm]?[jt]s$/.test(process.argv[1] ?? '')) main().catch((error) => { console.error(error instanceof Error ? error.message : error); process.exit(1); });

@@ -37,7 +37,9 @@ operator approval. Only completed attempts contribute an observation.
 For one development task, add `--approval-users /absolute/path/to/local/djimitflo.db` to the live runner. Use a
 local account database controlled by the operator. Supply the existing rows ledger so the one-retry limit applies.
 The runner reads current accounts through a query-only SQLite connection and uses a disposable signing key.
-Run outside production with JWT_SECRET unset. Each arm keeps its own database under the private temporary run directory.
+Run outside production with JWT_SECRET unset. Each arm keeps its own database under the private temporary run directory. Live runs lock the rows ledger before scheduling.
+After an abrupt exit, reconcile the recorded attempt and verify its process has stopped before clearing the adjacent
+`.running` file.
 
 When execution requires approval, leave the runner running. From a second terminal run
 `python3 docs/research/project-room/review-local.py --apply <printed-loopback-url>`.

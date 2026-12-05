@@ -113,3 +113,13 @@ it('retains the isolated arm evidence when operator review is enabled', async ()
   expect(fs.statSync(path.join(work, task.id + '-B', 'arm.sqlite')).size).toBeGreaterThan(0);
   await expect(runArm(manifest, task, 'B', repo, { ...deps([]), retainDatabase: true }, work)).rejects.toThrow(/EEXIST/);
 });
+
+it('rejects a second live runner on the same ledger before scheduling a task', () => {
+  const rows = path.join(root, 'rows.jsonl');
+  fs.writeFileSync(rows + '.running', 'active-run');
+  const cli = path.resolve(__dirname, '../scripts/project-room-abc.ts');
+  expect(() => execFileSync(process.execPath, ['--import', 'tsx', cli, 'run', '--live', '--rows', rows],
+    { stdio: 'pipe' })).toThrow(/EEXIST/);
+  expect(fs.readFileSync(rows + '.running', 'utf8')).toBe('active-run');
+  expect(fs.existsSync(rows)).toBe(false);
+});
