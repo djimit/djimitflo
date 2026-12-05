@@ -286,6 +286,7 @@ describeOrSkip('swarm proof runs', { hookTimeout: 30_000, testTimeout: 30_000 },
   });
 
   it('prepares the real proof worktree from the loop checkout when the server cwd is not a repository', async () => {
+    setRuntimeEnv('codex');
     vi.stubEnv('PROOF_RUN_REPOSITORY_PATH', '');
     vi.stubEnv('LOOP_DAEMON_REPOSITORY_PATH', tempRepoDir);
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(evidenceRoot);
@@ -312,6 +313,7 @@ describeOrSkip('swarm proof runs', { hookTimeout: 30_000, testTimeout: 30_000 },
     // `git rev-parse`/`git worktree add` fails. createRuntimeProofRun wraps that
     // as PROOF_RUN_RUNTIME_FAILED; the route
     // must map it to a stable 503 (not a bare 500 INTERNAL_ERROR).
+    setRuntimeEnv('codex');
     const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'djimitflo-proof-nongit-'));
     process.env.PROOF_RUN_REPOSITORY_PATH = nonGitDir;
     try {
