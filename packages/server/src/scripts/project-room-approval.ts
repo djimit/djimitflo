@@ -1,6 +1,7 @@
 // Local experiment only. Keep the caller alive until the ordinary approval route returns the real dispatch.
 import Database from 'better-sqlite3';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
 import { ExecutionEngine, type ExecuteTaskResult } from '../execution/execution-engine';
@@ -61,6 +62,7 @@ export async function waitForOperator(db: Database.Database, identity: AuthServi
   }
   const auth = createAuthMiddleware(identity);
   const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-8', legacyHeaders: false }));
   app.use(express.json({ limit: '16kb' }));
   app.use('/api/auth', (req, res, next) => {
     if (req.method === 'POST' && req.path === '/login' && req.get('X-Djimitflo-Session') !== 'browser') next();
