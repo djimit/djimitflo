@@ -146,6 +146,30 @@ recorded 28 verified repairs without its procedure and 24 with it on 60 pairs.
   and measured cost per verified success. Submit a candidate for independent
   review only if it meets the registered threshold and resource limits.
 
+## Operator review of proof, context and task outcomes (6 December 2026)
+
+The production snapshot on build `53c844c4` contained 63 tagged proof runs. Only three
+had completed. Of 38 distilled rules linked to proof runs, 31 lacked both worker lease IDs.
+Across seven days, 492 gym runs, 73 maintenance runs and 31 document runs had different
+evidence contracts. ACE-001 (227 goals) and PL-001 (60 pairs) missed their registered
+improvement criteria. These observations prioritize reliable attribution before more autonomy.
+
+| Change | Acceptance evidence |
+|---|---|
+| Proof status and provenance | Read a blocked run through HTTP even when all fixture artifacts exist. Return stored status, actual completion time, last checkpoint, and a separate production verdict. Attach available maker, checker and capability IDs to proposed rules. Record nested success only after execution. |
+| Context retrieval | Bound rendered excerpts, titles and provenance together. Skip an oversized block. Record disabled, unavailable, empty, budget-omitted and used external sources alongside the injected digest. |
+| Proof lookup cost | Filter proof IDs and count in SQLite. A local synthetic 8,000-row count (four matches, 40 warm repetitions) took 2.47 ms median with JS filtering and 0.86 ms with SQLite filtering. Measure the complete route after release. |
+| Task evidence | In Mission Control, link the run to its detail. Show maker and checker state, change size and deterministic checks for worker runs. Show recorded oracle outcome and diff reference for gym runs. Absent evidence stays unknown. |
+| MCP comparison | Display the bundled handler's documented explicit role checks and their conditions beside each catalog decision. Unknown includes forwarded and external handlers. Catalog decisions remain advisory. |
+| Skill comparison | On the existing default-off skill-evolution path require a mean gain of at least 0.25 score points, more improved than regressed pairs, a two-sided paired sign test p < 0.05, complete cases and the existing oracle checks. Persist the paired counts, effect, uncertainty test and runtime durations. Cost remains unknown without usage data. Re-evaluate historical candidates before activation. |
+
+After operator merge and deployment, check a historical failed proof, inspect one new
+independently verified memory candidate, and trace one maintenance task and one gym task
+from Mission Control. Compare the candidate skill on independently frozen unseen tasks
+before considering specialist routing. Establish the task-specific minimum worthwhile
+gain and resource budget before collection. Retire a skill or council assignment if its
+registered evaluation fails. No production trial was started by this change.
+
 ## Gates and risks
 
 - Local tests do not prove the persistent OpenCode service has reloaded its

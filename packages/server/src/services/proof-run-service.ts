@@ -10,7 +10,7 @@ import fs from 'fs';
 import { ContextInjectionService } from './context-injection-service';
 import { withoutHiddenChecks } from './fail-before-pass-after';
 
-type ProofRunStatus = 'completed' | 'rolled_back';
+type ProofRunStatus = import('@djimitflo/shared').ProofRunEventPayload['status'];
 type ProofRunRuntime = 'mock' | 'codex' | 'opencode';
 
 const PROOF_RUN_RUNTIMES: ReadonlyArray<ProofRunRuntime> = ['mock', 'codex', 'opencode'];
@@ -80,6 +80,7 @@ type ProofRunRuntimeUsage = {
   lease_usages: RuntimeUsageRecord[];
 };
 
+const PROOF_ID_PREDICATE = "CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.proof_run_id') END = ?";
 const METADATA_TABLES = [
   'swarm_capabilities',
   'swarm_claims',
@@ -166,14 +167,7 @@ export class ProofRunService {
   }
 
   private getProofLoopRunRows(proofRunId: string): Array<{ id: string; metadata: string; created_at: string; updated_at: string }> {
-    const rows = this.db.prepare('SELECT id, metadata, created_at, updated_at FROM loop_runs').all() as Array<{
-      id: string;
-      metadata: string;
-      created_at: string;
-      updated_at: string;
-    }>;
-
-    return rows.filter((row) => this.parseJson(row.metadata || '{}').proof_run_id === proofRunId);
+    return this.rowsByProofId('loop_runs', proofRunId) as Array<{ id: string; metadata: string; created_at: string; updated_at: string }>;
   }
 
   private ensureProofRunMetadata(loopRunId: string, proofRunId: string, metadataPatch: Record<string, unknown> = {}) {
@@ -295,7 +289,7 @@ export class ProofRunService {
       const snapshot = await contextInjector.injectContextSnapshot(`DjimFlo control-plane loop: ${finding}`, true);
       const unavailable = snapshot.unavailable ?? [];
       const patch: Record<string, unknown> = {
-        context_retrieval: { sha256: snapshot.sha256, sources: snapshot.sources, degraded: unavailable.length > 0, unavailable },
+        context_retrieval: { sha256: snapshot.sha256, sources: snapshot.sources, source_states: snapshot.source_states, degraded: unavailable.length > 0, unavailable },
       };
       const swarmContext = snapshot.text;
       if (swarmContext) {
@@ -837,6 +831,8 @@ export class ProofRunService {
         base.memory_flywheel_degraded = true;
         base.memory_flywheel_reason = memResult.reason || 'unknown';
       }
+      const nestedProof = this.createNestedSpawnProof(loopRunId, proofRunId, runtime, base);
+      await this.executeNestedSpawnProof(loopRunId, nestedProof, skipPermissions);
       // G12: distill an actionable rule from this run's evidence (procedural memory).
       // AUTHZ-F1: the rule is an engineering_rule (review_required) and is only PROPOSED here. Promotion — which puts it
       // into maker prompts (assignment-context) — needs the operator through the memory promote route (approve:task +
@@ -845,17 +841,15 @@ export class ProofRunService {
       try {
         this.memory.distillFromRun({
           loopRunId,
-          capabilityId: '',
+          capabilityId: makerCapId,
           runtime,
           outcome: 'success',
-          makerLeaseId: '',
-          checkerLeaseId: '',
-          keyLearning: `Runtime ${runtime} proof run succeeded with ${makerLease ? 'maker' : 'no'} lease. The approach (codex headless, sandboxed, --ignore-user-config) is effective for this capability.`,
+          makerLeaseId: makerLease?.id,
+          checkerLeaseId: checkerLease?.id,
+          keyLearning: `Runtime ${runtime} completed proof ${proofRunId} with verified worker evidence.`,
           metadata: { ...base, awaiting_human_review: true },
         });
       } catch { /* best-effort: never fail the proof on distillation */ }
-      const nestedProof = this.createNestedSpawnProof(loopRunId, proofRunId, runtime, base);
-      await this.executeNestedSpawnProof(loopRunId, nestedProof, skipPermissions);
       // G1: attempt evidence-based auto-promotion of the maker capability. Promotes after
       // >=3 validated successes. Best-effort — never fail the proof on the promotion step.
       try { this.intelligence.autoPromoteFromEvidence(makerCapId); } catch { /* best-effort */ }
@@ -866,23 +860,20 @@ export class ProofRunService {
       try {
         this.memory.distillFromRun({
           loopRunId,
-          capabilityId: '',
+          capabilityId: makerCapId,
           runtime,
           outcome: 'failure',
-          makerLeaseId: '',
-          checkerLeaseId: '',
+          makerLeaseId: this.findLeaseByRole(loopRunId, 'maker')?.id,
+          checkerLeaseId: this.findLeaseByRole(loopRunId, 'checker')?.id,
           keyLearning: `Runtime ${runtime} proof run FAILED: ${proofRunError.message}. Consider a different runtime, splitting the finding, or checking the worktree state before retrying.`,
           metadata: { ...base, error: proofRunError.message, awaiting_human_review: true },
         });
       } catch { /* best-effort */ }
+      this.db.prepare(`UPDATE loop_runs SET status='blocked', completed_at=NULL, updated_at=?
+        WHERE id=? AND status NOT IN ('cancelled','failed','interrupted','escalated','blocked')`).run(new Date().toISOString(), loopRunId);
       if (proofRunError.message.startsWith('PROOF_RUN_RUNTIME_') || proofRunError.message === 'PROOF_RUN_VERIFICATION_BLOCKED' || proofRunError.message === 'PROOF_RUN_COMPLETE_FAILED') {
         throw proofRunError;
       }
-      this.db.prepare(`
-        UPDATE loop_runs
-        SET status = ?, updated_at = ?
-        WHERE id = ?
-      `).run('blocked', new Date().toISOString(), loopRunId);
       throw new Error(`PROOF_RUN_RUNTIME_FAILED:${proofRunError.message}`);
     }
   }
@@ -897,22 +888,27 @@ export class ProofRunService {
         .map(([key, minimum]) => [key, Math.max(0, minimum - (counts[key] || 0))])
         .filter(([, value]) => Number(value) > 0)
     ) as Record<string, number>;
-    const createdAt = this.firstCreatedAt(id);
-    const completedAt = this.completedAt(id);
+    const loop = this.rowsByProofId('loop_runs', id)[0];
+    const checkpoint = this.db.prepare('SELECT label FROM loop_checkpoints WHERE loop_run_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+      .get(loop?.id ?? null) as { label: string } | undefined;
+    const status = (loop?.status ?? 'unknown') as ProofRunStatus;
     const passed = Object.keys(missing).length === 0;
     const runtime = this.resolveProofRunRuntime(id);
     const productionMissing = this.productionMissing(id, runtime);
+    if (status !== 'completed') productionMissing.push('completed_execution');
+    if (!passed) productionMissing.push('artifact_minimums');
     const productionPassed = productionMissing.length === 0;
 
     return {
       id,
-      status: 'completed',
+      status,
       runtime,
-      created_at: createdAt,
-      completed_at: completedAt,
+      created_at: typeof loop?.created_at === 'string' ? loop.created_at : null,
+      completed_at: typeof loop?.completed_at === 'string' ? loop.completed_at : null,
       rollback_safe: true,
       counts,
       artifact_refs: {
+        last_checkpoint: checkpoint?.label ?? null,
         goal: this.findOne('goals', id),
         loop_run: this.findOne('loop_runs', id),
         worker_leases: this.findMany('worker_leases', id),
@@ -1255,13 +1251,13 @@ export class ProofRunService {
       if (curatorResult && curatorResult.lease.status === 'completed') {
         this.memory.distillFromRun({
           loopRunId,
-          capabilityId: '',
+          capabilityId: (this.db.prepare('SELECT capability_id FROM worker_leases WHERE id=?').get(curatorLeaseId) as { capability_id: string | null } | undefined)?.capability_id,
           runtime: String(curatorResult.lease.runtime || ''),
           outcome: 'success',
-          makerLeaseId: String(nested.root_lease_id),
-          checkerLeaseId: String(curatorLeaseId),
-          keyLearning: `Memory curator distilled: runtime ${curatorResult.lease.runtime} succeeded. The nested specialist approach (planner + curator, parallel, sandboxed) is effective.`,
-          metadata: { curator_active: true, curator_lease_id: curatorLeaseId, awaiting_human_review: true },
+          makerLeaseId: this.findLeaseByRole(loopRunId, 'maker')?.id,
+          checkerLeaseId: this.findLeaseByRole(loopRunId, 'checker')?.id,
+          keyLearning: `Memory curator distilled: runtime ${curatorResult.lease.runtime} succeeded. The planner and curator completed their assigned steps in this run.`,
+          metadata: { curator_active: true, planner_lease_id: nested.root_lease_id, curator_lease_id: curatorLeaseId, awaiting_human_review: true },
         });
       }
     } catch { /* best-effort: never fail the proof on curator distillation */ }
@@ -1396,13 +1392,13 @@ export class ProofRunService {
   }
 
   private countTableByProofId(table: string, id: string): number {
-    return this.rowsByProofId(table, id).length;
+    if (!METADATA_TABLES.includes(table as any)) return 0;
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${PROOF_ID_PREDICATE}`).get(id) as { n: number }).n;
   }
 
   private rowsByProofId(table: string, id: string): Array<Record<string, unknown>> {
     if (!METADATA_TABLES.includes(table as any)) return [];
-    const rows = this.db.prepare(`SELECT * FROM ${table}`).all() as Array<Record<string, unknown>>;
-    return rows.filter((row) => this.parseJson(String(row.metadata || '{}')).proof_run_id === id);
+    return this.db.prepare(`SELECT * FROM ${table} WHERE ${PROOF_ID_PREDICATE}`).all(id) as Array<Record<string, unknown>>;
   }
 
   private countReviews(id: string): number {
@@ -1418,24 +1414,13 @@ export class ProofRunService {
   }
 
   private findMany(table: string, id: string): string[] {
-    return this.rowsByProofId(table, id)
-      .map((row) => String(row.id || ''))
-      .filter(Boolean);
-  }
-
-  private firstCreatedAt(id: string): string | null {
-    const rows = this.rowsByProofId('loop_runs', id);
-    return rows.length ? String(rows[0].created_at || '') || null : null;
-  }
-
-  private completedAt(id: string): string | null {
-    const rows = this.rowsByProofId('loop_runs', id);
-    return rows.length ? String(rows[0].completed_at || rows[0].updated_at || '') || null : null;
+    if (!METADATA_TABLES.includes(table as any)) return [];
+    return this.db.prepare(`SELECT id FROM ${table} WHERE ${PROOF_ID_PREDICATE}`).pluck().all(id) as string[];
   }
 
   private deleteByProofId(table: string, id: string) {
-    for (const row of this.rowsByProofId(table, id)) {
-      this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(row.id);
+    for (const rowId of this.findMany(table, id)) {
+      this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(rowId);
     }
   }
 

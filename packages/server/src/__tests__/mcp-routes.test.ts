@@ -96,6 +96,14 @@ describe('MCP routes', () => {
     });
   });
 
+  it('keeps catalog decisions separate from conditional runtime role checks', async () => {
+    db.prepare("UPDATE mcp_tools SET server_id='djimitflo-runtime', name='djimitflo_sync_mcp_catalog' WHERE id='t1'").run();
+    const response = await fetch(`${baseUrl}/permissions`);
+    const { permissions } = await response.json() as { permissions: Array<Record<string, unknown>> };
+    expect(permissions.find((r) => r.tool_id === 't1')).toMatchObject({ decision: 'requires_approval', handler_role_check: 'manage:config (apply=true)' });
+    expect(permissions.find((r) => r.tool_id === 't2')?.handler_role_check).toBeNull();
+  });
+
   it('reports stale running servers without rewriting persisted history', async () => {
     const response = await fetch(`${baseUrl}/servers`);
     const body = await response.json() as { servers: Array<Record<string, unknown>> };

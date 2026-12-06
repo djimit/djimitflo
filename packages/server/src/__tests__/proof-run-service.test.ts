@@ -155,6 +155,16 @@ describeOrSkip('swarm proof runs', { hookTimeout: 30_000, testTimeout: 30_000 },
     if (evidenceRoot) { fs.rmSync(evidenceRoot, { recursive: true, force: true }); evidenceRoot = ''; }
   });
 
+  it('reads the actual execution state even when all fixture artifacts exist', async () => {
+    const response = await fetch(`${baseUrl}/swarms/proof-runs`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runtime: 'mock' }),
+    });
+    const run = await response.json() as any;
+    db.prepare("UPDATE loop_runs SET status='blocked', completed_at=NULL WHERE id=?").run(run.artifact_refs.loop_run);
+    const fetched = await fetch(`${baseUrl}/swarms/proof-runs/${run.id}`);
+    expect(await fetched.json()).toMatchObject({ status: 'blocked', completed_at: null, production_passed: false });
+  });
+
   it('creates a complete persisted proof run, exposes it in mission control, and rolls it back', async () => {
     const createResponse = await fetch(`${baseUrl}/swarms/proof-runs`, {
       method: 'POST',

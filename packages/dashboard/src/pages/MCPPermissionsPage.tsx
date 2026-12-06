@@ -370,7 +370,8 @@ export function MCPPermissionsPage() {
                 <tr>
                   <th className="px-4 py-3">Server</th>
                   <th className="px-4 py-3">Tool</th>
-                  <th className="px-4 py-3">Decision</th>
+                  <th className="px-4 py-3">Catalog decision</th>
+                  <th className="px-4 py-3">Bundled handler role check</th>
                   <th className="px-4 py-3">Risk</th>
                   <th className="px-4 py-3">Reason</th>
                 </tr>
@@ -386,6 +387,9 @@ export function MCPPermissionsPage() {
                     </td>
                     <td className="px-4 py-3 text-foreground-secondary">
                       {String(permission.decision || '-')}
+                    </td>
+                    <td className="px-4 py-3 text-foreground-secondary">
+                      {String(permission.handler_role_check ?? 'Not catalogued')}
                     </td>
                     <td className="px-4 py-3 text-foreground-secondary">
                       {String(permission.risk_level || '-')}

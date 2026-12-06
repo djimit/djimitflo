@@ -130,6 +130,7 @@ describe('learningCurveView', () => {
     insertLease('wl1', 'u1', 'maker', 'opencode', 'completed', 2 * DAY, { total: 1000, pin: 600, pout: 400 });
     const v = learningCurveView(db, NOW, 7, 100);
     const run = v.runs.find((r) => r.run_id === 'u1')!;
+    expect(run.evidence).toMatchObject({ maker_lease: 'completed', checker_lease: null, checks_passed: null });
     expect(run.tokens).toBe(1000);
     expect(run.usage_events).toBe(1);
     expect(run.usage_events_known).toBe(1);

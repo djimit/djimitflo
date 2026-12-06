@@ -173,7 +173,7 @@ export interface SummaryEventPayload {
 
 export interface ProofRunEventPayload {
   id: string;
-  status: 'completed' | 'rolled_back';
+  status: 'created' | 'planning' | 'running' | 'verifying' | 'ready_for_human_merge' | 'blocked' | 'completed' | 'failed' | 'escalated' | 'cancelled' | 'interrupted' | 'rolled_back' | 'unknown';
   passed: boolean;
   rollback_safe: boolean;
   runtime: 'mock' | 'codex' | 'opencode' | 'pi';

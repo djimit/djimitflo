@@ -909,8 +909,8 @@ function ProofRunPanel({
       {proofRun ? (
         <>
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <StatusBadge status={proofRun.passed ? 'passed' : proofRun.status} />
-            <StatusBadge status={proofRun.production_passed ? 'production' : proofRun.proof_class} />
+            <StatusBadge status={proofRun.status} />
+            <StatusBadge status={proofRun.production_passed ? 'verified' : proofRun.proof_class === 'demo' ? 'demo' : 'unverified'} />
             <Link to={`/swarm-mission-control/proof-runs/${proofRun.id}`} className="font-mono text-xs text-accent hover:underline">{proofRun.id}</Link>
             <span className="text-xs text-foreground-tertiary">{proofRun.completed_at || proofRun.created_at}</span>
           </div>
@@ -990,7 +990,7 @@ function NarrativeTimeline({
 }) {
   const rolledBack = status === 'rolled_back';
   const steps = Array.isArray(narrative) && narrative.length ? narrative : ['No narrative captured for this run.'];
-  const verdict = rolledBack ? 'rolled back' : passed ? 'passed' : 'incomplete';
+  const verdict = rolledBack ? 'rolled back' : passed ? 'artifact minimums met' : 'artifact minimums missing';
   const verdictTone = rolledBack
     ? 'border-status-warning/30 bg-status-warning/10 text-status-warning'
     : passed
@@ -1155,6 +1155,7 @@ export function LearningCurvePanel({ curve }: { curve: LearningCurve }) {
                 <th className="py-2 pr-4">Loop</th>
                 <th className="py-2 pr-4">Date</th>
                 <th className="py-2 pr-4">Run status</th>
+                <th className="py-2 pr-4">Task evidence</th>
                 <th className="py-2 pr-4">Retries</th>
                 <th className="py-2 pr-4">Tokens</th>
                 <th className="py-2 pr-4">Cost</th>
@@ -1167,6 +1168,9 @@ export function LearningCurvePanel({ curve }: { curve: LearningCurve }) {
                   <td className="py-2 pr-4 font-mono text-xs">{run.loop_name ?? '-'}</td>
                   <td className="py-2 pr-4 text-xs text-foreground-tertiary">{run.created_at ? run.created_at.slice(0, 10) : '-'}</td>
                   <td className="py-2 pr-4" data-testid="run-status">{run.status ?? (run.success ? 'completed' : 'not completed')}</td>
+                  <td className="py-2 pr-4">{run.run_class === 'gym'
+                    ? `Oracle: ${run.evidence?.gym_result ?? 'unrecorded'} · Diff: ${run.evidence?.diff_ref ?? 'unrecorded'}`
+                    : `Maker: ${run.evidence?.maker_lease ?? 'unrecorded'} · Checker: ${run.evidence?.checker_lease ?? 'unrecorded'} · Diff lines: ${run.evidence?.diff_lines ?? 'unrecorded'} · Checks: ${run.evidence?.checks_passed == null ? 'unrecorded' : run.evidence.checks_passed ? 'passed' : 'not all passed'}`}</td>
                   <td className="py-2 pr-4">{run.retries ?? 0}</td>
                   <td className="py-2 pr-4">{run.tokens == null ? 'unknown' : run.tokens.toLocaleString()}</td>
                   <td className="py-2 pr-4">{run.dollars == null ? 'unknown' : `$${run.dollars.toFixed(4)} (inferred)`}</td>

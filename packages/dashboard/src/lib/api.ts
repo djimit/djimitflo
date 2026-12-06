@@ -1483,7 +1483,7 @@ export type RunnerManifestRecord = {
 
 export type ProofRunSummary = {
   id: string;
-  status: 'completed' | 'rolled_back';
+  status: import('@djimitflo/shared').ProofRunEventPayload['status'];
   runtime: 'mock' | 'codex' | 'opencode';
   created_at: string | null;
   completed_at: string | null;
@@ -1526,7 +1526,7 @@ export type LearningCohort = { loop_name: string; run_class: 'gym' | 'maintenanc
   comparison: { status: 'compared' | 'insufficient'; delta: number | null; reason: string | null } };
 export type RegisteredReadout = { id: string; stop_by: string | null; analysis: string; causal_conclusion: null; protocol?: string; note?: string };
 export type LearningCurve = {
-  runs: Array<{ run_id: string; created_at: string; success: boolean; retries: number; dollars: number | null; loop_name?: string; status?: string; run_class?: string;
+  runs: Array<{ evidence?: { checks_passed: boolean | null; diff_lines: number | null; maker_lease: string | null; checker_lease: string | null; gym_result: string | null; diff_ref: string | null }; run_id: string; created_at: string; success: boolean; retries: number; dollars: number | null; loop_name?: string; status?: string; run_class?: string;
     tokens?: number | null; cost_status?: 'UNKNOWN' | 'inferred' }>;
   first_vs_last: Record<string, unknown>;
   cohorts?: LearningCohort[];

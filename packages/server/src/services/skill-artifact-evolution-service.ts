@@ -1,3 +1,4 @@
+import { mcnemarExact } from './asg/harness/stats';
 import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import { invalidateSkillArtifactLoaders, skillArtifactEvolutionEnabled, type SkillLoaderService } from './skill-loader-service';
@@ -138,7 +139,7 @@ export class SkillArtifactEvolutionService {
 
   requirePassingComparison(candidate: Candidate): void {
     const comparison = this.latestComparison(candidate.id);
-    if (!comparison || comparison.verdict !== 'PASS') throw new Error('SKILL_EVOLUTION_PAIRED_EVALUATION_REQUIRED');
+    if (!comparison || comparison.verdict !== 'PASS' || !(comparison.manifest as { paired?: unknown } | null)?.paired) throw new Error('SKILL_EVOLUTION_PAIRED_EVALUATION_REQUIRED');
   }
 
   requireCandidateComparison(candidateId: string): void {
@@ -231,6 +232,15 @@ export class SkillArtifactEvolutionService {
         baseline_oracle_pass: base.oraclePass ?? null, candidate_oracle_pass: changed?.oraclePass ?? null,
         oracle_regression: base.oraclePass === true && changed?.oraclePass === false };
     });
+    const scored = cases.filter((row) => row.baseline_status === 'completed' && row.candidate_status === 'completed'
+      && row.baseline_scoring_source !== 'error' && row.candidate_scoring_source !== 'error' && row.candidate_score !== null);
+    const deltas = scored.map((row) => row.candidate_score! - row.baseline_score);
+    const wins = deltas.filter((delta) => delta > 0).length;
+    const losses = deltas.filter((delta) => delta < 0).length;
+    const signP = deltas.length ? mcnemarExact(wins, losses).p : null;
+    const meanDelta = deltas.length ? deltas.reduce((sum, d) => sum + d, 0) / deltas.length : null;
+    const paired = { minimum_mean_gain: 0.25, wins, losses, ties: deltas.length - wins - losses, scored_pairs: deltas.length,
+      mean_score_difference: meanDelta, two_sided_sign_p: signP, cost_usd: null };
     let verdict: 'PASS' | 'FAIL' | 'INCONCLUSIVE' = 'INCONCLUSIVE';
     let reason = exactCases(baseline).length < 30 ? `paired case minimum not met: ${exactCases(baseline).length}/30` : 'evaluation evidence incomplete';
     if (baseline.status === 'completed' && candidate.status === 'completed'
@@ -258,12 +268,14 @@ export class SkillArtifactEvolutionService {
       const evaluatorFailure = baseline.results.some((row) => row.scoringSource === 'error')
         || candidate.results.some((row) => row.scoringSource === 'error');
       const oracleRegression = cases.some((row) => row.oracle_regression);
-      verdict = evaluatorFailure ? 'INCONCLUSIVE' : oracleRegression ? 'FAIL' : candidate.overallScore > baseline.overallScore ? 'PASS' : 'FAIL';
+      verdict = evaluatorFailure ? 'INCONCLUSIVE' : oracleRegression ? 'FAIL' : candidate.overallScore <= baseline.overallScore ? 'FAIL'
+        : scored.length === cases.length && meanDelta !== null && meanDelta >= paired.minimum_mean_gain && wins > losses && signP !== null && signP < 0.05 ? 'PASS' : 'INCONCLUSIVE';
       reason = oracleRegression ? 'candidate regressed an oracle case'
         : evaluatorFailure ? 'a required case lacks valid evaluator evidence'
+          : verdict === 'INCONCLUSIVE' ? 'paired scores do not establish a consistent improvement'
           : verdict === 'PASS' ? 'candidate scored higher on the identical pinned case set' : 'candidate did not improve the aggregate score';
     }
-    return { verdict, reason, cases, manifest: { baseline: baseMeta, candidate: candidateMeta,
+    return { verdict, reason, cases, manifest: { paired, baseline: baseMeta, candidate: candidateMeta,
       baseline_run_ms: Date.parse(baseline.finishedAt) - Date.parse(baseline.startedAt),
       candidate_run_ms: Date.parse(candidate.finishedAt) - Date.parse(candidate.startedAt),
       case_ids: exactCases(baseline), candidate_case_ids: exactCases(candidate), comparison: 'same-run-settings-and-pinned-case-identities',

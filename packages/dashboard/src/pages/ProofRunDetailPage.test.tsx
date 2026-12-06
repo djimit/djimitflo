@@ -25,6 +25,15 @@ it('loads a proof run and refreshes to the returned rollback state', async () =>
   expect(fetch).toHaveBeenLastCalledWith('/api/swarms/proof-runs/proof-fixture/rollback', expect.objectContaining({ method: 'POST' }));
 });
 
+it('shows a blocked execution with complete artifacts and no completion time', async () => {
+  const partial = { ...run(), status: 'blocked', completed_at: null };
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => partial })));
+  render(<MemoryRouter initialEntries={['/swarm-mission-control/proof-runs/partial']}><Routes><Route path="/swarm-mission-control/proof-runs/:proofRunId" element={<ProofRunDetailPage />} /></Routes></MemoryRouter>);
+  expect(await screen.findByText('blocked')).toBeTruthy();
+  expect(screen.getByText('artifact minimums met')).toBeTruthy();
+  expect(screen.getAllByText('unrecorded').length).toBeGreaterThan(0);
+});
+
 it('renders a failed lookup without exposing a blank route', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ error: { message: 'Proof run not found' } }) })));
   render(<MemoryRouter initialEntries={['/swarm-mission-control/proof-runs/missing']}><Routes><Route path="/swarm-mission-control/proof-runs/:proofRunId" element={<ProofRunDetailPage />} /></Routes></MemoryRouter>);
