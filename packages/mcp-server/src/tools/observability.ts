@@ -76,6 +76,7 @@ function staleMcpServers(db: DbHandle, staleAfterMinutes: number) {
 }
 
 export function registerObservabilityTools(server: McpServer, db: DbHandle): void {
+  if (process.env.MCP_OBSERVABILITY_MODE !== 'shadow') return;
   server.registerTool(
     'djimitflo_get_operational_readiness',
     {
@@ -99,7 +100,7 @@ export function registerObservabilityTools(server: McpServer, db: DbHandle): voi
 
       const signals = {
         active_loops: count(db, 'loop_runs', "status IN ('running', 'verifying')"),
-        pending_goals: count(db, 'goals', "status IN ('created', 'approved', 'planned')"),
+        pending_goals: count(db, 'goals', "status IN ('created', 'decomposed')"),
         running_workers: count(db, 'worker_leases', "status = 'running'"),
         pending_approvals: approvalsStatusAvailable ? count(db, 'approvals', "status = 'pending'") : null,
         execution_evidence: count(db, 'execution_evidence'),

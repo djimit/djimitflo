@@ -109,12 +109,21 @@ describe('MCP Server Tools', () => {
   let server: McpServer;
 
   beforeEach(() => {
+    vi.stubEnv('MCP_OBSERVABILITY_MODE', 'shadow');
     dbHandle = createTestDb();
     server = createTestServer(dbHandle);
   });
 
   afterEach(() => {
     dbHandle.close();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([undefined, 'off', 'invalid'])('omits both observability tools in mode %s', (mode) => {
+    vi.stubEnv('MCP_OBSERVABILITY_MODE', mode);
+    const tools = (createTestServer(dbHandle) as any)._registeredTools;
+    expect(tools.djimitflo_get_operational_readiness).toBeUndefined();
+    expect(tools.djimitflo_get_trace_health).toBeUndefined();
   });
 
   it('registers all expected tools', () => {
@@ -142,7 +151,9 @@ describe('MCP Server Tools', () => {
 
   it('reports operational readiness as read-only and preserves unknown signals', async () => {
     const tool = (server as any)._registeredTools['djimitflo_get_operational_readiness'];
+    dbHandle.db.exec("INSERT INTO goals (id, status, created_at, updated_at) VALUES ('q','decomposed','now','now'),('d','completed','now','now')");
     const result = await tool.handler({ staleAfterMinutes: 30, recentErrorLimit: 5 });
+    expect(JSON.parse(result.content[0].text).signals.pending_goals).toBe(1);
     const parsed = JSON.parse(result.content[0].text);
     expect(parsed.read_only).toBe(true);
     expect(parsed.database.instance_id).toBeNull();

@@ -24,6 +24,8 @@ message-send or production database write is introduced by this plan.
 
 ## Phase 1 — operational readiness (implemented locally)
 
+Both read-only facades register only when the MCP process starts with `MCP_OBSERVABILITY_MODE=shadow`. Unset, off and unknown values omit both. Pending goals match the daemon queue (created and decomposed).
+
 `djimitflo_get_operational_readiness` aggregates existing database signals:
 
 - active loops, pending goals, running workers and pending approvals;

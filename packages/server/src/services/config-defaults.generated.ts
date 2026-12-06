@@ -128,6 +128,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   MAKER_SCOPE_REPAIR: 'off (`on`: only for maker leases of the oracle test lanes — test-gap incl. `#exports`, mutation-gap; never TG-001 or th…',
   MAKER_UID_SEPARATION: 'off (`shadow`: S0 step 1 — before every in-container maker lease (all runtimes but `remote`) one `/bin/sh` probe is spa…',
   MAKER_WARM_DEPS: 'off (`on`: before a local opencode maker of a goal run starts (MAKER-DEPS-001\'s eligible population: never TG-001, the …',
+  MCP_OBSERVABILITY_MODE: 'off (`shadow`)',
   MEMORY_DELIVERY_RECEIPTS: 'off (`shadow`, `on`)',
   MEMORY_HOLDOUT_RATE: '0 (off; clamped to [0, 1])',
   MEMORY_TEMPLATE_DEDUP_MODE: 'off (`shadow`, `enforce`)',
