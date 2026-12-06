@@ -45,7 +45,7 @@ const server = http.createServer((req, res) => {
   let body: unknown = { result: [] };
   if (path === EMBED) body = { embedding: [0.1, 0.2, 0.3] };
   else if (path === SWARM_INFO) body = { result: { config: { params: { vectors: { size: 3 } } } } };
-  else if (path === KB_SEARCH) body = { results: [{ title: 'KB hit', type: 'entity', score: 0.9, excerpt: 'kb excerpt' }] };
+  else if (path === KB_SEARCH) body = { results: [{ title: 'KB hit', type: 'entity', score: 0.9, excerpt: 'kb excerpt'.repeat(800) }] };
   res.end(JSON.stringify(body));
 });
 
@@ -92,15 +92,17 @@ describe('STATE-03 context injection deadline covers the response body', () => {
     expect(reached).toEqual(new Set([EMBED, SWARM_INFO, SWARM_SEARCH, OKF_SEARCH, KB_SEARCH]));
     expect(snapshot.sources).toEqual(['djimitkb_search']);
     expect(snapshot.text).toContain('KB hit');
+    expect(snapshot.text.length).toBeLessThan(600);
+    expect(snapshot.source_states).toMatchObject({ okf_search: 'empty', djimitkb_search: 'used' });
     expect(snapshot.unavailable).toBeUndefined();
   }, 5_000);
 
   it('malformed JSON control: every source returns nothing and injection does not throw', async () => {
     malformed = true;
     const snapshot = await new ContextInjectionService(undefined, 200).injectContextSnapshot('malformed task');
+    expect(snapshot.unavailable?.map((row) => row.source)).toEqual(expect.arrayContaining(['djimitkb_search', 'okf_search', 'qdrant_swarm']));
     expect(snapshot.text).toBe('');
     expect(snapshot.sources).toEqual([]);
-    expect(snapshot.unavailable?.map((u) => u.source)).toEqual(['qdrant_swarm']);
   }, 5_000);
 
   it('with a db, a stalled Ollama embedding body (swarm, OKF, experience) degrades each source, injection continues', async () => {
@@ -110,7 +112,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
       const { value: snapshot, elapsed } = await timed(() => new ContextInjectionService(db, 200).injectContextSnapshot('stalled embed'));
       expect(reached.has(EMBED)).toBe(true);
       expect(elapsed).toBeLessThan(4_000); // experience retrieval keeps its fixed 2s deadline
-      expect(snapshot.unavailable?.map((u) => u.source)).toEqual(['qdrant_swarm']);
+      expect(snapshot.unavailable?.map((u) => u.source)).toEqual(expect.arrayContaining(['qdrant_swarm', 'okf_search']));
       expect(snapshot.sources).toEqual(['djimitkb_search']);
     } finally {
       db.close();
@@ -132,7 +134,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
     expect(reached.has(OKF_SEARCH)).toBe(true);
     expect(elapsed).toBeLessThan(2_000);
     expect(snapshot.sources).toEqual(['djimitkb_search']);
-    expect(snapshot.unavailable).toBeUndefined();
+    expect(snapshot.unavailable?.map((u) => u.source)).toEqual(['okf_search']);
   }, 5_000);
 
   it('a stalled djimitkb search body: djimitkb returns nothing, injection continues', async () => {

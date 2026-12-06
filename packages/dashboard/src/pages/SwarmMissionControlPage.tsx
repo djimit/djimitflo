@@ -1,3 +1,4 @@
+import { RunEvidenceTable } from './swarm-mission/RunEvidenceTable';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -909,8 +910,8 @@ function ProofRunPanel({
       {proofRun ? (
         <>
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <StatusBadge status={proofRun.passed ? 'passed' : proofRun.status} />
-            <StatusBadge status={proofRun.production_passed ? 'production' : proofRun.proof_class} />
+            <StatusBadge status={proofRun.status} />
+            <StatusBadge status={proofRun.production_passed ? 'verified' : proofRun.proof_class === 'demo' ? 'demo' : 'unverified'} />
             <Link to={`/swarm-mission-control/proof-runs/${proofRun.id}`} className="font-mono text-xs text-accent hover:underline">{proofRun.id}</Link>
             <span className="text-xs text-foreground-tertiary">{proofRun.completed_at || proofRun.created_at}</span>
           </div>
@@ -990,7 +991,7 @@ function NarrativeTimeline({
 }) {
   const rolledBack = status === 'rolled_back';
   const steps = Array.isArray(narrative) && narrative.length ? narrative : ['No narrative captured for this run.'];
-  const verdict = rolledBack ? 'rolled back' : passed ? 'passed' : 'incomplete';
+  const verdict = rolledBack ? 'rolled back' : passed ? 'artifact minimums met' : 'artifact minimums missing';
   const verdictTone = rolledBack
     ? 'border-status-warning/30 bg-status-warning/10 text-status-warning'
     : passed
@@ -1145,37 +1146,7 @@ export function LearningCurvePanel({ curve }: { curve: LearningCurve }) {
           </tbody>
         </table>
       </div>
-      {runs.length > 0 && (
-        <div className="mt-4 overflow-x-auto">
-          <div className="text-xs uppercase text-foreground-tertiary">Latest runs (binary status per run)</div>
-          <table className="mt-1 w-full text-left text-sm">
-            <thead className="text-xs uppercase text-foreground-tertiary">
-              <tr>
-                <th className="py-2 pr-4">Run</th>
-                <th className="py-2 pr-4">Loop</th>
-                <th className="py-2 pr-4">Date</th>
-                <th className="py-2 pr-4">Run status</th>
-                <th className="py-2 pr-4">Retries</th>
-                <th className="py-2 pr-4">Tokens</th>
-                <th className="py-2 pr-4">Cost</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.slice(-10).map((run) => (
-                <tr key={run.run_id} className="border-t border-border">
-                  <td className="py-2 pr-4 font-mono text-xs"><Link to={`/goals-loops?run=${encodeURIComponent(run.run_id)}`} className="underline">{String(run.run_id || '').slice(0, 8)}</Link></td>
-                  <td className="py-2 pr-4 font-mono text-xs">{run.loop_name ?? '-'}</td>
-                  <td className="py-2 pr-4 text-xs text-foreground-tertiary">{run.created_at ? run.created_at.slice(0, 10) : '-'}</td>
-                  <td className="py-2 pr-4" data-testid="run-status">{run.status ?? (run.success ? 'completed' : 'not completed')}</td>
-                  <td className="py-2 pr-4">{run.retries ?? 0}</td>
-                  <td className="py-2 pr-4">{run.tokens == null ? 'unknown' : run.tokens.toLocaleString()}</td>
-                  <td className="py-2 pr-4">{run.dollars == null ? 'unknown' : `$${run.dollars.toFixed(4)} (inferred)`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <RunEvidenceTable runs={runs} />
     </section>
   );
 }

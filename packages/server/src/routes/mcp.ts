@@ -78,6 +78,29 @@ function withEffectiveStatus(server: any, now = Date.now()): any {
   };
 }
 
+// Explicit role checks in the bundled MCP handlers. Forwarded API checks are outside this inventory.
+const runtimeHandlerChecks: Record<string, string> = {
+  djimitflo_approve_action: 'create:task',
+  djimitflo_authority_emit: 'write:evidence',
+  djimitflo_authority_stats: 'read:audit',
+  djimitflo_authority_trace: 'read:audit',
+  djimitflo_handoff_agent: 'write:swarm_action',
+  djimitflo_probe_mcp_sidecars: 'manage:config (apply=true)',
+  djimitflo_scan_repository: 'create:task + execute:task',
+  djimitflo_spawn_agent: 'write:swarm_action',
+  djimitflo_sync_http_sidecar_catalog: 'manage:config (apply=true)',
+  djimitflo_sync_mcp_catalog: 'manage:config (apply=true)',
+  explainer_create_task: 'write:governance',
+  explainer_run_task: 'write:governance',
+  notebook_add_source: 'write:evidence',
+  notebook_create: 'write:evidence',
+  notebook_delete: 'write:evidence',
+  notebook_download: 'write:evidence',
+  notebook_generate: 'write:evidence',
+  notebook_notes: 'write:evidence (create)',
+  notebook_research: 'write:evidence',
+};
+
 export function createMCPRoutes(db: Database, auth?: AuthMiddleware): Router {
   const router = Router();
   router.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false })); // per-router limiter CodeQL can see; /api also caps 300/min
@@ -316,7 +339,11 @@ export function createMCPRoutes(db: Database, auth?: AuthMiddleware): Router {
         ${where}
         ORDER BY t.name ASC
       `).all(...params);
-      res.json({ permissions });
+      res.json({ permissions: (permissions as Array<Record<string, unknown>>).map((row) => ({
+        ...row,
+        handler_role_check: row.server_id === 'djimitflo-runtime' && Object.hasOwn(runtimeHandlerChecks, String(row.tool_name))
+          ? runtimeHandlerChecks[String(row.tool_name)] : null,
+      })) });
     } catch (error) {
       next(error);
     }

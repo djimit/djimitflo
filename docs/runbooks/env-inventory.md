@@ -397,7 +397,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `LOOP_DAEMON_CHECK_SCRIPTS` | no | no | `services/gym-gate-policy.ts`, `services/loop-daemon.ts` |
 | `LOOP_DAEMON_CHECK_TIMEOUT_MS` | no | no | `services/gym-gate-policy.ts`, `services/loop-daemon.ts` |
 | `LOOP_DAEMON_MAKER_RUNTIME` | no | no | `services/evolution-gym-service.ts`, `services/loop-daemon.ts` |
-| `LOOP_DAEMON_REPOSITORY_PATH` | no | no | `routes/swarm-orchestration.ts`, `services/advisory-exposure.ts` +16 |
+| `LOOP_DAEMON_REPOSITORY_PATH` | no | no | `routes/swarm-orchestration.ts`, `services/advisory-exposure.ts` +17 |
 | `LOOP_DRAFT_PR_BASE` | no | no | `services/dependency-lane.ts`, `services/loop-auto-merge.ts` +3 |
 | `LOOP_DRAFT_PR_MAX_OPEN` | no | yes | `services/loop-draft-pr-service.ts` |
 | `LOOP_DRAFT_PR_REMOTE` | no | no | `services/loop-draft-pr-service.ts` |

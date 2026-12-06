@@ -34,6 +34,9 @@ function mapProofRunError(error: unknown): unknown {
   const message = error instanceof Error ? error.message : String(error);
   if (message === 'PROOF_RUN_NOT_FOUND') return createError(404, 'Proof run not found', 'PROOF_RUN_NOT_FOUND');
   if (message === 'PROOF_RUN_RUNTIME_UNSUPPORTED') return createError(400, 'Unsupported proof runtime', 'PROOF_RUN_RUNTIME_UNSUPPORTED');
+  if (message.startsWith('PROOF_RUN_RUNTIME_FAILED:fatal: not a git repository')) {
+    return createError(503, 'Git could not find a checkout for the proof run. Check PROOF_RUN_REPOSITORY_PATH and LOOP_DAEMON_REPOSITORY_PATH on the server.', 'PROOF_RUN_RUNTIME_FAILED');
+  }
   if (message.startsWith('PROOF_RUN_RUNTIME_FAILED')) return createError(503, message, 'PROOF_RUN_RUNTIME_FAILED');
   if (message === 'PROOF_RUN_VERIFICATION_BLOCKED') return createError(422, 'Proof run verification blocked', 'PROOF_RUN_VERIFICATION_BLOCKED');
   if (message === 'PROOF_RUN_COMPLETE_FAILED') return createError(500, 'Proof run completion failed', 'PROOF_RUN_COMPLETE_FAILED');

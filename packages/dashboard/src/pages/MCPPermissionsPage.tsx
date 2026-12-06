@@ -122,16 +122,18 @@ export function MCPPermissionsPage() {
   const asOf = servers.map((server) => server.last_ping_at).filter((value): value is string => Boolean(value)).sort().pop();
 
   useEffect(() => {
+    let current = true;
     setPermissionsLoading(true);
     setPermissionsError(null);
     api.getMCPPermissions({ serverId, decision, riskLevel, q: query.trim() })
       .then((permissionsResult) => {
-        setPermissions(permissionsResult.permissions);
+        if (current) setPermissions(permissionsResult.permissions);
       })
       .catch((error) => {
-        setPermissionsError(`Could not load MCP permissions: ${error instanceof Error ? error.message : String(error)}`);
+        if (current) setPermissionsError(`Could not load MCP permissions: ${error instanceof Error ? error.message : String(error)}`);
       })
-      .finally(() => setPermissionsLoading(false));
+      .finally(() => { if (current) setPermissionsLoading(false); });
+    return () => { current = false; };
   }, [serverId, decision, riskLevel, query]);
 
   return (
@@ -147,11 +149,11 @@ export function MCPPermissionsPage() {
           Catalog only — not enforced. Djimitflo does not call external MCP tools, and its own MCP server checks user roles,
           not these decisions. &quot;Allowed&quot;, &quot;Requires approval&quot; and &quot;Denied&quot; are recorded here but gate no call.
         </p>
-        {catalogAgeDays !== null && (
-          <p data-testid="catalog-age" className={`mt-3 text-sm rounded-md px-3 py-2 border ${catalogAgeDays >= 7 ? 'border-status-warning/40 bg-status-warning/10 text-status-warning' : 'border-border text-foreground-secondary'}`}>
-            Runtime tool catalog last synced {catalogAgeDays === 0 ? 'today' : `${catalogAgeDays} d ago`}. It is written only by an explicit sync,
-            never on boot or deploy, so tools added to the Djimitflo MCP server since then are missing below. To sync, run
-            {' '}<code>djimitflo_sync_mcp_catalog</code> with <code>apply: true</code> (manage:config); it resets runtime tools&apos; catalogued decisions to their default classification.
+        {!serversLoading && !serversError && (
+          <p data-testid="catalog-age" className={`mt-3 text-sm rounded-md px-3 py-2 border ${catalogAgeDays === null || catalogAgeDays >= 7 ? 'border-status-warning/40 bg-status-warning/10 text-status-warning' : 'border-border text-foreground-secondary'}`}>
+            {catalogAgeDays === null ? 'Runtime tool catalog sync time unknown.' : `Runtime tool catalog last synced ${catalogAgeDays === 0 ? 'today' : `${catalogAgeDays} d ago`}.`}
+            {' '}Preview missing tools with <code>djimitflo_sync_mcp_catalog</code> and <code>apply: false</code>.
+            {' '}An operator with <code>manage:config</code> can apply the sync. Existing decisions are preserved.
           </p>
         )}
       </div>
@@ -283,9 +285,9 @@ export function MCPPermissionsPage() {
                     </div>
                   )}
                   <div className="text-xs text-foreground-tertiary mt-2">
-                    Registered tools: {server.tool_count || 0}
+                    Registered tools: {server.tool_count ?? 'unknown'}
                     <span className="mx-1">·</span>
-                    Marked requires approval (not enforced): {server.approval_gate_count || 0}
+                    Marked requires approval (not enforced): {server.approval_gate_count ?? 'unknown'}
                   </div>
                   {server.metadata?.catalog_only === true && (
                     <div className="text-xs text-foreground-tertiary mt-1">Service dependency — no direct MCP tools</div>
@@ -305,7 +307,7 @@ export function MCPPermissionsPage() {
         <h2 className="text-lg font-semibold text-foreground">
           Tool Permissions
           <span className="ml-2 text-sm font-normal text-foreground-secondary">
-            ({permissions.length})
+            ({permissionsLoading || permissionsError ? '…' : permissions.length})
           </span>
         </h2>
         <div className="flex flex-wrap gap-3">
@@ -358,10 +360,7 @@ export function MCPPermissionsPage() {
           <div className="bg-background-secondary border border-border rounded-lg p-8 text-center">
             <Circle className="w-8 h-8 text-foreground-tertiary mx-auto mb-2" />
             <p className="text-foreground-secondary text-sm">
-              No tool-level permissions configured yet.
-            </p>
-            <p className="text-foreground-tertiary text-xs mt-1">
-              Permissions are set automatically when agents invoke MCP tools.
+              {query.trim() || serverId || decision || riskLevel ? 'No catalogued decisions match these filters.' : 'No tool decisions have been catalogued.'}
             </p>
           </div>
         ) : (
@@ -371,7 +370,8 @@ export function MCPPermissionsPage() {
                 <tr>
                   <th className="px-4 py-3">Server</th>
                   <th className="px-4 py-3">Tool</th>
-                  <th className="px-4 py-3">Decision</th>
+                  <th className="px-4 py-3">Catalog decision</th>
+                  <th className="px-4 py-3">Bundled handler role check</th>
                   <th className="px-4 py-3">Risk</th>
                   <th className="px-4 py-3">Reason</th>
                 </tr>
@@ -387,6 +387,9 @@ export function MCPPermissionsPage() {
                     </td>
                     <td className="px-4 py-3 text-foreground-secondary">
                       {String(permission.decision || '-')}
+                    </td>
+                    <td className="px-4 py-3 text-foreground-secondary">
+                      {String(permission.handler_role_check ?? 'Not catalogued')}
                     </td>
                     <td className="px-4 py-3 text-foreground-secondary">
                       {String(permission.risk_level || '-')}

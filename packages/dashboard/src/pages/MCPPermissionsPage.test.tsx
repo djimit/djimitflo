@@ -117,7 +117,8 @@ it('says prominently how old the runtime tool catalog is and how to sync it', as
   render(<MCPPermissionsPage />);
   const age = await screen.findByTestId('catalog-age');
   expect(age.textContent).toMatch(/last synced 42 d ago/);
-  expect(age.textContent).toMatch(/djimitflo_sync_mcp_catalog/);
+  expect(age.textContent).toMatch(/apply: false/);
+  expect(age.textContent).toMatch(/Existing decisions are preserved/);
 });
 
 it('truth audit: a weeks-old catalog sync shows its date and age, not a bare time of day', async () => {
@@ -127,4 +128,11 @@ it('truth audit: a weeks-old catalog sync shows its date and age, not a bare tim
   const line = (await screen.findByText(/Catalog synced: /)).textContent ?? '';
   expect(line).toContain('01/10/2026');
   expect(line).toMatch(/\(\d+ d ago\)$/);
+});
+
+it('shows an unknown sync time for an empty catalog', async () => {
+  vi.spyOn(api, 'getMCPServers').mockResolvedValue({ servers: [] });
+  vi.spyOn(api, 'getMCPPermissions').mockResolvedValue({ permissions: [] });
+  render(<MCPPermissionsPage />);
+  expect((await screen.findByTestId('catalog-age')).textContent).toMatch(/sync time unknown/);
 });

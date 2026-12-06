@@ -79,7 +79,7 @@ export function ProofRunDetailPage() {
   }
 
   const rolledBack = proofRun.status === 'rolled_back';
-  const verdict = rolledBack ? 'rolled back' : proofRun.passed ? 'passed' : 'incomplete';
+  const verdict = rolledBack ? 'rolled back' : proofRun.passed ? 'artifact minimums met' : 'artifact minimums missing';
   const verdictTone = rolledBack
     ? 'border-status-warning/30 bg-status-warning/10 text-status-warning'
     : proofRun.passed
@@ -111,8 +111,9 @@ export function ProofRunDetailPage() {
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Field label="Runtime" value={proofRun.runtime} />
           <Field label="Status" value={proofRun.status} />
+          <Field label="Last checkpoint" value={String(proofRun.artifact_refs.last_checkpoint ?? 'unrecorded')} />
           <Field label="Created" value={proofRun.created_at || 'unknown'} />
-          <Field label="Completed" value={proofRun.completed_at || 'pending'} />
+          <Field label="Completed" value={proofRun.completed_at || 'unrecorded'} />
           <Field label="Rollback safe" value={proofRun.rollback_safe ? 'yes' : 'no'} />
           <Field label="Minimums passed" value={proofRun.passed ? 'yes' : 'no'} />
           <Field label="Missing items" value={String(missing.length)} />

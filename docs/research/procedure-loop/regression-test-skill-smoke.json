@@ -1,0 +1,104 @@
+{
+  "date": "2026-12-06",
+  "source_commit": "bf4b179740b5c0d48583d4ca785d01b7430a640d",
+  "model_digest": "7cdf5a0187d5c58cc5d369b255592f7841d1c4696d45a8c8a9489440385b22f6",
+  "options": {
+    "temperature": 0,
+    "seed": 13,
+    "num_predict": 300,
+    "num_ctx": 2048
+  },
+  "oracle": "Both generated cases must match the gym-worker function by deep equality. At least one must differ on its mutant.",
+  "mutants": {
+    "oneLine": "Remove the second replace (horizontal whitespace compression).",
+    "acceptanceArgv": "Remove the start anchor from the prefix replacement."
+  },
+  "limitation": "Local JSON examples only. No generated code was executed. Tasks were selected for this pilot. Original oneLine wording omitted the single-tab exception. Corrected pair replaces it for the descriptive result.",
+  "monetary_cost_per_verified_success": null,
+  "rows": [
+    {
+      "phase": "original",
+      "task": "oneLine",
+      "arm": "A",
+      "reference_pass": false,
+      "verified": false,
+      "prompt": "Input is a string. Collapse runs of whitespace containing newlines to a space, collapse remaining horizontal spaces and tabs to a space, and trim. Output is a string. Write two regression-test examples as JSON {\"cases\":[{\"input\":...,\"expected\":...}, ...]}. No commentary.",
+      "model": "qwen2.5:14b-instruct-q4_K_M",
+      "response": "{\"cases\":[{\"input\":\"  Hello \\t World\\n\\nPython\",\"expected\":\"Hello World Python\"},{\"input\":\"\\n\\n  This   is \\t a\\ttest\\n\\n\",\"expected\":\"This is a test\"}]}",
+      "prompt_eval_count": 87,
+      "eval_count": 46,
+      "total_duration": 9145619666,
+      "done_reason": "stop"
+    },
+    {
+      "phase": "original",
+      "task": "oneLine",
+      "arm": "B",
+      "reference_pass": true,
+      "verified": true,
+      "prompt": "Input is a string. Collapse runs of whitespace containing newlines to a space, collapse remaining horizontal spaces and tabs to a space, and trim. Output is a string. Write two regression-test examples as JSON {\"cases\":[{\"input\":...,\"expected\":...}, ...]}. No commentary.\nPick one documented boundary and a near neighbor. Assert the exact observable result for both.",
+      "model": "qwen2.5:14b-instruct-q4_K_M",
+      "response": "{\"cases\":[{\"input\":\"  Hello \\t World\\nThis is a test\\t \\n\",\"expected\":\"Hello World This is a test\"},{\"input\":\"\\n\\n  Multiple\\nlines and \\t spaces\\n\\n\",\"expected\":\"Multiple lines and spaces\"}]}",
+      "prompt_eval_count": 104,
+      "eval_count": 53,
+      "total_duration": 2107994583,
+      "done_reason": "stop"
+    },
+    {
+      "phase": "original",
+      "task": "acceptanceArgv",
+      "arm": "B",
+      "reference_pass": true,
+      "verified": false,
+      "prompt": "Input is an array of test path strings. Return an argv array starting with npx, vitest, run followed by the paths in order, stripping packages/server/ only at the beginning of each path. Write two regression-test examples as JSON {\"cases\":[{\"input\":...,\"expected\":...}, ...]}. No commentary.\nPick one documented boundary and a near neighbor. Assert the exact observable result for both.",
+      "model": "qwen2.5:14b-instruct-q4_K_M",
+      "response": "{\n  \"cases\": [\n    {\n      \"input\": [\"packages/server/test/unit/a.test.js\", \"packages/server/test/integration/b.test.js\"],\n      \"expected\": [\"npx\", \"vitest\", \"run\", \"test/unit/a.test.js\", \"test/integration/b.test.js\"]\n    },\n    {\n      \"input\": [\"packages/server/test/unit/c.test.js\", \"packages/server/test/unit/d.test.js\"],\n      \"expected\": [\"npx\", \"vitest\", \"run\", \"test/unit/c.test.js\", \"test/unit/d.test.js\"]\n    }\n  ]\n}",
+      "prompt_eval_count": 111,
+      "eval_count": 122,
+      "total_duration": 4982867083,
+      "done_reason": "stop"
+    },
+    {
+      "phase": "original",
+      "task": "acceptanceArgv",
+      "arm": "A",
+      "reference_pass": true,
+      "verified": false,
+      "prompt": "Input is an array of test path strings. Return an argv array starting with npx, vitest, run followed by the paths in order, stripping packages/server/ only at the beginning of each path. Write two regression-test examples as JSON {\"cases\":[{\"input\":...,\"expected\":...}, ...]}. No commentary.",
+      "model": "qwen2.5:14b-instruct-q4_K_M",
+      "response": "{\n  \"cases\": [\n    {\n      \"input\": [\"packages/server/tests/unit/utils.test.js\", \"packages/server/tests/integration/http.test.js\"],\n      \"expected\": [\"npx\", \"vitest\", \"run\", \"tests/unit/utils.test.js\", \"tests/integration/http.test.js\"]\n    },\n    {\n      \"input\": [\"packages/server/tests/end-to-end/e2e.test.js\", \"packages/server/tests/unit/components/button.test.js\"],\n      \"expected\": [\"npx\", \"vitest\", \"run\", \"tests/end-to-end/e2e.test.js\", \"tests/unit/components/button.test.js\"]\n    }\n  ]\n}",
+      "prompt_eval_count": 94,
+      "eval_count": 132,
+      "total_duration": 5060278250,
+      "done_reason": "stop"
+    },
+    {
+      "phase": "corrected",
+      "task": "oneLine",
+      "arm": "A",
+      "reference_pass": false,
+      "verified": false,
+      "prompt": "Input is a string. Collapse runs of whitespace containing newlines to a space, replace each remaining run of two or more spaces or tabs with a single space (one internal tab stays a tab), and trim. Output is a string. Write two regression-test examples as JSON {\"cases\":[{\"input\":...,\"expected\":...}, ...]}. No commentary.",
+      "model": "qwen2.5:14b-instruct-q4_K_M",
+      "response": "{\"cases\":[{\"input\":\"  Hello \\n World\\t  \\n\\t  !  \",\"expected\":\"Hello World !\"},{\"input\":\"\\tThis   is\\ta\\ttest\\n\\nstring.\\t\",\"expected\":\"This is a test string.\"}]}",
+      "prompt_eval_count": 100,
+      "eval_count": 53,
+      "total_duration": 2273963500,
+      "done_reason": "stop"
+    },
+    {
+      "phase": "corrected",
+      "task": "oneLine",
+      "arm": "B",
+      "reference_pass": false,
+      "verified": false,
+      "prompt": "Input is a string. Collapse runs of whitespace containing newlines to a space, replace each remaining run of two or more spaces or tabs with a single space (one internal tab stays a tab), and trim. Output is a string. Write two regression-test examples as JSON {\"cases\":[{\"input\":...,\"expected\":...}, ...]}. No commentary.\nPick one documented boundary and a near neighbor. Assert the exact observable result for both.",
+      "model": "qwen2.5:14b-instruct-q4_K_M",
+      "response": "{\"cases\":[{\"input\":\"  Hello \\t World\\n\\nThis is a test\\t  \\n\",\"expected\":\"Hello\\t World This is a test\"},{\"input\":\"\\t\\t  Test   \\n\\n\\nNewline\\t\",\"expected\":\"Test Newline\\t\"}]}",
+      "prompt_eval_count": 117,
+      "eval_count": 56,
+      "total_duration": 2221798458,
+      "done_reason": "stop"
+    }
+  ]
+}
