@@ -1,0 +1,38 @@
+# Djimitflo context intelligence implementation plan
+
+Owner: Djimitflo operator for promotion and independent reviewers for labels and verification. Delivery branch: research/context-intelligence-001, PR #1417. Production activation requires the existing release process.
+
+## Evidence and decisions
+
+- Adopt the corrected offline recall, RRF contribution, duplicate-query and tie-order accounting. The frozen protocol and scorer remain versioned independently.
+- Keep fixed-commit lexical and TypeScript declaration discovery in local experiments. The five development queries span two files. The parser sees only lexical candidates. Identity, completeness and utility outside that scope remain unmeasured.
+- Keep local embedding availability distinct from retrieval quality. The twelve loopback responses used one public string. GPU assignment, total cost, benefit to DjimitSec and retained task improvement remain open.
+- Reject Jev governance and external submission of internal source. Reuse existing ranking, receipt and label services. Defer another MCP server, shared cache or persistent code index until measured need.
+- The [assessment](../research/context-intelligence/ASSESSMENT.md), [pinned candidate matrix](../research/context-intelligence/candidates.json) and [registered protocol](../research/context-intelligence/PROTOCOL.md) contain the upstream analysis, observations, acceptance thresholds, recovery instructions and candidate decisions.
+
+## Work and acceptance
+
+| Order | Work | Evidence required to close | State |
+|---|---|---|---|
+| 1 | Unblock secret scanning and dependency audit | Only the 63 independently checked public revision/blob fingerprints from the original candidate inventory are scoped out. Reuse both Dependabot patches. Run Gitleaks and CI at the PR head. | Patches implemented; check current PR for remote status |
+| 2 | Preserve the task intake snapshot | A normal metadata replacement retains the original hash and text. A replacement attempting to submit its own snapshot retains the original. Legacy tasks stay without a snapshot. | Implemented and covered by route regression |
+| 3 | Verify delivery to the executor | Create through task intake, retrieve advisory local experience, edit metadata, inspect the task passed to the executor, await completion and read an engine admission and completed trace for the same task ID. | Exercised on SQLite with the local mock executor. Production and independent utility remain unverified |
+| 4 | Measure the producer gap | Inventory HTTP, scheduler and worker producers separately. Join snapshots to their own task and execution receipt. Report missing observability explicitly. Obtain a real organically generated execution and independent checker outcome. | Open. Production observation is read-only |
+| 5 | Assemble independent labels | Freeze eligible real queries and candidate versions in the existing E1 workflow. Find missing evidence outside the candidate list. Keep absent-evidence cases, separate task families and a sealed holdout. E1 requires 30 eligible distinct queries; the broader paired pilot targets 100 independent tasks. | Requires operator labeling and independent verification |
+| 6 | Evaluate document identity and safe retrieval | Preserve source-specific IDs in frozen E1 records. Evaluate a separate canonical-ID mapping with positive and collision cases. Verify repository and tenant isolation, provenance, read limits, symlink handling, partial failures and stale sources before a runtime consumer. | Offline design and testing; runtime rollout held |
+| 7 | Compare retrieval policies | Follow the registered A–H comparisons, including deterministic, semantic, hybrid, local reranking and bounded allocation. Measure complete cost per verified task, recall, mandatory misses, latency and resource use. Exercise unavailable providers, cancellation and concurrency. Keep missing costs null. | Await paired inputs; GPU/reranker and cross-repository trials pending |
+| 8 | Integrate and retain | Introduce authorized, default-off shadow telemetry before agent-facing retrieval changes. Link evidence presented to execution and independent outcomes. Evaluate duplicate-work reduction and regressions at 24 h, 7 d and 30 d before promotion. | Depends on isolation and outcome evidence |
+
+The intake snapshot records what was attached at creation. A later edit to a task description can change future executor input. The local execution check covers the unchanged description after a metadata edit. It establishes neither model consumption nor a causal quality gain.
+
+## Reproduction
+
+Run the repository CI commands in AGENTS.md. For the delivery chain and offline scorer:
+
+```sh
+npm run test -w @djimitflo/server -- task-context-execution-chain.test.ts retrieval-eval.test.ts retrieval-e1-rrf.test.ts
+node --test scripts/context-declaration-probe.test.mjs
+npm run audit:ci
+```
+
+Rollback uses the repository release procedure. This patch requires no database migration. Existing historical snapshots or labels cannot be reconstructed by applying it.

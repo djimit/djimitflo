@@ -262,7 +262,7 @@ export function createTaskRoutes(db: Database, executionEngine?: ExecutionEngine
               throw createError(400, 'metadata must be an object', 'INVALID_INPUT');
             }
             const metadata = { ...(updates.metadata || {}) } as Record<string, unknown>;
-            const reserved = (name: string) => name === 'environment' || name === 'djimitsecScanTrigger' || (existingMetadata.djimitsecScan !== undefined && ['djimitsecScan', 'executor'].includes(name)) || name.startsWith('deep_agent_assurance_') || name.startsWith('execution_recovery_');
+            const reserved = (name: string) => name === 'context_snapshot' || name === 'swarm_context' || name === 'environment' || name === 'djimitsecScanTrigger' || (existingMetadata.djimitsecScan !== undefined && ['djimitsecScan', 'executor'].includes(name)) || name.startsWith('deep_agent_assurance_') || name.startsWith('execution_recovery_');
             for (const name of Object.keys(metadata).filter(reserved)) delete metadata[name];
             for (const [name, value] of Object.entries(existingMetadata).filter(([name]) => reserved(name))) metadata[name] = value;
             // A loop worker's execution-task pointer is server-owned. Preserve
