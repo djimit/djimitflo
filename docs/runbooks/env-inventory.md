@@ -43,7 +43,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `AUTH_COOKIE_SECURE` | no | no | `routes/auth.ts` |
 | `AUTONOMOUS_LURES_ENABLED` | yes | yes | `services/continuous-learning-loop.ts` |
 | `AUTONOMY_SHADOW_ENABLED` | no | yes | `services/autonomy-shadow-service.ts` |
-| `BACKUP_DIR` | no | no | `database/path.ts`, `routes/backup.ts` |
+| `BACKUP_DIR` | no | no | `database/path.ts` |
 | `BENCHMARK_REGRESSION_MARGIN` | no | yes | `services/benchmark-schedule.ts` |
 | `BENCHMARK_SCHEDULE_MODE` | yes | yes | `services/benchmark-schedule.ts` |
 | `BENCHMARK_TOKEN_CAP` | no | yes | `services/benchmark-schedule.ts` |
@@ -121,7 +121,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `DASHBOARD_PATH` | no | no | `index.ts` |
 | `DASHBOARD_SERVE_ENABLED` | no | no | `index.ts` |
 | `DATE_BOMB_LANE` | yes | yes | `services/date-bomb-source.ts` |
-| `DB_PATH` | no | no | `config/env.ts`, `database/index.ts` +3 |
+| `DB_PATH` | no | no | `config/env.ts`, `database/index.ts` +2 |
 | `DEAD_CODE_LANE_ENABLED` | yes | yes | `services/dead-code-source-service.ts` |
 | `DEAD_CODE_MAX_PER_DAY` | yes | yes | `bootstrap/autonomous-services.ts`, `services/dead-code-source-service.ts` |
 | `DEERFLOW_URL` | no | no | `services/skill-service.ts` |

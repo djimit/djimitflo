@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
@@ -41,7 +41,7 @@ describe('BackupService', () => {
     it('creates a valid backup artifact', async () => {
       const result = await backupService.createBackup({ actorId: 'test-user', actorEmail: 'test@example.com' });
 
-      expect(result.filename).toMatch(/^backup-\d{8}-\d{6}\.tar\.gz$/);
+      expect(result.filename).toMatch(/^backup-\d{8}-\d{6}-[a-f0-9]{32}\.tar\.gz$/);
       expect(result.manifest.backupVersion).toBe('1.0');
       expect(result.manifest.appVersion).toBe('0.5.8');
       expect(result.manifest.tableCounts).toBeDefined();
@@ -79,7 +79,7 @@ describe('BackupService', () => {
       await backupService.createBackup();
       const backups = backupService.listBackups();
       expect(backups.length).toBe(1);
-      expect(backups[0].filename).toMatch(/^backup-\d{8}-\d{6}\.tar\.gz$/);
+      expect(backups[0].filename).toMatch(/^backup-\d{8}-\d{6}-[a-f0-9]{32}\.tar\.gz$/);
     });
 
     it('does not list restore-pending.json or other files', async () => {
@@ -156,6 +156,23 @@ describe('BackupService', () => {
   });
 
   describe('stageRestore', () => {
+    it('restores the selected backup even when the safety archive is made in the same second', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-07T10:00:00Z'));
+      try {
+        db.exec("CREATE TABLE restore_probe (value TEXT); INSERT INTO restore_probe VALUES ('selected')");
+        const selected = await backupService.createBackup();
+        db.exec("UPDATE restore_probe SET value = 'current'");
+        const restored = await backupService.stageRestore(selected.filename, { confirm: 'RESTORE' });
+        const staged = new Database(restored.stagedDbPath, { readonly: true });
+        try {
+          expect(staged.prepare('SELECT value FROM restore_probe').get()).toEqual({ value: 'selected' });
+          expect(restored.safetyBackupFilename).not.toBe(selected.filename);
+        } finally { staged.close(); }
+        expect(db.prepare('SELECT value FROM restore_probe').get()).toEqual({ value: 'current' });
+      } finally { vi.useRealTimers(); }
+    });
+
     it('requires confirm: RESTORE', async () => {
       const result = await backupService.createBackup();
       await expect(
