@@ -25,6 +25,11 @@ export type SplitResult = { run: LoopRunRecord; parent: LoopFinding; children: L
 export class LoopLifecycleService {
   constructor(private loopService: LoopService) {}
 
+  private initialHead(worktree: string): string | null {
+    try { return this.loopService.git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}']); }
+    catch { return null; } // Do not skip the final cancellation/race check; no commit means no isolation proof.
+  }
+
   /** Preparation cannot undo a stop or bypass the explicit interrupted-run recovery path. */
   private assertContinuable(id: string, retry = false): LoopRunRecord {
     const run = this.loopService.getLoopRun(id);
@@ -95,7 +100,7 @@ export class LoopLifecycleService {
       this.loopService.writeWorkAssignment(worktreePath, run, finding, runtime);
       const assignmentPacketFile = this.loopService.writeAssignmentPacket(worktreePath, run, finding, runtime);
       const assignmentFile = this.loopService.workAssignmentPath(worktreePath);
-      const initialHead = this.loopService.git(worktreePath, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      const initialHead = this.initialHead(worktreePath);
       return { finding, branchName, worktreePath, assignmentPacketFile, assignmentFile, initialHead };
     });
     const db = (this.loopService as any).db;
@@ -225,7 +230,7 @@ export class LoopLifecycleService {
     this.loopService.writeWorkAssignment(worktreePath, run, finding, runtime);
     const assignmentPacketFile = this.loopService.writeAssignmentPacket(worktreePath, run, finding, runtime, retryAttempt);
     const assignmentFile = this.loopService.workAssignmentPath(worktreePath);
-    const initialHead = this.loopService.git(worktreePath, ['rev-parse', '--verify', 'HEAD^{commit}']);
+    const initialHead = this.initialHead(worktreePath);
     const db = (this.loopService as any).db;
     return db.transaction(() => {
       const currentRun = this.assertContinuable(run.id, true);
