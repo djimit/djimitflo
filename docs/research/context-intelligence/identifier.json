@@ -1,0 +1,91 @@
+{
+  "snapshot": "53c844c48fd508433a1377e86e2c41c03c098e80",
+  "scope": "packages/server/src/services",
+  "strategy": "identifier",
+  "status": "development_probe",
+  "median_ms": 17.223,
+  "rows": [
+    {
+      "query": "rankContextResults",
+      "matches": [
+        {
+          "path": "packages/server/src/services/context-injection-service.ts",
+          "line": 67,
+          "line_sha256": "d113d70502eece3220f192bea88f3e99b95d119a656c38b43f06ad575cacf808"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        18.55,
+        18.448,
+        16.939
+      ]
+    },
+    {
+      "query": "evaluateRetrieval",
+      "matches": [
+        {
+          "path": "packages/server/src/services/retrieval-eval.ts",
+          "line": 13,
+          "line_sha256": "37edbab92e5391696568aa41397b375b37a05aec9b389569195846c087055080"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        17.105,
+        17.289,
+        16.969
+      ]
+    },
+    {
+      "query": "reciprocalRankFusion",
+      "matches": [
+        {
+          "path": "packages/server/src/services/retrieval-eval.ts",
+          "line": 50,
+          "line_sha256": "7e7ee971375f8fd2ea0c79cac9c1c965ad7d83e405dce3c00f7331c826a66090"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        18.575,
+        19.146,
+        17.0
+      ]
+    },
+    {
+      "query": "scoreE1",
+      "matches": [
+        {
+          "path": "packages/server/src/services/retrieval-eval.ts",
+          "line": 100,
+          "line_sha256": "2446e7eb41c92e0523c295ecfebddb4395ebae9a19b3c7a7669b22afa593ddc8"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        16.655,
+        17.284,
+        17.345
+      ]
+    },
+    {
+      "query": "pairedBootstrapCI",
+      "matches": [
+        {
+          "path": "packages/server/src/services/retrieval-eval.ts",
+          "line": 78,
+          "line_sha256": "c6e19b42fe41001983682b282e6992704978a9166fe56c037614f432ff74ee72"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        16.927,
+        17.223,
+        17.004
+      ]
+    }
+  ],
+  "verified_task_success": null,
+  "cost_per_verified_task": null
+}
