@@ -132,6 +132,24 @@ it('JEV-SCOPE: DISCOVERY_RELEVANCE_SOURCES limits judgments and units to the lis
   expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE subject_id IN ('arxiv:2610.50002', 'arxiv:2610.50003', 'arxiv:2610.50004')").get()).toEqual({ n: 0 });
 });
 
+it('uses explicit source scope when arena admission is enabled and holds if scope is missing', async () => {
+  vi.stubEnv('ARENA_GATE_ENABLED', 'true');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', '');
+  vi.stubEnv('FRONTIER_UNITS_REQUIRE_RELEVANCE', 'false');
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'off');
+  const ev = { event_type: 'discovery.paper', ref: 'arxiv:2610.50007', title: 'Mutation-guided test generation for coding agents', agent: 'operator-scout' };
+  const service = new ExpertSourceUnitsService(db);
+  expect(service.ingestDiscovery(ev)).toBe('pending');
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'shadow');
+  expect(service.ingestDiscovery(ev)).toBe('pending');
+  expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 0 });
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'off');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', 'other');
+  expect(service.ingestDiscovery(ev)).toBe('irrelevant');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', 'operator-scout');
+  expect(service.ingestDiscovery(ev)).toBe('unit');
+});
+
 const meta = (ref: string) => JSON.parse((db.prepare(`SELECT e.metadata_json m FROM expert_evidence e JOIN expert_identities i ON i.id = e.expert_id
   WHERE i.aliases_json LIKE ?`).get(`%"${ref}"%`) as { m: string }).m) as Record<string, unknown>;
 const busEvent = (ref: string, title: string, agent = 'djimitflo-scout', note = '') => {

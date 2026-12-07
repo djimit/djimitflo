@@ -1,5 +1,5 @@
 import type { Database } from 'better-sqlite3';
-import { arenaGateEnabled, fleetSourceGate } from './committee-swarm';
+import { arenaGateEnabled } from './committee-swarm';
 import { FrontierExpertRegistryService } from './frontier-expert-registry-service';
 import { ExpertEvidenceEnrichmentService } from './expert-evidence-enrichment-service';
 import type { ArxivPaper } from './knowledge-adapters/arxiv-adapter';
@@ -77,8 +77,6 @@ interface StoredPaper { source_ref: string; title: string; url: string | null; m
 export class ExpertSourceUnitsService {
   private readonly registry: FrontierExpertRegistryService;
   private readonly enrichment: ExpertEvidenceEnrichmentService;
-  /** JEV-BURST: fleetSourceGate per source, once per service instance (= once per ingest batch); it costs ~0.7 s on prod. */
-  private readonly gateCache = new Map<string, boolean>();
   constructor(private readonly db: Database) {
     this.registry = new FrontierExpertRegistryService(db);
     this.enrichment = new ExpertEvidenceEnrichmentService(db, { registry: this.registry });
@@ -100,11 +98,11 @@ export class ExpertSourceUnitsService {
     if (!d) return 'invalid';
     const { id, ref, title, note, categories } = d;
     if (this.knownRefs().has(ref)) return 'known';
-    // AR-W6: survival of the fittest for fleet sources — a source whose discoveries are never relevant is not processed further
     const scope = discoveryRelevanceSources();
     if (scope && !scope.has(d.source)) return 'irrelevant';
-    const source = typeof event.agent === 'string' ? event.agent.trim().slice(0, 80) : '';
-    if (arenaGateEnabled() && source && !this.sourceAllowed(source)) return 'irrelevant';
+    // The operator's explicit source scope is independent of observed
+    // shadow judgments. Without that scope, a configured arena gate holds.
+    if (arenaGateEnabled() && !scope) return 'pending';
     const capabilities = this.enrichment.capabilitiesFor({ arxiv_id: id, url: '', title, summary: note, authors: [], categories, primary_category: categories[0] ?? null, published: null });
     if (!capabilities.length) {
       // R3 (shadow): the keyword gate's rejections were never measured. jev judges a capped share of them too, so its
@@ -270,12 +268,6 @@ export class ExpertSourceUnitsService {
       (verdict) => finish('judged', verdict.decision, verdict.id)) // stale fence: vetoed, nothing is persisted
       .then((verdict) => { if (!verdict) release(); }) // a no-op when the fence moved on
       .catch(() => undefined).finally(() => { if (row.path === 'rejected') rejectedInFlight -= 1; });
-  }
-
-  private sourceAllowed(source: string): boolean {
-    let allowed = this.gateCache.get(source);
-    if (allowed === undefined) { allowed = fleetSourceGate(this.db, source).allowed; this.gateCache.set(source, allowed); }
-    return allowed;
   }
 
   /** Materialises up to `limit` new units; returns how many papers and repositories became units this call. */
