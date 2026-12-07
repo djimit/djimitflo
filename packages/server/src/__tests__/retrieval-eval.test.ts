@@ -273,3 +273,19 @@ it('scoreE1 returns FALSIFIED when rrf does not beat raw (CI lower bound not abo
     rrf: { mrr: 1, recall5: 1 },
   });
 });
+it('counts distinct relevant documents inside the original top k slots', () => {
+  const [metrics] = evaluateRetrieval([{ id: 'q', source: 's', relevant: ['a', 'b'] }], () => ['a', 'a', 'a', 'b']);
+  expect(metrics.recall['3']).toBe(0.5);
+  expect(metrics.recall['5']).toBe(1);
+});
+
+it('counts each source once per document in fusion', () => {
+  const hit = { id: 'a', source: 's', score: 2 };
+  const fused = reciprocalRankFusion([hit, hit, { ...hit, id: 'b', score: 1 }, { ...hit, source: 't' }]);
+  expect(fused.get('a')).toBeCloseTo(2 / 61, 12);
+  expect(fused.get('b')).toBeCloseTo(1 / 62, 12);
+});
+
+it('rejects repeated query identities before checking the E1 sample threshold', () => {
+  expect(() => scoreE1(Array.from({ length: 30 }, () => supportedQuery(1)))).toThrow(/duplicate query id/i);
+});
