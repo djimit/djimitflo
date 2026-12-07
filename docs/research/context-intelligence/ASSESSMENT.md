@@ -48,3 +48,9 @@ The literal probe exits 1 on the known miss. On backend failure the embedding pr
 4. Only then compare code structure, hybrid retrieval, budgeted selection and a local reranker. For any shared cache, validate same-scope reuse and cancellation under contention before measuring saved work. Enable learning only after an independent outcome and retained-benefit observation.
 
 Decision status: offline correctness ADOPT; retrieval policy, model changes and shared caches EXPERIMENT subject to prerequisites; rollout HOLD; end-to-end efficacy INCONCLUSIVE.
+
+## Structural probe
+
+Run `node scripts/context-declaration-probe.mjs 53c844c48fd508433a1377e86e2c41c03c098e80 evaluateRetrieval`. A fixed service path, immutable Git object reads and the already installed TypeScript parser return exported top-level function declarations with source line and blob identities. Limits are 40 lexical candidates and 256 KiB per parsed blob. Parse failures and truncation mark a partial result. A zero count is meaningful only within the stated declaration class and path scope. The benchmark found the five known declarations with identical path, line and digest to the second lexical probe. See structural.json. Run `node --test scripts/context-declaration-probe.test.mjs` for dirty-tree isolation, comment exclusion and malformed source. This CLI is restricted to local research checkouts; an agent-facing service would require policy enforcement and further resource isolation.
+
+The E1 frozen export constructs source-prefixed IDs and suffixes repeated occurrences. Consequently production-shaped E1 comparisons generally cannot accumulate votes for one document across two sources. Treat cross-source identity resolution as a separate experiment before interpreting an RRF comparison as evidence for canonical-document fusion. Preserve original IDs and frozen labels.
