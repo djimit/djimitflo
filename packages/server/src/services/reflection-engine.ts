@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { runCertified, type LoopGate } from './loop-types';
 import { realRunSql } from './synthetic-runs';
 import type { Database } from 'better-sqlite3';
 import { TrajectoryStore, type TrajectoryActionType, type TrajectoryOutcome } from './trajectory-store';
@@ -64,13 +65,23 @@ export class ReflectionEngine {
       SELECT capability_id, status, runtime FROM worker_leases WHERE loop_run_id = ?
     `).all(loopRunId) as Array<{ capability_id: string | null; status: string; runtime: string }>;
 
+    const run = this.db.prepare('SELECT status, gates_json FROM loop_runs WHERE id = ?').get(loopRunId) as { status: string; gates_json: string } | undefined;
+    let verified = false;
+    try {
+      const gates = JSON.parse(run?.gates_json || '[]') as LoopGate[];
+      verified = Boolean(run && Array.isArray(gates) &&
+        ['maker_checker_separation', 'checker_verdict', 'tests_lint_typecheck'].every(name =>
+          gates.some(gate => gate?.name === name && gate.status === 'pass')) &&
+        runCertified({ status: run.status, gates }));
+    } catch { /* Missing or malformed gate evidence stays unverified. */ }
+
     const whatWorked: string[] = [];
     const whatFailed: string[] = [];
     const lessonsLearned: string[] = [];
     const proposedImprovements: string[] = [];
 
     for (const lease of leases) {
-      if (lease.status === 'completed' && lease.capability_id) {
+      if (verified && lease.status === 'completed' && lease.capability_id) {
         whatWorked.push(`${lease.capability_id} succeeded with ${lease.runtime}`);
       } else if (lease.status === 'failed' && lease.capability_id) {
         whatFailed.push(`${lease.capability_id} failed with ${lease.runtime}`);
@@ -80,9 +91,9 @@ export class ReflectionEngine {
     }
 
     if (whatWorked.length > 0 && whatFailed.length === 0) {
-      lessonsLearned.push('All tasks succeeded — current strategy is effective');
+      lessonsLearned.push('All observed capabilities succeeded with recorded checker evidence; comparative effectiveness is unknown');
     }
-    if (whatFailed.length > whatWorked.length) {
+    if (whatFailed.length >= 2 && whatFailed.length > whatWorked.length) {
       lessonsLearned.push('More failures than successes — review approach');
       proposedImprovements.push('Consider breaking tasks into smaller steps');
     }
@@ -129,6 +140,7 @@ export class ReflectionEngine {
     for (const r of reflections) {
       for (const lesson of r.lessonsLearned) {
         const normalized = lesson.toLowerCase().trim();
+        if (normalized === 'all tasks succeeded — current strategy is effective') continue; // historical, not evidence
         lessonCounts.set(normalized, (lessonCounts.get(normalized) || 0) + 1);
       }
       for (const imp of r.proposedImprovements) {

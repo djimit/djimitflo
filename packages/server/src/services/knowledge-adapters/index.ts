@@ -9,6 +9,7 @@ import { DjimitKBAdapter } from './djimitkb-adapter';
 export class KnowledgeAdapterRegistry {
   private adapters: Map<string, KnowledgeSourceAdapter> = new Map();
   private cache: AdapterCache;
+  private publicCacheVersions = new Map<string, string>();
 
   constructor(db: Database) {
     this.cache = new AdapterCache(db);
@@ -17,6 +18,7 @@ export class KnowledgeAdapterRegistry {
 
   register(name: string, adapter: KnowledgeSourceAdapter): void {
     this.adapters.set(name, adapter);
+    this.publicCacheVersions.delete(name); // replacement is not the previous public source
   }
 
   get(name: string): KnowledgeSourceAdapter | undefined {
@@ -31,14 +33,17 @@ export class KnowledgeAdapterRegistry {
     const adapter = this.adapters.get(source);
     if (!adapter) return [];
 
-    const cached = this.cache.get(source, query);
-    if (cached) return cached as KnowledgeResult[];
+    const maxResults = Number.isSafeInteger(limit) ? Math.min(100, Math.max(0, limit)) : 5;
+    if (maxResults === 0) return [];
+    const scope = this.publicCacheVersions.get(source);
+    // Only public, versioned adapters have a shared cache. Private adapters do
+    // not yet accept a principal or source-version binding, so bypass it.
+    const cacheKey = JSON.stringify([maxResults, query]);
+    const cached = scope ? this.cache.get(scope, cacheKey) : null;
+    if (Array.isArray(cached)) return (cached as KnowledgeResult[]).slice(0, maxResults);
 
-    const results = await adapter.search(query, limit);
-    if (results.length > 0) {
-      this.cache.set(source, query, results);
-    }
-
+    const results = (await adapter.search(query, maxResults)).slice(0, maxResults);
+    if (scope && results.length > 0) this.cache.set(scope, cacheKey, results);
     return results;
   }
 
@@ -61,6 +66,8 @@ export class KnowledgeAdapterRegistry {
   private registerDefaults(): void {
     this.register('wikipedia', new WikipediaAdapter());
     this.register('arxiv', new ArxivAdapter());
+    this.publicCacheVersions.set('wikipedia', 'wikipedia:public:v2');
+    this.publicCacheVersions.set('arxiv', 'arxiv:public:v2');
     this.register('okf', new OkfAdapter());
     this.register('djimitkb', new DjimitKBAdapter());
   }

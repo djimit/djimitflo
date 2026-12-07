@@ -12,7 +12,7 @@ import { checkCollection, memoryEmbedModel, SWARM_MEMORY_COLLECTION } from './me
 const qdrantUrl = (): string => process.env.QDRANT_URL || '';
 const OLLAMA_URL = (process.env.OLLAMA_URL || process.env.OLLAMA_HOST || 'http://localhost:11434').replace(/\/$/, '');
 const OKF_COLLECTION = 'djimit_okf';
-const qdrantApiKey = process.env.QDRANT_API_KEY ?? '';
+const qdrantApiKey = () => process.env.QDRANT_API_KEY ?? '';
 // Qdrant enforces auth (QDRANT__SERVICE__API_KEY). Without the key, both retrieval
 // paths 401 and injectContext silently returns empty. Send the key when configured.
 // Bounded fetch: never let a slow/unreachable RAG source (djimitkb-mcp/ollama/qdrant) hang the
@@ -35,7 +35,7 @@ const fetchJsonWithTimeout = async <T>(url: string, init: RequestInit, ms: numbe
 
 const qdrantHeaders = (extra: Record<string, string> = {}): Record<string, string> => ({
   'Content-Type': 'application/json',
-  ...(qdrantApiKey ? { 'api-key': qdrantApiKey } : {}),
+  ...(qdrantApiKey() ? { 'api-key': qdrantApiKey() } : {}),
   ...extra,
 });
 const MAX_CONTEXT_TOKENS = 1500;
@@ -163,12 +163,15 @@ export class ContextInjectionService {
       this.searchDjimitKB(taskDescription).then((r) => results.push(...r)),
     ];
     if (this.experienceRetrieval) {
-      searches.push(this.experienceRetrieval.retrieveRelevantRuns(taskDescription, 5).then((expResults) => {
+      searches.push(this.experienceRetrieval.retrieveWithProvenance(taskDescription, 5).then(({ results: expResults, vector }) => {
+        if (vector === 'denied' || vector === 'unavailable') {
+          unavailable.push({ source: 'experience_retrieval', reason: `vector ${vector}${expResults.length ? '; lexical fallback' : ''}` });
+        }
         if (expResults.length > 0) {
           results.push({
             source: 'experience_retrieval',
             excerpt: this.experienceRetrieval!.formatExperienceContext(expResults),
-            score: expResults[0].similarity,
+            ...(expResults[0].similarity === null ? {} : { score: expResults[0].similarity }),
             store: 'episodic',
           });
         }
@@ -206,6 +209,7 @@ export class ContextInjectionService {
       const searchRes = await fetchJsonWithTimeout<{ result: any[] }>(`${qdrantUrl()}/collections/${SWARM_MEMORY_COLLECTION}/points/search`, {
         method: 'POST',
         headers: qdrantHeaders(),
+        redirect: 'error',
         body: JSON.stringify({ vector, limit: 3, with_payload: true, score_threshold: MIN_SCORE, filter: { must } }),
       }, this.fetchTimeoutMs);
       if (!searchRes.ok) return { results: [], unavailable: `search ${searchRes.status}` };
@@ -258,6 +262,7 @@ export class ContextInjectionService {
       const searchRes = await fetchJsonWithTimeout<{ result: any[] }>(`${qdrantUrl()}/collections/${OKF_COLLECTION}/points/search`, {
         method: 'POST',
         headers: qdrantHeaders(),
+        redirect: 'error',
         body: JSON.stringify({ vector, limit: 3, with_payload: true, score_threshold: MIN_SCORE }),
       }, this.fetchTimeoutMs);
       if (!searchRes.ok) return [];
@@ -297,16 +302,26 @@ export class ContextInjectionService {
   }
 
   private readOkfConcept(conceptId: string): string | null {
-    const mdPath = path.join(KnowledgeRuntimeService.resolveCanonicalOkfBase({ allowMissing: true }), `${conceptId}.md`);
-    if (!fs.existsSync(mdPath)) return null;
-    const content = fs.readFileSync(mdPath, 'utf-8');
-    const bodyStart = content.indexOf('---', 3);
-    if (bodyStart < 0) return content.slice(0, 300);
-    const body = content.slice(bodyStart + 3).trim();
-    return body.slice(0, 300);
+    if (typeof conceptId !== 'string' || conceptId.length > 240 ||
+        !conceptId.split('/').every(segment => /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(segment))) return null;
+    let fd: number | undefined;
+    try {
+      const base = fs.realpathSync(KnowledgeRuntimeService.resolveCanonicalOkfBase({ allowMissing: true }));
+      const mdPath = fs.realpathSync(path.join(base, `${conceptId}.md`));
+      const relative = path.relative(base, mdPath);
+      if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) ||
+          !fs.lstatSync(mdPath).isFile()) return null;
+
+      fd = fs.openSync(mdPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      if (!fs.fstatSync(fd).isFile()) return null;
+      const prefix = Buffer.alloc(8192);
+      const content = prefix.toString('utf8', 0, fs.readSync(fd, prefix, 0, prefix.length, null));
+      const bodyStart = content.indexOf('---', 3);
+      if (bodyStart < 0) return content.slice(0, 300);
+      return content.slice(bodyStart + 3).trim().slice(0, 300);
+    } catch { return null; }
+    finally { if (fd !== undefined) fs.closeSync(fd); }
   }
-
-
 
   private async searchDjimitKB(query: string): Promise<ContextResult[]> {
     if (!djimitkbMcpUrl()) return [];

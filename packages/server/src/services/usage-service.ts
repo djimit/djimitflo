@@ -23,26 +23,40 @@ export class UsageService {
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
+    const metadata = "CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END";
+    // A provider total is authoritative when explicitly reported. For legacy
+    // rows, positive fields are evidence; an unqualified default zero is not.
+    const measured = `CASE json_extract(${metadata}, '$.token_measurement')
+      WHEN 'reported_total' THEN total_tokens
+      WHEN 'split' THEN total_tokens
+      WHEN 'unknown' THEN NULL
+      ELSE CASE WHEN total_tokens > 0 THEN total_tokens
+        WHEN prompt_tokens + completion_tokens > 0 THEN prompt_tokens + completion_tokens
+        ELSE NULL END END`;
+    const coverage = `COUNT(${measured}) AS measured_rows, COUNT(*) AS total_rows`;
     const totalRow = this.db.prepare(
-      `SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) as total_tokens, COALESCE(SUM(cost), 0) as total_cost FROM token_usage_log ${where}`
-    ).get(...queryParams) as { total_tokens: number; total_cost: number };
+      `SELECT SUM(${measured}) AS total_tokens, COALESCE(SUM(cost), 0) AS total_cost, ${coverage},
+        COUNT(CASE WHEN json_extract(${metadata}, '$.token_split_conflict') = 1 THEN 1 END) AS conflicting_rows
+       FROM token_usage_log ${where}`,
+    ).get(...queryParams) as { total_tokens: number | null; total_cost: number; measured_rows: number; total_rows: number; conflicting_rows: number };
 
-    let breakdown: any[] = [];
+    let breakdown: unknown[] = [];
+    const totals = `SUM(${measured}) AS tokens, SUM(cost) AS cost, ${coverage}`;
     if (params.group_by === 'day') {
       breakdown = this.db.prepare(
-        `SELECT date(timestamp) as date, SUM(prompt_tokens + completion_tokens) as tokens, SUM(cost) as cost FROM token_usage_log ${where} GROUP BY date(timestamp) ORDER BY date DESC LIMIT 30`
+        `SELECT date(timestamp) AS date, ${totals} FROM token_usage_log ${where} GROUP BY date(timestamp) ORDER BY date DESC LIMIT 30`
       ).all(...queryParams);
     } else if (params.group_by === 'provider') {
       breakdown = this.db.prepare(
-        `SELECT provider, SUM(prompt_tokens + completion_tokens) as tokens, SUM(cost) as cost, COUNT(*) as requests FROM token_usage_log ${where} GROUP BY provider ORDER BY tokens DESC`
+        `SELECT provider, ${totals}, COUNT(*) AS requests FROM token_usage_log ${where} GROUP BY provider ORDER BY tokens DESC`
       ).all(...queryParams);
     } else if (params.group_by === 'model') {
       breakdown = this.db.prepare(
-        `SELECT model, provider, SUM(prompt_tokens + completion_tokens) as tokens, SUM(cost) as cost FROM token_usage_log ${where} GROUP BY model, provider ORDER BY tokens DESC`
+        `SELECT model, provider, ${totals} FROM token_usage_log ${where} GROUP BY model, provider ORDER BY tokens DESC`
       ).all(...queryParams);
     }
 
-    return { total_tokens: totalRow.total_tokens, total_cost: totalRow.total_cost, breakdown };
+    return { ...totalRow, breakdown };
   }
 
   getCosts(params: { provider?: string; from?: string; to?: string }) {
@@ -158,7 +172,7 @@ export class UsageService {
       input.completion_tokens,
       input.prompt_tokens + input.completion_tokens,
       input.cost,
-      null,
+      JSON.stringify({ token_measurement: 'split' }),
       now,
       now,
       input.provider,
@@ -202,18 +216,24 @@ export class UsageService {
     const insert = this.db.transaction((items) => {
       for (const log of items) {
         try {
-          stmt.run(
+          const value = (count: number | undefined) => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : null;
+          const prompt = value(log.prompt_tokens);
+          const completion = value(log.completion_tokens);
+          const explicit = value(log.total_tokens);
+          const split = prompt !== null && completion !== null && Number.isSafeInteger(prompt + completion) ? prompt + completion : null;
+          const measurement = explicit !== null ? 'reported_total' : split !== null ? 'split' : 'unknown';
+          const result = stmt.run(
             log.id,
             log.task_id || null,
             null,  // discussion_id
             log.agent_id || null,
             log.model || 'unknown',
             (log.task_type && log.task_type !== 'default') ? log.task_type : 'task',
-            log.prompt_tokens || 0,
-            log.completion_tokens || 0,
-            log.total_tokens ?? ((log.prompt_tokens || 0) + (log.completion_tokens || 0)),
+            prompt ?? 0,
+            completion ?? 0,
+            explicit ?? split ?? 0,
             0.0,   // cost_estimate
-            null,  // metadata
+            JSON.stringify({ token_measurement: measurement, token_split_conflict: explicit !== null && split !== null && explicit !== split }),
             log.created_at || now,
             now,   // updated_at
             log.provider || 'unknown',
@@ -223,7 +243,7 @@ export class UsageService {
             log.latency_ms || null,    // duration_ms
             log.created_at || now,     // timestamp
           );
-          count++;
+          count += result.changes;
         } catch (e) {
           console.error('Insert error:', e);
         }

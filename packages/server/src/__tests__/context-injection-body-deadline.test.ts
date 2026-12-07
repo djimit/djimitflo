@@ -110,7 +110,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
       const { value: snapshot, elapsed } = await timed(() => new ContextInjectionService(db, 200).injectContextSnapshot('stalled embed'));
       expect(reached.has(EMBED)).toBe(true);
       expect(elapsed).toBeLessThan(4_000); // experience retrieval keeps its fixed 2s deadline
-      expect(snapshot.unavailable?.map((u) => u.source)).toEqual(['qdrant_swarm']);
+      expect(snapshot.unavailable?.map((u) => u.source).sort()).toEqual(['experience_retrieval', 'qdrant_swarm']);
       expect(snapshot.sources).toEqual(['djimitkb_search']);
     } finally {
       db.close();

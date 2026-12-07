@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { createHash, randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import { aceLane, type AceLane } from './ace-001';
 import { LoopEventService } from './loop-event-service';
@@ -21,7 +21,7 @@ import { realRunIdSql } from './synthetic-runs';
  *   - a permanent holdout: sha256('genome-apply:' + goal id) < 10 % → no genome lines; the arm is stored on the lease.
  *   - a delivery receipt on the lease: genome id, lines sha256 and the sha256 of the LOOP_WORK.md the maker runs on (the gym
  *     fire check applied to the assignment, genomeDelivery).
- *   - auto-retire, never promote: ≥ 20 settled maker-clean outcomes delivered and a Wilson upper bound below the holdout's rate.
+ *   - retirement is diagnostic only pending preregistration and calibration of repeated looks.
  * off (default) and shadow are unchanged.
  */
 export type GenomeApplyMode = 'off' | 'shadow' | 'on';
@@ -163,51 +163,37 @@ export function genomeApplyStats(db: Database, env: NodeJS.ProcessEnv = process.
 }
 
 /**
- * The retire rule: retire when the delivered arm has ≥ GENOME_APPLY_RETIRE_MIN_N outcomes, the holdout ≥ GENOME_APPLY_HOLDOUT_MIN_N,
- * and the holdout's verified rate lies above the delivered arm's Wilson 95 % upper bound (the delivered rate is below the
- * holdout's by more than its CI). Anything less is 'insufficient'; a gap inside the CI is 'keep'.
+ * Descriptive screening only: account for sampling uncertainty in both arms.
+ * These observational aggregates are not an entitlement to change a genome.
  */
 export function retireDecision(t: ArmStats, h: ArmStats): { decision: 'retire' | 'keep' | 'insufficient'; reason: string } {
+  const valid = (arm: ArmStats) => Number.isSafeInteger(arm.n) && Number.isSafeInteger(arm.verified) && arm.verified >= 0 && arm.verified <= arm.n;
+  if (!valid(t) || !valid(h)) return { decision: 'insufficient', reason: 'Invalid outcome counts' };
   if (t.n < GENOME_APPLY_RETIRE_MIN_N) return { decision: 'insufficient', reason: `${t.n} of ${GENOME_APPLY_RETIRE_MIN_N} delivered outcomes` };
   if (h.n < GENOME_APPLY_HOLDOUT_MIN_N) return { decision: 'insufficient', reason: `${h.n} of ${GENOME_APPLY_HOLDOUT_MIN_N} holdout outcomes` };
-  const upper = t.ci![1]; const hr = h.verified / h.n;
-  return upper < hr
-    ? { decision: 'retire', reason: `delivered ${t.verified}/${t.n} (Wilson upper ${upper}) below holdout ${h.verified}/${h.n} = ${hr.toFixed(3)}` }
-    : { decision: 'keep', reason: `delivered ${t.verified}/${t.n} (Wilson upper ${upper}) not below holdout ${h.verified}/${h.n} = ${hr.toFixed(3)}` };
+  const upper = wilson(t.verified, t.n)[1];
+  const lower = wilson(h.verified, h.n)[0];
+  const detail = `delivered ${t.verified}/${t.n} (Wilson upper ${upper}), holdout ${h.verified}/${h.n} (Wilson lower ${lower})`;
+  return upper < lower
+    ? { decision: 'retire', reason: `Unadjusted retirement signal, diagnostic only: ${detail}` }
+    : { decision: 'keep', reason: `Arm intervals do not establish separation: ${detail}` };
 }
 
-/**
- * GENOME_APPLY_MODE=on only: retires each active genome the rule condemns (status 'active' → 'retired', the same registry
- * update dream-evolution uses, guarded on status 'active'), with a `genome_apply_retire` evidence judgment and an open
- * `stall` row (subsystem genome_apply:<id>, kept open by the stall watch's genome_apply detector for 24 h). Never promotes.
- */
-export function genomeApplyRetireCheck(db: Database, env: NodeJS.ProcessEnv = process.env, now = new Date()): Array<{ genome_id: string; retired: boolean; reason: string }> {
+/** No automatic retirement without a preregistered and calibrated decision procedure. */
+export function genomeApplyRetireCheck(db: Database, env: NodeJS.ProcessEnv = process.env): Array<{ genome_id: string; retired: boolean; reason: string }> {
   if (genomeApplyMode(env) !== 'on') return [];
   const stats = genomeApplyStats(db, env);
   if (!stats) return [];
   const out: Array<{ genome_id: string; retired: boolean; reason: string }> = [];
-  const at = now.toISOString();
   for (const [id, s] of stats) {
     const status = (db.prepare('SELECT status FROM maker_genomes WHERE id = ?').get(id) as { status: string } | undefined)?.status;
     if (status !== 'active' || id === BASELINE_GENOME) continue;
-    const d = retireDecision(s.treatment, s.holdout);
-    if (d.decision !== 'retire') continue;
-    const note = `genome_apply auto-retire: ${d.reason}`;
-    const retired = db.transaction(() => {
-      if (db.prepare("UPDATE maker_genomes SET status = 'retired', note = ?, updated_at = ? WHERE id = ? AND status = 'active'").run(note, at, id).changes !== 1) return false;
-      const answers = JSON.stringify({ treatment: s.treatment, holdout: s.holdout, undelivered: s.undelivered, rule: retireRuleText() });
-      db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at)
-        VALUES (?, 'genome_apply_retire', 'maker_genome', ?, ?, 'enforce', 'retired', ?, ?, ?)`).run(randomUUID(), id, sha256(answers).slice(0, 16), note, answers, at);
-      db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at)
-        VALUES (?, 'stall', 'subsystem', ?, ?, 'annotation', 'open', ?, ?, ?)`).run(randomUUID(), `genome_apply:${id}`, at, note.slice(0, 300),
-        JSON.stringify({ detail: note, since: at, detector: 'genome_apply' }), at);
-      return true;
-    })();
-    if (retired) { console.warn(`🧬 ${note} (genome ${id})`); out.push({ genome_id: id, retired: true, reason: d.reason }); }
+    const diagnostic = retireDecision(s.treatment, s.holdout);
+    if (diagnostic.decision === 'retire') out.push({ genome_id: id, retired: false, reason: diagnostic.reason });
   }
   return out;
 }
-const retireRuleText = () => `retire when delivered n >= ${GENOME_APPLY_RETIRE_MIN_N}, holdout n >= ${GENOME_APPLY_HOLDOUT_MIN_N} and holdout rate > delivered Wilson 95 % upper bound`;
+const retireRuleText = () => 'Diagnostic only, no automatic retirement. Compares treatment upper and holdout lower Wilson bounds without repeated-look adjustment.';
 
 /** Retire decisions of the last `hours` (the stall watch's genome_apply detector). */
 export function recentGenomeRetirements(db: Database, sinceIso: string): Array<{ genome_id: string; at: string; reason: string | null }> {
@@ -228,12 +214,13 @@ export function genomeApplyEvidence(db: Database, env: NodeJS.ProcessEnv = proce
   let retires: Array<{ genome_id: string; at: string; reason: string | null }> | null;
   try { retires = recentGenomeRetirements(db, '0000'); } catch { retires = null; }
   return {
-    mode: genomeApplyMode(env), holdout_rate: GENOME_APPLY_HOLDOUT_RATE, retire_rule: retireRuleText(),
+    mode: genomeApplyMode(env), auto_retirement: 'disabled_pending_preregistration', holdout_rate: GENOME_APPLY_HOLDOUT_RATE, retire_rule: retireRuleText(),
     leases: leases === null ? null : { delivered: leases.delivered ?? 0, holdout: leases.holdout ?? 0, undelivered: leases.undelivered ?? 0 },
     genomes: stats === null ? null : [...stats].map(([genome_id, s]) => {
       const d = retireDecision(s.treatment, s.holdout);
       return { genome_id, status: statusOf(genome_id), treatment: s.treatment, holdout: s.holdout, undelivered: s.undelivered,
-        difference: s.treatment.rate !== null && s.holdout.rate !== null ? +(s.treatment.rate - s.holdout.rate).toFixed(3) : null, decision: d.decision, reason: d.reason };
+        difference: s.treatment.rate !== null && s.holdout.rate !== null ? +(s.treatment.rate - s.holdout.rate).toFixed(3) : null,
+        decision: d.decision === 'retire' ? 'review_required' : d.decision, reason: d.reason };
     }),
     retire_decisions: retires,
     note: 'GENOME_APPLY_MODE=on: an active genome promoted by the gym rule is appended to oracle-lane LOOP_WORK.md of its trialled species; sha256(genome-apply:goal id) < 10 % = permanent holdout. Outcomes are settled production maker outcomes, maker-clean (bandit proxy). treatment = delivered; null rate = no outcome yet.',

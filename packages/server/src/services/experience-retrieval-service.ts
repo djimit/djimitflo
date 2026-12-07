@@ -8,7 +8,8 @@ export interface ExperienceResult {
   runtime: string;
   capabilityId: string;
   lessons: string[];
-  similarity: number;
+  similarity: number | null;
+  scoreKind: 'vector' | 'lexical';
   totalTokens: number;
   createdAt: string;
   sourceClass: 'observed_episode';
@@ -118,11 +119,31 @@ export class ExperienceRetrievalService {
   }
 
   async retrieveRelevantRuns(objective: string, limit: number = 5): Promise<ExperienceResult[]> {
+    return (await this.retrieveWithProvenance(objective, limit)).results;
+  }
+
+  async retrieveWithProvenance(objective: string, limit = 5): Promise<{
+    vector: 'matched' | 'empty' | 'denied' | 'unavailable' | 'disabled';
+    results: ExperienceResult[];
+  }> {
+    if (!this.qdrantUrl) return { vector: 'disabled', results: this.retrieveLocalRelevantRuns(objective, limit) };
     try {
-      const qdrantResults = await this.queryQdrant(objective, limit);
-      if (qdrantResults.length > 0) return qdrantResults;
-    } catch { /* fallback */ }
-    return this.retrieveLocalRelevantRuns(objective, limit);
+      const results = await this.queryQdrant(objective, limit);
+      if (results.length) return { vector: 'matched', results };
+      return { vector: 'empty', results: this.retrieveLocalRelevantRuns(objective, limit) };
+    } catch (error) {
+      return { vector: (error as Error).message === 'VECTOR_ACCESS_DENIED' ? 'denied' : 'unavailable',
+        results: this.retrieveLocalRelevantRuns(objective, limit) };
+    }
+  }
+
+  private vectorHeaders(): Record<string, string> {
+    const configured = process.env.QDRANT_URL?.replace(/\/$/, '');
+    const key = process.env.QDRANT_API_KEY;
+    return {
+      'Content-Type': 'application/json',
+      ...(key && configured === this.qdrantUrl ? { 'api-key': key } : {}),
+    };
   }
 
   formatExperienceContext(results: ExperienceResult[]): string {
@@ -130,7 +151,7 @@ export class ExperienceRetrievalService {
     const lines: string[] = ['## Past Experience (advisory observed episodes)', ''];
     for (const r of results) {
       lines.push('### ' + (r.outcome === 'success' ? 'Observed Success' : 'Observed Failure') + ': ' + r.objective);
-      lines.push(`- Source class: ${r.sourceClass}; independently reviewed: no; evidence: ${r.evidenceRefs.join(', ')}`);
+      lines.push(`- Source class: ${r.sourceClass}; independently reviewed: no; retrieval: ${r.scoreKind}; evidence: ${r.evidenceRefs.join(', ')}`);
       lines.push('- Runtime: ' + r.runtime + ', Retries: ' + r.retries + ', Tokens: ' + r.totalTokens);
       if (r.lessons.length > 0) lines.push('- Lessons: ' + r.lessons.join('; '));
       lines.push('');
@@ -153,7 +174,8 @@ export class ExperienceRetrievalService {
       const timeout = setTimeout(() => controller.abort(), 2000);
       await fetch(this.qdrantUrl + '/collections/' + this.collectionName + '/points', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.vectorHeaders(),
+        redirect: 'error',
         body: JSON.stringify({ points: [{ id: runId, vector: embedding, payload: { objective, outcome, embedding_model: 'nomic-embed-text', embedding_dim: embedding.length } }] }),
         signal: controller.signal,
       });
@@ -164,32 +186,37 @@ export class ExperienceRetrievalService {
   private async queryQdrant(objective: string, limit: number): Promise<ExperienceResult[]> {
     if (!this.qdrantUrl) return [];
     const embedding = await this.embedText(objective);
-    if (!embedding) return [];
-    try {
+    if (!embedding) throw new Error('VECTOR_EMBEDDING_UNAVAILABLE');
+    {
       // STATE-03: AbortSignal.timeout bounds the body read too (a timer cleared after headers did not).
       const response = await fetch(this.qdrantUrl + '/collections/' + this.collectionName + '/points/search', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.vectorHeaders(),
+        redirect: 'error',
         body: JSON.stringify({ vector: embedding, limit, with_payload: true }),
         signal: AbortSignal.timeout(2000),
       });
-      if (!response.ok) return [];
+      if (response.status === 401 || response.status === 403) throw new Error('VECTOR_ACCESS_DENIED');
+      if (!response.ok) throw new Error('VECTOR_QUERY_UNAVAILABLE');
       const data = await response.json() as { result?: Array<{ id: string; score: number }> };
-      if (!data.result) return [];
+      if (!Array.isArray(data.result)) throw new Error('VECTOR_RESPONSE_INVALID');
+      const unique = new Set<string>();
       const results: ExperienceResult[] = [];
       for (const point of data.result) {
+        if (typeof point?.id !== 'string' || !Number.isFinite(point.score) || unique.has(point.id)) continue;
+        unique.add(point.id);
         const dbRow = this.db.prepare('SELECT * FROM experience_embeddings WHERE run_id = ?').get(point.id) as ExperienceRow | undefined;
         if (!dbRow) continue;
         results.push({
           runId: dbRow.run_id, objective: dbRow.objective, outcome: dbRow.outcome as 'success' | 'failure',
           retries: dbRow.retries, runtime: dbRow.runtime, capabilityId: dbRow.capability_id,
-          lessons: JSON.parse(dbRow.lessons || '[]'), similarity: point.score,
+          lessons: JSON.parse(dbRow.lessons || '[]'), similarity: point.score, scoreKind: 'vector',
           totalTokens: dbRow.total_tokens, createdAt: dbRow.created_at,
           sourceClass: 'observed_episode', evidenceRefs: evidenceRefsFor(dbRow.run_id),
         });
       }
       return results;
-    } catch { return []; }
+    }
   }
 
   private async embedText(text: string): Promise<number[] | null> {
@@ -226,7 +253,8 @@ export class ExperienceRetrievalService {
       runtime: r.runtime,
       capabilityId: r.capability_id,
       lessons: JSON.parse(r.lessons || '[]'),
-      similarity: 0.5,
+      similarity: null,
+      scoreKind: 'lexical',
       totalTokens: r.total_tokens,
       createdAt: r.created_at,
       sourceClass: 'observed_episode', evidenceRefs: evidenceRefsFor(r.run_id),

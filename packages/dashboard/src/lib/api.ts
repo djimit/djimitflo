@@ -2481,8 +2481,11 @@ class ApiClient {
   }
 
   async getUsageTokens(params?: { group_by?: 'hour' | 'day'; days?: number }): Promise<{
-    total_tokens: number;
+    total_tokens: number | null;
     total_cost: number;
+    measured_rows: number;
+    total_rows: number;
+    conflicting_rows: number;
     breakdown: UsageBreakdown[];
   }> {
     const query = new URLSearchParams();

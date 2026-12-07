@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { ExperienceRetrievalService } from '../services/experience-retrieval-service';
 import { schema } from '../database/schema';
@@ -170,4 +170,25 @@ describe('G36: Experience Retrieval', () => {
     const results = await experience.retrieveRelevantRuns('TypeScript', 3);
     expect(results.length).toBeLessThanOrEqual(3);
   });
+});
+
+
+it('authenticates only the configured vector endpoint and labels the lexical fallback after refusal', async () => {
+  vi.stubEnv('QDRANT_URL', 'http://qdrant.fixture:6333');
+  vi.stubEnv('QDRANT_API_KEY', 'fixture-key');
+  vi.stubEnv('OLLAMA_URL', 'http://ollama.fixture:11434');
+  try {
+    const retrieval = new ExperienceRetrievalService(db);
+    db.prepare(`INSERT INTO experience_embeddings(run_id,objective,outcome,runtime)
+      VALUES ('fixture','verify project identity','success','mock')`).run();
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ embedding: [1, 0] }))
+      .mockResolvedValueOnce(new Response('{}', { status: 401 }));
+    vi.stubGlobal('fetch', fetch);
+    const result = await retrieval.retrieveWithProvenance('project identity');
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('api-key');
+    expect(fetch.mock.calls[1][1]).toMatchObject({ redirect: 'error', headers: { 'api-key': 'fixture-key' } });
+    expect(result).toMatchObject({
+      vector: 'denied', results: [{ runId: 'fixture', scoreKind: 'lexical', similarity: null }],
+    });
+  } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
 });
