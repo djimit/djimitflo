@@ -34,7 +34,7 @@ import { EditorExecutor } from './executors/editor-executor';
 import { PiExecutor } from './executors/pi-executor';
 import { DeepAgentExecutor } from './executors/deep-agent-executor';
 import { DjimitSecExecutor } from './executors/djimitsec-executor';
-import { DockerSandboxExecutor, DEFAULT_SANDBOX_CONFIG } from './executors/docker-sandbox-executor';
+import { DockerSandboxExecutor, DEFAULT_SANDBOX_CONFIG, isPinnedSandboxImage } from './executors/docker-sandbox-executor';
 import { CircuitBreakerService } from '../services/circuit-breaker-service';
 import { FallbackChainService, ExecutionMode } from '../services/fallback-chain-service';
 import { ExecutionModePolicyService } from '../services/execution-mode-policy-service';
@@ -309,6 +309,7 @@ export class ExecutionEngine {
       throw new Error('DEEP_AGENT_ASSURANCE_HOLD: Independent EVE-V assurance is required before redispatch.');
     }
 
+    this.assertTaskLoopNotPaused(parsedTask);
     const latestApproval = this.approvalService.getLatestPendingForTask(taskId, { executionOnly: true });
     if (latestApproval) {
       throw new Error('Task is awaiting approval');
@@ -327,7 +328,6 @@ export class ExecutionEngine {
       return { status: 'denied', reason };
     }
 
-    this.assertTaskLoopNotPaused(parsedTask);
     this.assertAssignedAgentAvailable(parsedTask);
 
     const attributionBlockReason = this.blockInvalidSkillAttribution(parsedTask);
@@ -502,6 +502,9 @@ export class ExecutionEngine {
     this.pendingExecutions.add(taskId);
     try {
       await runtimeConcurrencySemaphore.acquire(`execution:${taskId}`);
+    } catch (error) {
+      this.assertTaskLoopNotPaused(parsedTask);
+      throw error;
     } finally {
       this.pendingExecutions.delete(taskId);
     }
@@ -558,7 +561,8 @@ export class ExecutionEngine {
       }
       const workingDirectory = (parsedTask.metadata as Record<string, unknown> | undefined)?.workingDirectory as string | undefined;
       const mode = (parsedTask.metadata?.executionMode as ExecutionMode) || 'standard';
-      const maxRetries = this.executionModePolicy.getConfig(mode).maxRetries;
+      const fixedSandbox = (parsedTask.metadata.sandbox as { enabled?: unknown } | undefined)?.enabled === true;
+      const maxRetries = parsedTask.metadata.project_room != null || fixedSandbox ? 0 : this.executionModePolicy.getConfig(mode).maxRetries;
       const session = await this.startExecutionAttempt(parsedTask, executorKind, mode, 0, maxRetries, workingDirectory, riskAssessmentText);
       const completion = session.closed ? session.result.then(
         // the child's exit is known only once it closed: a timeout or brake resolves the result first (L3 v2 P7: runtime_signal was null on every failed maker)
@@ -578,23 +582,28 @@ export class ExecutionEngine {
     }
   }
 
-  private assertTaskLoopNotPaused(task: Task): void {
+  private assertTaskLoopNotPaused(task: Task, stopOnly = false): void {
     const loopIds = new Set<string>();
     // Resolve server-owned pointers as well: old clients could previously erase
     // the task's editable metadata, but cannot detach its canonical worker.
-    const workers = this.db.prepare(`SELECT loop_run_id FROM worker_leases
+    const workers = this.db.prepare(`SELECT loop_run_id, status FROM worker_leases
       WHERE json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.execution_task_id') = ?`)
-      .all(task.id) as Array<{ loop_run_id: string }>;
-    for (const worker of workers) loopIds.add(worker.loop_run_id);
+      .all(task.id) as Array<{ loop_run_id: string; status: string }>;
+    for (const worker of workers) {
+      if (worker.status === 'cancelled') throw createError(409, 'Worker lease has been stopped', 'LOOP_STOPPED');
+      loopIds.add(worker.loop_run_id);
+    }
     if (typeof task.metadata.loop_run_id === 'string') loopIds.add(task.metadata.loop_run_id);
     if (typeof task.metadata.lease_id === 'string') {
       const lease = this.db.prepare('SELECT loop_run_id FROM worker_leases WHERE id = ?').get(task.metadata.lease_id) as { loop_run_id: string } | undefined;
       if (lease) loopIds.add(lease.loop_run_id);
     }
     for (const loopId of loopIds) {
-      const run = this.db.prepare(`SELECT r.metadata AS run_metadata, g.metadata AS goal_metadata
-        FROM loop_runs r LEFT JOIN goals g ON g.id = r.goal_id WHERE r.id = ?`).get(loopId) as { run_metadata: string; goal_metadata: string | null } | undefined;
+      const run = this.db.prepare(`SELECT r.status AS status, r.metadata AS run_metadata, g.metadata AS goal_metadata
+        FROM loop_runs r LEFT JOIN goals g ON g.id = r.goal_id WHERE r.id = ?`).get(loopId) as { status: string; run_metadata: string; goal_metadata: string | null } | undefined;
       if (!run) continue;
+      if (run.status === 'cancelled') throw createError(409, 'The owning loop has been stopped', 'LOOP_STOPPED');
+      if (stopOnly) continue;
       if (JSON.parse(run.run_metadata || '{}').operator_paused !== true
         && JSON.parse(run.goal_metadata || '{}').operator_paused !== true) continue;
       this.persistEvent({ task_id: task.id, event_type: ExecutionEventType.ERROR, level: LogLevel.ERROR,
@@ -635,12 +644,18 @@ export class ExecutionEngine {
     // agent can be paused, retired or quarantined after the initial request.
     this.assertTaskLoopNotPaused(task);
     this.assertAssignedAgentAvailable(task);
+    const projectRoom = task.metadata.project_room != null;
+    if (projectRoom && (executorKind !== 'codex' || attempt !== 0 ||
+        task.metadata.codexSandbox !== 'read-only' || task.metadata.skipPermissions === true ||
+        (task.metadata.sandbox as { enabled?: boolean } | undefined)?.enabled === true)) {
+      throw createError(409, 'Project Room requires the fixed read-only profile', 'PROJECT_ROOM_RUNTIME_NOT_READ_ONLY');
+    }
     const executor = this.executors.get(executorKind);
     if (!executor || !executor.canExecute(task)) {
       throw new Error(`Executor ${executorKind} cannot execute this task`);
     }
     if (!this.circuitBreaker.canExecute(executorKind)) {
-      if (executorKind === 'deep-agent' || executorKind === 'djimitsec') throw new Error('Fixed runtime circuit breaker is open; fallback is forbidden');
+      if (projectRoom || executorKind === 'deep-agent' || executorKind === 'djimitsec') throw new Error('Fixed runtime circuit breaker is open; fallback is forbidden');
       const fallback = this.fallbackChain.getNextAvailable(executorKind, mode, this.circuitBreaker);
       if (!fallback || attempt >= maxRetries) throw new Error(`No fallback available for ${executorKind}`);
       return this.startExecutionAttempt(task, fallback, mode, attempt + 1, maxRetries, workingDirectory, riskAssessmentText);
@@ -653,20 +668,28 @@ export class ExecutionEngine {
     const admission = this.admitRuntime(task.id, executorKind);
     if (!admission.allowed) throw new Error(`RUNTIME_NOT_ADMITTED: ${executorKind}: ${admission.reasons[0]}`);
 
-    const sandboxMeta = (task.metadata?.sandbox ?? {}) as Record<string, unknown>;
-    if (executorKind === 'deep-agent' && sandboxMeta.enabled === true) {
-      throw new Error('Deep Agent sandboxing is controlled by the sovereign runtime');
+    const sandboxMeta = task.metadata.sandbox;
+    const wantsSandbox = sandboxMeta !== null && typeof sandboxMeta === 'object' &&
+      !Array.isArray(sandboxMeta) && (sandboxMeta as { enabled?: unknown }).enabled === true;
+    if (sandboxMeta !== undefined && (sandboxMeta === null || typeof sandboxMeta !== 'object' ||
+        Array.isArray(sandboxMeta) || Object.keys(sandboxMeta).some(key => key !== 'enabled') ||
+        typeof (sandboxMeta as { enabled?: unknown }).enabled !== 'boolean')) {
+      throw createError(400, 'Docker isolation parameters are owned by the server', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
     }
-    const activeExecutor = sandboxMeta.enabled === true
-      ? new DockerSandboxExecutor(executor, {
-          ...DEFAULT_SANDBOX_CONFIG,
-          image: (sandboxMeta.image as string) || DEFAULT_SANDBOX_CONFIG.image,
-          cpuLimit: (sandboxMeta.cpuLimit as string) || DEFAULT_SANDBOX_CONFIG.cpuLimit,
-          memoryLimit: (sandboxMeta.memoryLimit as string) || DEFAULT_SANDBOX_CONFIG.memoryLimit,
-          networkMode: (sandboxMeta.networkMode as 'none' | 'bridge' | 'host') || DEFAULT_SANDBOX_CONFIG.networkMode,
-          bindMounts: (sandboxMeta.bindMounts as Array<{ host: string; container: string; mode: 'ro' | 'rw' }>) || DEFAULT_SANDBOX_CONFIG.bindMounts,
-        })
-      : executor;
+    if (wantsSandbox && (executorKind === 'deep-agent' || executorKind === 'djimitsec')) {
+      throw createError(409, 'Execution sandboxing is controlled by the sovereign runtime', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
+    }
+    if (wantsSandbox && (workingDirectory || task.metadata.skipPermissions === true ||
+        !isPinnedSandboxImage(DEFAULT_SANDBOX_CONFIG.image))) {
+      throw createError(409, 'No approved Docker execution profile for this task', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
+    }
+    const activeExecutor = wantsSandbox ? new DockerSandboxExecutor(executor, {
+      ...DEFAULT_SANDBOX_CONFIG,
+      networkMode: 'none',
+      bindMounts: [],
+      allowHostWorkspace: false,
+      user: '1000:1000',
+    }) : executor;
 
     try {
       const executionMetadata = task.metadata as Record<string, unknown>;
@@ -685,7 +708,7 @@ export class ExecutionEngine {
       // and sandbox selection. This is provenance, not durable process ownership.
       const admission = { source: 'execution-engine', phase: 'admitted', attempt_id: randomUUID(),
         executorKind: activeExecutor.kind, inProcess: activeExecutor instanceof MockExecutor,
-        sandboxed: sandboxMeta.enabled === true };
+        sandboxed: wantsSandbox };
       this.db.transaction(() => {
         const eventId = this.persistEvent({ task_id: task.id, event_type: ExecutionEventType.LOG,
           level: LogLevel.INFO, message: 'Execution attempt admitted; process start not yet confirmed', metadata: admission });
@@ -693,6 +716,7 @@ export class ExecutionEngine {
           '$.execution_recovery_attempt', json(?)), updated_at = ? WHERE id = ?`)
           .run(JSON.stringify({ ...admission, event_id: eventId }), new Date().toISOString(), task.id);
       })();
+      this.assertTaskLoopNotPaused(task);
       assertSkillAssignmentCurrent(this.db, task);
       this.recordSkillDeliveryReceipt(task, activeExecutor.kind);
       const session = await activeExecutor.start(task, {
@@ -702,9 +726,18 @@ export class ExecutionEngine {
         ...(workingDirectory ? { workingDirectory } : {}),
         ...(executionMetadata.environment ? { environment: executionMetadata.environment as Record<string, string> } : {}),
         ...(executionMetadata.timeoutMs ? { timeout: Number(executionMetadata.timeoutMs) } : {}),
-        ...(resolveExecutorSkipPermissions(executionMetadata.skipPermissions) ? { skipPermissions: true } : {}),
+        ...(projectRoom ? { skipPermissions: false } : resolveExecutorSkipPermissions(executionMetadata.skipPermissions) ? { skipPermissions: true } : {}),
       });
       this.activeSessions.set(task.id, session);
+      try {
+        this.assertTaskLoopNotPaused(task, true);
+      } catch (error) {
+        // The start promise may resolve after a concurrent stop. This session
+        // belongs to the stopped task and must not proceed or schedule fallback.
+        void session.result.catch(() => {});
+        await this.cancelTask(task.id);
+        throw error;
+      }
       const leaseId = task.metadata.lease_id;
       if (typeof leaseId === 'string') {
         const lease = this.db.prepare("SELECT id, runtime FROM worker_leases WHERE id = ? AND json_extract(metadata, '$.execution_task_id') = ?").get(leaseId, task.id) as { id: string; runtime: string } | undefined;
@@ -775,6 +808,13 @@ export class ExecutionEngine {
   ): Promise<void> {
     if (session.closed) await session.closed;
     if (session.status === 'cancelled' || this.activeSessions.get(task.id) !== session) return;
+    try {
+      this.assertTaskLoopNotPaused(task, true);
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'LOOP_STOPPED') throw error;
+      await this.cancelTask(task.id);
+      return;
+    }
     if (result.status === 'completed') {
       this.circuitBreaker.recordSuccess(session.executorKind);
       if (this.trajectoryStore) {

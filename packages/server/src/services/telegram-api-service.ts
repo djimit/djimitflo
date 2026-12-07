@@ -39,8 +39,15 @@ export class TelegramApiService {
   };
 
   getStatus = async (machineId: string, actor: string): Promise<string> => {
-    const data = await this.request(actor, '/tasks');
-    const active = data.tasks.filter((task: any) => task.metadata?.machineId === machineId && ['pending', 'queued', 'running'].includes(task.status));
+    const data = await this.request<{ tasks: Array<{ metadata?: { machineId?: string }; status: string }>; total?: number }>(actor, '/tasks');
+    const active = data.tasks.filter(task => task.metadata?.machineId === machineId && ['pending', 'queued', 'running'].includes(task.status));
+    const total = data.total;
+    if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < data.tasks.length) {
+      return `Machine ${machineId}: ${active.length} actieve taken op deze pagina. Volledige telling onbekend.`;
+    }
+    if (total > data.tasks.length) {
+      return `Machine ${machineId}: minstens ${active.length} actieve taken (eerste ${data.tasks.length} van ${total} zichtbare taken).`;
+    }
     return `Machine ${machineId}: ${active.length} zichtbare actieve/pending tasks.`;
   };
 
