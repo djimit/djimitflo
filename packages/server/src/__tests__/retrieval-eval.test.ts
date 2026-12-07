@@ -289,3 +289,12 @@ it('counts each source once per document in fusion', () => {
 it('rejects repeated query identities before checking the E1 sample threshold', () => {
   expect(() => scoreE1(Array.from({ length: 30 }, () => supportedQuery(1)))).toThrow(/duplicate query id/i);
 });
+
+it('preserves frozen input order when RRF and trust tiers tie across sources', () => {
+  const candidates = [
+    { id: 'weak', source: 's1', score: 0 },
+    { id: 'first', source: 's2', score: 2 },
+    { id: 'second', source: 's1', score: 2 },
+  ];
+  expect(rankE1Arm(candidates, 'rrf')).toEqual(['first', 'second', 'weak']);
+});

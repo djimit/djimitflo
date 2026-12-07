@@ -69,7 +69,7 @@ export function rankE1Arm(candidates: E1Candidate[], arm: E1Arm, k = 60): string
     const fused = reciprocalRankFusion(candidates, k);
     const tier = new Map<string, number>();
     for (const c of candidates) tier.set(c.id, Math.min(tier.get(c.id) ?? Infinity, tierOf(c.trust_level)));
-    return [...fused.keys()].sort((a, b) => tier.get(a)! - tier.get(b)! || fused.get(b)! - fused.get(a)!);
+    return [...tier.keys()].sort((a, b) => tier.get(a)! - tier.get(b)! || fused.get(b)! - fused.get(a)!);
   }
   const asContext = candidates.map((c) => ({ source: c.source as ContextResult['source'], concept_id: c.id, score: c.score, trust_level: c.trust_level, excerpt: '' }));
   const ranked = rankContextResults(asContext, arm === 'minmax' ? { RETRIEVAL_NORMALISE_SCORES: 'true' } : {});
