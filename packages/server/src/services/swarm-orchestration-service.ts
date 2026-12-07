@@ -31,12 +31,15 @@ interface SubTask {
   completedAt?: string;
 }
 
+const EXECUTION_AVAILABILITY = Object.freeze({ available: false, reason: 'SWARM_RUNTIME_EXECUTOR_NOT_CONFIGURED' } as const);
+
 interface SwarmSession {
   id: string;
   goal: string;
   status: 'planning' | 'executing' | 'reviewing' | 'completed' | 'failed';
   subtasks: SubTask[];
   agentPool: string[];
+  execution: typeof EXECUTION_AVAILABILITY;
   createdAt: string;
   completedAt?: string;
 }
@@ -75,6 +78,7 @@ export class SwarmOrchestrationService {
       status: 'planning',
       subtasks,
       agentPool: [],
+      execution: EXECUTION_AVAILABILITY,
       createdAt: now,
     };
 
@@ -88,11 +92,11 @@ export class SwarmOrchestrationService {
   }
 
   /**
-   * Start executing a swarm session — assign sub-tasks to available agents.
+   * Reject execution whilst this planning surface has no registered executor.
    */
-  executeSession(sessionId: string): void {
+  executeSession(sessionId: string): never {
     this.loadSession(sessionId);
-    throw new Error('SWARM_RUNTIME_EXECUTOR_NOT_CONFIGURED');
+    throw new Error(EXECUTION_AVAILABILITY.reason);
   }
 
   /**
@@ -109,6 +113,7 @@ export class SwarmOrchestrationService {
     pending: number;
     agents: string[];
     estimatedCompletion?: string;
+    execution: typeof EXECUTION_AVAILABILITY;
   } {
     const session = this.loadSession(sessionId);
 
@@ -121,6 +126,7 @@ export class SwarmOrchestrationService {
       sessionId,
       goal: session.goal,
       status: session.status,
+      execution: EXECUTION_AVAILABILITY,
       totalSubtasks: session.subtasks.length,
       completed,
       failed,
@@ -138,6 +144,7 @@ export class SwarmOrchestrationService {
     goal: string;
     status: string;
     progress: string;
+    execution: typeof EXECUTION_AVAILABILITY;
     createdAt: string;
   }> {
     const rows = this.db.prepare('SELECT * FROM swarm_sessions ORDER BY created_at ASC, id ASC').all() as SessionRow[];
@@ -150,6 +157,7 @@ export class SwarmOrchestrationService {
         goal: session.goal.slice(0, 80),
         status: session.status,
         progress: `${completed}/${total}`,
+        execution: EXECUTION_AVAILABILITY,
         createdAt: session.createdAt,
       };
     });
@@ -167,6 +175,7 @@ export class SwarmOrchestrationService {
     return {
       id: row.id, goal: row.goal, status: row.status,
       subtasks: JSON.parse(row.subtasks_json), agentPool: JSON.parse(row.agent_pool_json),
+      execution: EXECUTION_AVAILABILITY,
       createdAt: row.created_at, completedAt: row.completed_at ?? undefined,
     };
   }

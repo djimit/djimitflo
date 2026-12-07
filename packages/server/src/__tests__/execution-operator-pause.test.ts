@@ -165,3 +165,11 @@ it('never starts a different runtime after a read-only project profile fails', a
   expect(primary).toHaveBeenCalledOnce();
   expect(wrongRuntime).not.toHaveBeenCalled();
 });
+
+it('rejects task-provided Docker tuning before any runtime start', async () => {
+  db.prepare("UPDATE tasks SET status = 'pending', metadata = ? WHERE id = 'bound-task'").run(
+    JSON.stringify({ sandbox: { enabled: true, networkMode: 'bridge' } }),
+  );
+  await expect(engine.executeTask('bound-task', 'mock')).rejects.toMatchObject({ code: 'DOCKER_SANDBOX_PROFILE_REQUIRED' });
+  expect(start).not.toHaveBeenCalled();
+});

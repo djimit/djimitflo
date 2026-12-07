@@ -35,6 +35,16 @@ it('TG-2: status is ready with a D3 row for an active user holding approve:task;
   expect(telegramConfigStatus(ENV, true, db)).toMatchObject({ ready: true, approver_identity_count: 1, blocking: [] });
 });
 
+it('is not ready unless the same identity is linked and allowlisted', () => {
+  user('u-222', 'admin');
+  db.prepare("INSERT INTO telegram_identities (telegram_user_id, user_id, added_by, created_at) VALUES ('222','u-222','test',datetime('now'))").run();
+  expect(telegramConfigStatus(ENV, true, db)).toMatchObject({ ready: false, approver_identity_count: 0 });
+  const matched = { ...ENV, TELEGRAM_ALLOWED_USERS: '222' };
+  expect(telegramConfigStatus(matched, true, db)).toMatchObject({ ready: true, approver_identity_count: 1 });
+  db.prepare("UPDATE users SET is_active = 0 WHERE id = 'u-222'").run();
+  expect(telegramConfigStatus(matched, true, db)).toMatchObject({ ready: false, approver_identity_count: 0 });
+});
+
 function seedChain() {
   db.prepare(`INSERT INTO self_improvements (id, type, title, description, rationale, source, status, grounding_json, created_at, updated_at)
     VALUES ('p1', 'feature', 'Raise the mutation score of services/runtime-health.ts', 'd', 'r', 'gap_analysis', 'executing', ?, datetime('now'), datetime('now'))`)
@@ -79,4 +89,14 @@ it('TG-2: an approval that was already decided (e.g. auto-approved) is not pushe
   expect(await pushApproval(db, { id: 'ap-3', title: 'x' }, env, new Date('2026-10-06T12:00:00Z'))).toBe('decided');
   expect(await pushApproval(db, { id: 'ap-4', title: 'x' }, env, new Date('2026-10-06T12:00:00Z'))).toBe('sent');
   expect(sent.map((s) => s.id)).toEqual(['ap-4']);
+});
+
+it('labels a 100 of 101 Telegram status page as a lower bound', async () => {
+  const { TelegramApiService } = await import('../services/telegram-api-service');
+  const service = new TelegramApiService({} as never, 'http://127.0.0.1/api');
+  vi.spyOn(service, 'request').mockResolvedValue({
+    total: 101, tasks: Array.from({ length: 100 }, () => ({ status: 'pending', metadata: { machineId: 'fixture' } })),
+  });
+  expect(await service.getStatus('fixture', 'operator')).toContain('minstens 100');
+  expect(await service.getStatus('fixture', 'operator')).toContain('eerste 100 van 101');
 });

@@ -34,7 +34,7 @@ import { EditorExecutor } from './executors/editor-executor';
 import { PiExecutor } from './executors/pi-executor';
 import { DeepAgentExecutor } from './executors/deep-agent-executor';
 import { DjimitSecExecutor } from './executors/djimitsec-executor';
-import { DockerSandboxExecutor, DEFAULT_SANDBOX_CONFIG } from './executors/docker-sandbox-executor';
+import { DockerSandboxExecutor, DEFAULT_SANDBOX_CONFIG, isPinnedSandboxImage } from './executors/docker-sandbox-executor';
 import { CircuitBreakerService } from '../services/circuit-breaker-service';
 import { FallbackChainService, ExecutionMode } from '../services/fallback-chain-service';
 import { ExecutionModePolicyService } from '../services/execution-mode-policy-service';
@@ -561,7 +561,8 @@ export class ExecutionEngine {
       }
       const workingDirectory = (parsedTask.metadata as Record<string, unknown> | undefined)?.workingDirectory as string | undefined;
       const mode = (parsedTask.metadata?.executionMode as ExecutionMode) || 'standard';
-      const maxRetries = parsedTask.metadata.project_room != null ? 0 : this.executionModePolicy.getConfig(mode).maxRetries;
+      const fixedSandbox = (parsedTask.metadata.sandbox as { enabled?: unknown } | undefined)?.enabled === true;
+      const maxRetries = parsedTask.metadata.project_room != null || fixedSandbox ? 0 : this.executionModePolicy.getConfig(mode).maxRetries;
       const session = await this.startExecutionAttempt(parsedTask, executorKind, mode, 0, maxRetries, workingDirectory, riskAssessmentText);
       const completion = session.closed ? session.result.then(
         // the child's exit is known only once it closed: a timeout or brake resolves the result first (L3 v2 P7: runtime_signal was null on every failed maker)
@@ -667,20 +668,25 @@ export class ExecutionEngine {
     const admission = this.admitRuntime(task.id, executorKind);
     if (!admission.allowed) throw new Error(`RUNTIME_NOT_ADMITTED: ${executorKind}: ${admission.reasons[0]}`);
 
-    const sandboxMeta = (task.metadata?.sandbox ?? {}) as Record<string, unknown>;
-    if (executorKind === 'deep-agent' && sandboxMeta.enabled === true) {
-      throw new Error('Deep Agent sandboxing is controlled by the sovereign runtime');
+    const sandboxMeta = task.metadata.sandbox;
+    const wantsSandbox = sandboxMeta !== null && typeof sandboxMeta === 'object' &&
+      !Array.isArray(sandboxMeta) && (sandboxMeta as { enabled?: unknown }).enabled === true;
+    if (sandboxMeta !== undefined && (sandboxMeta === null || typeof sandboxMeta !== 'object' ||
+        Array.isArray(sandboxMeta) || Object.keys(sandboxMeta).some(key => key !== 'enabled') ||
+        typeof (sandboxMeta as { enabled?: unknown }).enabled !== 'boolean')) {
+      throw createError(400, 'Docker isolation parameters are owned by the server', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
     }
-    const activeExecutor = sandboxMeta.enabled === true
-      ? new DockerSandboxExecutor(executor, {
-          ...DEFAULT_SANDBOX_CONFIG,
-          image: (sandboxMeta.image as string) || DEFAULT_SANDBOX_CONFIG.image,
-          cpuLimit: (sandboxMeta.cpuLimit as string) || DEFAULT_SANDBOX_CONFIG.cpuLimit,
-          memoryLimit: (sandboxMeta.memoryLimit as string) || DEFAULT_SANDBOX_CONFIG.memoryLimit,
-          networkMode: (sandboxMeta.networkMode as 'none' | 'bridge' | 'host') || DEFAULT_SANDBOX_CONFIG.networkMode,
-          bindMounts: (sandboxMeta.bindMounts as Array<{ host: string; container: string; mode: 'ro' | 'rw' }>) || DEFAULT_SANDBOX_CONFIG.bindMounts,
-        })
-      : executor;
+    if (wantsSandbox && (executorKind === 'deep-agent' || executorKind === 'djimitsec' || workingDirectory ||
+        task.metadata.skipPermissions === true || !isPinnedSandboxImage(DEFAULT_SANDBOX_CONFIG.image))) {
+      throw createError(409, 'No approved Docker execution profile for this task', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
+    }
+    const activeExecutor = wantsSandbox ? new DockerSandboxExecutor(executor, {
+      ...DEFAULT_SANDBOX_CONFIG,
+      networkMode: 'none',
+      bindMounts: [],
+      allowHostWorkspace: false,
+      user: '1000:1000',
+    }) : executor;
 
     try {
       const executionMetadata = task.metadata as Record<string, unknown>;
@@ -699,7 +705,7 @@ export class ExecutionEngine {
       // and sandbox selection. This is provenance, not durable process ownership.
       const admission = { source: 'execution-engine', phase: 'admitted', attempt_id: randomUUID(),
         executorKind: activeExecutor.kind, inProcess: activeExecutor instanceof MockExecutor,
-        sandboxed: sandboxMeta.enabled === true };
+        sandboxed: wantsSandbox };
       this.db.transaction(() => {
         const eventId = this.persistEvent({ task_id: task.id, event_type: ExecutionEventType.LOG,
           level: LogLevel.INFO, message: 'Execution attempt admitted; process start not yet confirmed', metadata: admission });
