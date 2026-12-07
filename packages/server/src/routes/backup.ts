@@ -4,15 +4,12 @@ import { BackupService } from '../services/backup-service';
 import { AuditService } from '../services/audit-service';
 import type { AuthMiddleware } from '../middleware/auth';
 import { param } from './params';
+import { resolveBackupDir } from '../database/path';
 
 export function createBackupRoutes(db: Database.Database, auth: AuthMiddleware): Router {
   const router = Router();
   const auditService = new AuditService(db);
-  const DATA_DIR = process.env.DB_PATH
-    ? require('path').join(process.env.DB_PATH, '..')
-    : require('path').join(process.cwd().includes('/packages/server') ? require('path').join(process.cwd(), '../..') : process.cwd(), '.data');
-  const BACKUP_DIR = process.env.BACKUP_DIR || require('path').join(DATA_DIR, 'backups');
-  const backupService = new BackupService(db, BACKUP_DIR, auditService);
+  const backupService = new BackupService(db, resolveBackupDir(), auditService);
 
   const requireBackupPermission = auth.requirePermission('manage:backups');
 

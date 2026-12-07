@@ -149,21 +149,6 @@ function tableSql(db: BetterSqlite3Database, tableName: string): string | null {
   return row?.sql || null;
 }
 
-function insertRows(db: BetterSqlite3Database, tableName: string, rows: Array<Record<string, unknown>>) {
-  if (rows.length === 0) {
-    return;
-  }
-  const columns = Object.keys(rows[0]);
-  const placeholders = columns.map(() => '?').join(', ');
-  const insert = db.prepare(`
-    INSERT INTO ${tableName} (${columns.join(', ')})
-    VALUES (${placeholders})
-  `);
-  for (const row of rows) {
-    insert.run(...columns.map((column) => row[column]));
-  }
-}
-
 function createPhase42Tables(db: BetterSqlite3Database) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS risk_assessments (
@@ -1551,156 +1536,57 @@ function createRuntimeContractProbeTables(db: BetterSqlite3Database) {
   `);
 }
 
-function ensureLoopRunsReadyStatus(db: BetterSqlite3Database) {
+function ensureLoopRunStatuses(db: BetterSqlite3Database) {
   const sql = tableSql(db, 'loop_runs');
-  if (!sql || sql.includes('ready_for_human_merge')) {
-    return;
+  if (!sql) return;
+
+  // Refuse to rewrite unrecognised DDL. Extend only the known status CHECK and
+  // preserve every other column, constraint, index, trigger and dependent row.
+  const checks = [...sql.matchAll(/CHECK\s*\(\s*status\s+IN\s*\(\s*('\w+'(?:\s*,\s*'\w+')*)\s*\)\s*\)/gi)];
+  const check = checks[0];
+  const header = /^CREATE TABLE (?:loop_runs|"loop_runs")(?=\s*\()/i;
+  if (checks.length !== 1 || !check || !header.test(sql)) {
+    throw new Error('Unrecognised loop_runs schema; status migration refused');
   }
-  rebuildLoopTables(db);
-}
 
-// Add the 'interrupted' loop-run status (set by recoverInterruptedRuns on restart)
-// to the CHECK constraint on existing databases. Fresh databases already get it
-// via LOOP_RUN_STATUSES in createAgenticLoopTables.
-function ensureLoopRunsInterruptedStatus(db: BetterSqlite3Database) {
-  const sql = tableSql(db, 'loop_runs');
-  if (!sql || sql.includes("'interrupted'")) {
-    return;
-  }
-  rebuildLoopTables(db);
-}
+  const originalStatuses = new Set(check[1].match(/'\w+'/g) ?? []);
+  const currentStatuses = LOOP_RUN_STATUSES.split(', ');
+  if (currentStatuses.every(status => originalStatuses.has(status))) return;
+  if (db.inTransaction) throw new Error('Loop status migration requires its own transaction');
 
-function rebuildLoopTables(db: BetterSqlite3Database) {
-  const loopRuns = db.prepare('SELECT * FROM loop_runs').all() as Array<Record<string, unknown>>;
-  const loopEvents = tableSql(db, 'loop_events') ? db.prepare('SELECT * FROM loop_events').all() as Array<Record<string, unknown>> : [];
-  const workerLeases = tableSql(db, 'worker_leases') ? db.prepare('SELECT * FROM worker_leases').all() as Array<Record<string, unknown>> : [];
-  const traceSpans = tableSql(db, 'agent_trace_spans') ? db.prepare('SELECT * FROM agent_trace_spans').all() as Array<Record<string, unknown>> : [];
-  const checkpoints = tableSql(db, 'loop_checkpoints') ? db.prepare('SELECT * FROM loop_checkpoints').all() as Array<Record<string, unknown>> : [];
-
-  const foreignKeys = db.pragma('foreign_keys', { simple: true }) as number;
+  const foreignKeys = db.pragma('foreign_keys', { simple: true });
+  const legacyAlterTable = db.pragma('legacy_alter_table', { simple: true });
+  const replacement = sql.replace(check[0], `CHECK(status IN (${[...new Set([...originalStatuses, ...currentStatuses])].join(', ')}))`)
+    .replace(header, 'CREATE TABLE loop_runs__status_upgrade');
   db.pragma('foreign_keys = OFF');
   try {
-    db.exec(`
-      DROP TABLE IF EXISTS loop_checkpoints;
-      DROP TABLE IF EXISTS agent_trace_spans;
-      DROP TABLE IF EXISTS worker_leases;
-      DROP TABLE IF EXISTS loop_events;
-      DROP TABLE IF EXISTS loop_runs;
+    // Views and triggers on other tables continue to refer to loop_runs.
+    db.pragma('legacy_alter_table = ON');
+    db.transaction(() => {
+      const currentSql = tableSql(db, 'loop_runs');
+      if (currentSql !== sql) throw new Error('Loop status schema changed during migration');
+      const objects = db.prepare(`
+        SELECT sql FROM sqlite_master WHERE tbl_name = 'loop_runs'
+          AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name
+      `).all() as Array<{ sql: string }>;
+      const columns = (db.pragma('table_xinfo(loop_runs)') as Array<{ name: string; hidden: number }>)
+        .filter(col => col.hidden === 0)
+        .map(col => '"' + col.name.replace(/"/g, '""') + '"').join(', ');
+      db.exec(replacement);
+      const copied = db.prepare(`
+        INSERT INTO loop_runs__status_upgrade (${columns}) SELECT ${columns} FROM loop_runs
+      `).run();
+      const { count } = db.prepare('SELECT COUNT(*) AS count FROM loop_runs').get() as { count: number };
+      if (copied.changes !== count) throw new Error('Loop status migration row count mismatch');
 
-      CREATE TABLE loop_runs (
-        id TEXT PRIMARY KEY,
-        goal_id TEXT,
-        loop_name TEXT NOT NULL,
-        mode TEXT NOT NULL CHECK(mode IN ('closed', 'open')),
-        status TEXT NOT NULL CHECK(status IN (${LOOP_RUN_STATUSES})),
-        repository_path TEXT,
-        state_file TEXT,
-        findings_json TEXT NOT NULL DEFAULT '[]',
-        plan_json TEXT NOT NULL DEFAULT '{}',
-        gates_json TEXT NOT NULL DEFAULT '[]',
-        next_actions_json TEXT NOT NULL DEFAULT '[]',
-        metadata TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        completed_at TEXT,
-        FOREIGN KEY (goal_id) REFERENCES goals(id) ON DELETE SET NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_loop_runs_goal_id ON loop_runs(goal_id);
-      CREATE INDEX IF NOT EXISTS idx_loop_runs_loop_name ON loop_runs(loop_name);
-      CREATE INDEX IF NOT EXISTS idx_loop_runs_status ON loop_runs(status);
-      CREATE INDEX IF NOT EXISTS idx_loop_runs_created_at ON loop_runs(created_at);
-
-      CREATE TABLE loop_events (
-        id TEXT PRIMARY KEY,
-        loop_run_id TEXT NOT NULL,
-        event_type TEXT NOT NULL,
-        level TEXT NOT NULL CHECK(level IN ('debug', 'info', 'warning', 'error', 'critical')),
-        message TEXT NOT NULL,
-        metadata TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        FOREIGN KEY (loop_run_id) REFERENCES loop_runs(id) ON DELETE CASCADE
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_loop_events_loop_run_id ON loop_events(loop_run_id);
-      CREATE INDEX IF NOT EXISTS idx_loop_events_event_type ON loop_events(event_type);
-      CREATE INDEX IF NOT EXISTS idx_loop_events_created_at ON loop_events(created_at);
-
-      CREATE TABLE worker_leases (
-        id TEXT PRIMARY KEY,
-        loop_run_id TEXT NOT NULL,
-        role TEXT NOT NULL CHECK(role IN ('planner', 'maker', 'checker', 'security_checker', 'memory_curator', 'governance_guard')),
-        runtime TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('prepared', 'running', 'completed', 'failed', 'cancelled')),
-        finding_id TEXT,
-        worktree_path TEXT,
-        branch_name TEXT,
-        budget_json TEXT NOT NULL DEFAULT '{}',
-        metadata TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        completed_at TEXT,
-        FOREIGN KEY (loop_run_id) REFERENCES loop_runs(id) ON DELETE CASCADE
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_worker_leases_loop_run_id ON worker_leases(loop_run_id);
-      CREATE INDEX IF NOT EXISTS idx_worker_leases_status ON worker_leases(status);
-      CREATE INDEX IF NOT EXISTS idx_worker_leases_role ON worker_leases(role);
-
-      CREATE TABLE agent_trace_spans (
-        id TEXT PRIMARY KEY,
-        trace_id TEXT NOT NULL,
-        parent_span_id TEXT,
-        loop_run_id TEXT,
-        work_item_id TEXT,
-        span_type TEXT NOT NULL CHECK(span_type IN ('goal', 'loop', 'worker', 'tool', 'memory', 'eval', 'capability', 'checkpoint', 'reflection')),
-        name TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('ok', 'error', 'running', 'skipped', 'blocked')),
-        evidence_ref TEXT,
-        started_at TEXT,
-        ended_at TEXT,
-        metadata TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        FOREIGN KEY (parent_span_id) REFERENCES agent_trace_spans(id) ON DELETE SET NULL,
-        FOREIGN KEY (loop_run_id) REFERENCES loop_runs(id) ON DELETE SET NULL,
-        FOREIGN KEY (work_item_id) REFERENCES work_items(id) ON DELETE SET NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_agent_trace_spans_trace_id ON agent_trace_spans(trace_id);
-      CREATE INDEX IF NOT EXISTS idx_agent_trace_spans_parent_span_id ON agent_trace_spans(parent_span_id);
-      CREATE INDEX IF NOT EXISTS idx_agent_trace_spans_loop_run_id ON agent_trace_spans(loop_run_id);
-      CREATE INDEX IF NOT EXISTS idx_agent_trace_spans_span_type ON agent_trace_spans(span_type);
-      CREATE INDEX IF NOT EXISTS idx_agent_trace_spans_status ON agent_trace_spans(status);
-      CREATE INDEX IF NOT EXISTS idx_agent_trace_spans_created_at ON agent_trace_spans(created_at);
-
-      CREATE TABLE loop_checkpoints (
-        id TEXT PRIMARY KEY,
-        loop_run_id TEXT NOT NULL,
-        label TEXT NOT NULL,
-        state_json TEXT NOT NULL,
-        gates_json TEXT NOT NULL DEFAULT '[]',
-        findings_json TEXT NOT NULL DEFAULT '[]',
-        leases_json TEXT NOT NULL DEFAULT '[]',
-        metadata TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        FOREIGN KEY (loop_run_id) REFERENCES loop_runs(id) ON DELETE CASCADE
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_loop_checkpoints_loop_run_id ON loop_checkpoints(loop_run_id);
-      CREATE INDEX IF NOT EXISTS idx_loop_checkpoints_created_at ON loop_checkpoints(created_at);
-    `);
-
-    // The recreated worker_leases uses the base schema; re-add the nested
-    // spawn lineage columns (parent_lease_id, spawn_tree_id, depth,
-    // spawned_by_agent_id) that createNestedSpawnTables added, otherwise
-    // re-inserting leases that carry those columns fails on stale DBs.
-    addMissingColumns(db, 'worker_leases', nestedWorkerLeaseColumns);
-    insertRows(db, 'loop_runs', loopRuns);
-    insertRows(db, 'loop_events', loopEvents);
-    insertRows(db, 'worker_leases', workerLeases);
-    insertRows(db, 'agent_trace_spans', traceSpans);
-    insertRows(db, 'loop_checkpoints', checkpoints);
+      db.exec('DROP TABLE loop_runs; ALTER TABLE loop_runs__status_upgrade RENAME TO loop_runs;');
+      for (const object of objects) db.exec(object.sql);
+      if ((db.pragma('foreign_key_check(loop_runs)') as unknown[]).length > 0) {
+        throw new Error('Loop status migration foreign key check failed');
+      }
+    }).immediate();
   } finally {
+    db.pragma(`legacy_alter_table = ${legacyAlterTable ? 'ON' : 'OFF'}`);
     db.pragma(`foreign_keys = ${foreignKeys ? 'ON' : 'OFF'}`);
   }
 }
@@ -2022,19 +1908,18 @@ export function runMigrations(db: BetterSqlite3Database) {
   createPhase56Tables(db);
   createMessageTables(db);
   createBoardHandoffTables(db);
-  applyMultiTenancyMigration(db);
   seedMCPServers(db);
   // Ensure agents table has telegram/machine/okf columns
   addMissingColumns(db, 'agents', agentColumnsTelegramSwarm);
   createAgenticLoopTables(db);
+  applyMultiTenancyMigration(db);
   createSwarmIntelligenceTables(db);
   createSelfImprovementTables(db);
   createNestedSpawnTables(db);
   createRuntimeContractProbeTables(db);
   createProjectRoomTables(db);
   addMissingColumns(db, 'swarm_claims', swarmClaimColumns);
-  ensureLoopRunsReadyStatus(db);
-  ensureLoopRunsInterruptedStatus(db);
+  ensureLoopRunStatuses(db);
   createOpenMythosEvalTables(db);
   addMissingColumns(db, 'openmythos_case_results', openMythosCaseResultColumns);
   addMissingColumns(db, 'agents', agentRetirementColumns);

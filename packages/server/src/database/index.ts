@@ -4,7 +4,8 @@
 
 import Database from 'better-sqlite3';
 import { join } from 'path';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from 'fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync } from 'fs';
+import { createHash } from 'node:crypto';
 import { schema, explainerSchema } from './schema';
 import { runMigrations } from './migrate';
 import { runPreSchemaMigrations } from './migrate';
@@ -43,29 +44,24 @@ function applyStagedRestore(): boolean {
   try {
     const marker = JSON.parse(readFileSync(restoreMarkerPath, 'utf-8'));
 
-    if (!marker.stagedDbPath || !marker.targetDbPath) {
-      console.error('❌ Invalid restore marker: missing paths');
-      try { renameSync(restoreMarkerPath, restoreMarkerPath + '.failed'); } catch {}
-      return false;
+    const normalizedTarget = DB_PATH;
+    const normalizedStaged = DB_PATH + '.restore-pending';
+    if (marker.targetDbPath !== normalizedTarget || marker.stagedDbPath !== normalizedStaged ||
+        typeof marker.stagedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(marker.stagedSha256) ||
+        !lstatSync(normalizedStaged).isFile()) {
+      throw new Error('Pending restore lacks valid database path or digest');
     }
-
-    const normalizedStaged = marker.stagedDbPath.replace(/\0/g, '');
-    const normalizedTarget = marker.targetDbPath.replace(/\0/g, '');
-
-    if (normalizedStaged.includes('..') || normalizedStaged.includes('\\')) {
-      console.error('❌ Invalid staged path in restore marker');
-      try { renameSync(restoreMarkerPath, restoreMarkerPath + '.failed'); } catch {}
-      return false;
-    }
-    if (normalizedTarget.includes('..') || normalizedTarget.includes('\\')) {
-      console.error('❌ Invalid target path in restore marker');
-      try { renameSync(restoreMarkerPath, restoreMarkerPath + '.failed'); } catch {}
-      return false;
-    }
-
-    if (!existsSync(normalizedStaged)) {
-      console.error(`❌ Staged DB not found: ${normalizedStaged}`);
-      try { renameSync(restoreMarkerPath, restoreMarkerPath + '.failed'); } catch {}
+    const fd = openSync(normalizedStaged, 'r');
+    try {
+      const hash = createHash('sha256');
+      const buf = Buffer.alloc(64 * 1024);
+      let bytes: number;
+      while ((bytes = readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, bytes));
+      if (hash.digest('hex') !== marker.stagedSha256) throw new Error('Staged restore database digest mismatch');
+    } finally { closeSync(fd); }
+    // Never let journal files from another database replay onto the restored file.
+    if (['-wal', '-shm', '-journal'].some(suffix => existsSync(normalizedTarget + suffix))) {
+      console.error('Restore deferred: the target has SQLite journal files; pending restore retained');
       return false;
     }
 
