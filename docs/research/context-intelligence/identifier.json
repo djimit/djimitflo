@@ -3,7 +3,7 @@
   "scope": "packages/server/src/services",
   "strategy": "identifier",
   "status": "development_probe",
-  "median_ms": 17.223,
+  "median_ms": 18.39,
   "rows": [
     {
       "query": "rankContextResults",
@@ -16,9 +16,9 @@
       ],
       "expected_path_found": true,
       "elapsed_ms": [
-        18.55,
-        18.448,
-        16.939
+        18.237,
+        18.645,
+        18.303
       ]
     },
     {
@@ -32,9 +32,9 @@
       ],
       "expected_path_found": true,
       "elapsed_ms": [
-        17.105,
-        17.289,
-        16.969
+        19.128,
+        18.051,
+        18.39
       ]
     },
     {
@@ -48,9 +48,9 @@
       ],
       "expected_path_found": true,
       "elapsed_ms": [
-        18.575,
-        19.146,
-        17.0
+        17.865,
+        18.123,
+        18.246
       ]
     },
     {
@@ -64,9 +64,9 @@
       ],
       "expected_path_found": true,
       "elapsed_ms": [
-        16.655,
-        17.284,
-        17.345
+        19.853,
+        18.91,
+        17.839
       ]
     },
     {
@@ -80,9 +80,9 @@
       ],
       "expected_path_found": true,
       "elapsed_ms": [
-        16.927,
-        17.223,
-        17.004
+        18.413,
+        19.533,
+        19.369
       ]
     }
   ],

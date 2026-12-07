@@ -1,7 +1,7 @@
 """Measure exact declaration discovery on public, fixed development probes in a committed snapshot."""
 import hashlib
 import json
-import re
+import os
 import statistics
 import subprocess
 import sys
@@ -16,16 +16,18 @@ PROBES = {
     "scoreE1": "retrieval-eval.ts",
     "pairedBootstrapCI": "retrieval-eval.ts",
 }
+GIT = ["git", "--no-replace-objects"]
+GIT_ENV = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
 SCOPE = "packages/server/src/services"
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], timeout=10)
+    return subprocess.check_output([*GIT, *args], timeout=10, env=GIT_ENV)
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("literal", "identifier") or not re.fullmatch("[0-9a-f]{40}", sys.argv[2]):
-        raise SystemExit("usage: context-intelligence-baseline.py literal|identifier FULL_COMMIT_SHA")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("literal", "identifier") or sys.argv[2] != "53c844c48fd508433a1377e86e2c41c03c098e80":
+        raise SystemExit("usage: context-intelligence-baseline.py literal|identifier 53c844c48fd508433a1377e86e2c41c03c098e80")
     strategy = sys.argv[1]
     sha = git("rev-parse", sys.argv[2] + "^{commit}").decode().strip()
     rows = []
@@ -35,8 +37,8 @@ def main():
         pattern = ["-F", f"export function {query}("] if strategy == "literal" else ["-E", f"export function {query}[(<]"]
         for _ in range(3):
             start = time.perf_counter()
-            result = subprocess.run(["git", "grep", "--no-color", "-n", *pattern,
-                                     sha, "--", SCOPE + "/*.ts"], capture_output=True, timeout=10)
+            result = subprocess.run([*GIT, "grep", "--no-textconv", "--no-color", "-n", *pattern,
+                                     sha, "--", SCOPE + "/*.ts"], capture_output=True, timeout=10, env=GIT_ENV)
             durations.append(round(1000 * (time.perf_counter() - start), 3))
             if result.returncode not in (0, 1):
                 raise RuntimeError("git grep failed")

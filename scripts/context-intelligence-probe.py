@@ -28,7 +28,7 @@ def main():
               "median_subsequent_ms": None, "task_success": None, "energy_joules": None}
     try:
         installed = request("GET", "/api/tags")["models"]
-        report["digest"] = next(m["digest"] for m in installed if m["name"] == model)
+        report["digest_observed_before"] = next(m["digest"] for m in installed if m["name"] == model)
         report["initially_resident"] = any(m["name"] == model for m in request("GET", "/api/ps")["models"])
         for _ in range(12):
             start = time.perf_counter()
@@ -37,6 +37,10 @@ def main():
                 raise ValueError("invalid vector")
             report["elapsed_ms"].append(round(1000 * (time.perf_counter() - start), 3))
         report["median_subsequent_ms"] = statistics.median(report["elapsed_ms"][1:])
+        installed = request("GET", "/api/tags")["models"]
+        report["digest_observed_after"] = next(m["digest"] for m in installed if m["name"] == model)
+        if report["digest_observed_before"] != report["digest_observed_after"]:
+            raise ValueError("model tag changed")
         report["status"] = "VERIFIED"
     except (OSError, KeyError, TypeError, ValueError, StopIteration, http.client.HTTPException) as error:
         report["error_class"] = type(error).__name__

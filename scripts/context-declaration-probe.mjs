@@ -8,9 +8,9 @@ const [sha, symbol] = process.argv.slice(2);
 if (!/^[0-9a-f]{40}$/.test(sha ?? '') || !/^[A-Za-z_][A-Za-z_0-9]{0,127}$/.test(symbol ?? '')) {
   throw new Error('usage: node scripts/context-declaration-probe.mjs FULL_COMMIT_SHA SYMBOL');
 }
-const git = (...args) => execFileSync('git', args, { timeout: 5000, maxBuffer: 1024 * 1024, encoding: 'utf8' });
-const scope = 'packages/server/src/services/*.ts';
 const start = performance.now();
+const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], { env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, timeout: Math.max(1, Math.ceil(5000 - (performance.now() - start))), maxBuffer: 1024 * 1024, encoding: 'utf8' });
+const scope = 'packages/server/src/services/*.ts';
 const evidence = [];
 const omissions = [];
 let scanned = 0;
@@ -45,6 +45,6 @@ try {
   omissions.push('snapshot search failed');
 }
 console.log(JSON.stringify({ sha, symbol, scope, parser: ts.version, candidates, scanned, evidence,
-  status: omissions.length ? 'PARTIAL' : 'COMPLETE_WITHIN_SCOPE', omissions: [...new Set(omissions)],
+  prefilter: 'git grep -I -w literal identifier', status: omissions.length ? 'PARTIAL' : 'COMPLETE_FOR_LEXICAL_CANDIDATES', omissions: [...new Set(omissions)],
   elapsed_ms: Math.round(performance.now() - start) }));
 if (omissions.length) process.exitCode = 1;
