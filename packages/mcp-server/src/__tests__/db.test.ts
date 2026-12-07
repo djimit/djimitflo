@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
@@ -8,6 +8,7 @@ import { createDatabase, databaseProvenance, monorepoRoot, requireLiveMode, reso
 let tempDir: string | undefined;
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   tempDir = undefined;
 });
@@ -49,6 +50,29 @@ describe('MCP database path resolution', () => {
       if (previousInitCwd === undefined) delete process.env.INIT_CWD;
       else process.env.INIT_CWD = previousInitCwd;
     }
+  });
+
+  it('opens a snapshot read-only and refuses a live handle with an unbound instance', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'djimitflo-mcp-db-'));
+    const path = join(tempDir, 'db.sqlite');
+    const storage = new Database(path);
+    storage.exec(`CREATE TABLE system_state(key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO system_state VALUES ('database_instance_id', 'source-db');`);
+    storage.close();
+
+    vi.stubEnv('DJIMITFLO_DATA_MODE', 'snapshot');
+    const snapshot = createDatabase(path);
+    expect(snapshot.db.readonly).toBe(true);
+    expect(() => requireLiveMode(snapshot)).toThrow('DJIMITFLO_LIVE_DATA_REQUIRED');
+    snapshot.close();
+    vi.stubEnv('DJIMITFLO_DATA_MODE', 'live');
+    vi.stubEnv('DJIMITFLO_EXPECTED_INSTANCE_ID', 'some-other-db');
+    expect(() => createDatabase(path)).toThrow(/DJIMITFLO_DATABASE_ID_MISMATCH/);
+    vi.stubEnv('DJIMITFLO_EXPECTED_INSTANCE_ID', 'source-db');
+    const live = createDatabase(path);
+    expect(live.db.readonly).toBe(false);
+    expect(() => requireLiveMode(live)).not.toThrow();
+    live.close();
   });
 
   it('requires a persistent database identity for live mutations', () => {

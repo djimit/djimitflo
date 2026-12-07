@@ -91,10 +91,12 @@ export function registerTools(server: McpServer, db: DbHandle): void {
   registerOpenMythosTools(dbServer, db);
   registerGovernanceTools(dbServer, db);
   registerNotebookTools(server);
-  registerExplainerTools(dbServer, db.db);
+  registerExplainerTools(dbServer, db);
   registerAuthorityTools(dbServer, db);
   registerPlatformTools(dbServer, db);
   registerDjimitSecTools(dbServer, db);
+  // Frontier expert tools are not part of this transport's exposed contract.
+  // Keep the governed HTTP surface until expert identity/claim access is scoped here.
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

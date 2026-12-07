@@ -1,3 +1,4 @@
+import type { Database } from 'better-sqlite3';
 import { UserRole, ROLE_PERMISSIONS } from '@djimitflo/shared';
 import type { AuthTokenPayload } from '@djimitflo/shared';
 
@@ -45,6 +46,27 @@ export class AuthorizationService {
 
   static canReadEvidenceForTask(user: AuthTokenPayload, task: OwnableResource): boolean {
     return AuthorizationService.canReadTask(user, task);
+  }
+
+  static canReadTaskEvidence(db: Database, user: AuthTokenPayload, taskId: string): boolean {
+    // Older task rows do not carry a tenant. Infer scope only where the
+    // authoritative ownership rows agree, and restrict ownerless system rows
+    // to the default tenant. An unresolved binding is never global access.
+    const row = db.prepare(`
+      SELECT t.owner_user_id, t.created_by,
+             CASE
+               WHEN t.owner_user_id IS NULL AND (t.created_by IS NULL OR t.created_by = 'system') THEN 'default'
+               WHEN t.owner_user_id IS NULL THEN creator.organization_id
+               WHEN creator.organization_id IS NOT NULL AND owner.organization_id != creator.organization_id THEN NULL
+               ELSE owner.organization_id
+             END AS organization_id
+      FROM tasks t
+      LEFT JOIN users owner ON owner.id = t.owner_user_id
+      LEFT JOIN users creator ON creator.id = t.created_by
+      WHERE t.id = ?
+    `).get(taskId) as { owner_user_id: string | null; created_by: string | null; organization_id: string | null } | undefined;
+    return Boolean(row?.organization_id && (user.organization_id ?? 'default') === row.organization_id &&
+      AuthorizationService.canReadEvidenceForTask(user, row));
   }
 
   static canManageBackups(user: AuthTokenPayload): boolean {
