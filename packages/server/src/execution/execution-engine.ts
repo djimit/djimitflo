@@ -676,8 +676,11 @@ export class ExecutionEngine {
         typeof (sandboxMeta as { enabled?: unknown }).enabled !== 'boolean')) {
       throw createError(400, 'Docker isolation parameters are owned by the server', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
     }
-    if (wantsSandbox && (executorKind === 'deep-agent' || executorKind === 'djimitsec' || workingDirectory ||
-        task.metadata.skipPermissions === true || !isPinnedSandboxImage(DEFAULT_SANDBOX_CONFIG.image))) {
+    if (wantsSandbox && (executorKind === 'deep-agent' || executorKind === 'djimitsec')) {
+      throw createError(409, 'Execution sandboxing is controlled by the sovereign runtime', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
+    }
+    if (wantsSandbox && (workingDirectory || task.metadata.skipPermissions === true ||
+        !isPinnedSandboxImage(DEFAULT_SANDBOX_CONFIG.image))) {
       throw createError(409, 'No approved Docker execution profile for this task', 'DOCKER_SANDBOX_PROFILE_REQUIRED');
     }
     const activeExecutor = wantsSandbox ? new DockerSandboxExecutor(executor, {

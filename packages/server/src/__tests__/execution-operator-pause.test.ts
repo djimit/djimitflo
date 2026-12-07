@@ -7,6 +7,7 @@ import request from 'supertest';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { ExecutionEngine } from '../execution/execution-engine';
+import { CircuitBreakerService } from '../services/circuit-breaker-service';
 import { LoopService } from '../services/loop-service';
 import { SwarmIntelligenceService } from '../services/swarm-intelligence-service';
 import { OperatorInterventionService } from '../services/operator-intervention';
@@ -164,6 +165,19 @@ it('never starts a different runtime after a read-only project profile fails', a
   await expect(engine.executeTask('bound-task', 'codex')).rejects.toThrow();
   expect(primary).toHaveBeenCalledOnce();
   expect(wrongRuntime).not.toHaveBeenCalled();
+});
+
+it('does not start any provider if the fixed read-only profile circuit is open', async () => {
+  const unexpected = vi.fn(async () => { throw new Error('Unapproved provider started'); });
+  for (const kind of ['codex', 'claude', 'gemini', 'opencode'] as const) {
+    engine.registerExecutor({ kind, canExecute: () => true, start: unexpected });
+  }
+  vi.spyOn(CircuitBreakerService.prototype, 'canExecute').mockImplementation(kind => kind !== 'codex');
+  db.prepare("UPDATE tasks SET status = 'pending', metadata = ? WHERE id = 'bound-task'").run(
+    JSON.stringify({ project_room: { goal_id: goalId, profile: 'review' }, codexSandbox: 'read-only' }),
+  );
+  await expect(engine.executeTask('bound-task', 'codex')).rejects.toThrow(/circuit breaker is open/);
+  expect(unexpected).not.toHaveBeenCalled();
 });
 
 it('rejects task-provided Docker tuning before any runtime start', async () => {
