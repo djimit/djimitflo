@@ -95,17 +95,18 @@ export class LoopLifecycleService {
       this.loopService.writeWorkAssignment(worktreePath, run, finding, runtime);
       const assignmentPacketFile = this.loopService.writeAssignmentPacket(worktreePath, run, finding, runtime);
       const assignmentFile = this.loopService.workAssignmentPath(worktreePath);
-      return { finding, branchName, worktreePath, assignmentPacketFile, assignmentFile };
+      const initialHead = this.loopService.git(worktreePath, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      return { finding, branchName, worktreePath, assignmentPacketFile, assignmentFile, initialHead };
     });
     const db = (this.loopService as any).db;
     return db.transaction(() => {
       this.assertContinuable(run.id);
-      for (const { finding, branchName, worktreePath, assignmentPacketFile, assignmentFile } of preparations) {
+      for (const { finding, branchName, worktreePath, assignmentPacketFile, assignmentFile, initialHead } of preparations) {
         const makerLeaseId = randomUUID();
         this.loopService.insertWorkerLease({
           id: makerLeaseId, loopRunId: run.id, role: 'maker', runtime,
           findingId: finding.id, worktreePath, branchName,
-          metadata: { assignment_file: assignmentFile, assignment_packet_file: assignmentPacketFile,
+          metadata: { assignment_file: assignmentFile, assignment_packet_file: assignmentPacketFile, worktree_initial_head: initialHead,
             requested_runtime: input.runtime ?? null, effective_runtime: runtime,
             ...(input.model ? { model: input.model } : {}),
             ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
@@ -224,6 +225,7 @@ export class LoopLifecycleService {
     this.loopService.writeWorkAssignment(worktreePath, run, finding, runtime);
     const assignmentPacketFile = this.loopService.writeAssignmentPacket(worktreePath, run, finding, runtime, retryAttempt);
     const assignmentFile = this.loopService.workAssignmentPath(worktreePath);
+    const initialHead = this.loopService.git(worktreePath, ['rev-parse', '--verify', 'HEAD^{commit}']);
     const db = (this.loopService as any).db;
     return db.transaction(() => {
       const currentRun = this.assertContinuable(run.id, true);
@@ -241,7 +243,7 @@ export class LoopLifecycleService {
       const retryMakerLeaseId = randomUUID();
       this.loopService.insertWorkerLease({
         id: retryMakerLeaseId, loopRunId: run.id, role: 'maker', runtime, findingId: finding.id, worktreePath, branchName,
-        metadata: { assignment_file: assignmentFile, assignment_packet_file: assignmentPacketFile,
+        metadata: { assignment_file: assignmentFile, assignment_packet_file: assignmentPacketFile, worktree_initial_head: initialHead,
           ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
           retry_of_maker_lease_id: maker.id, retry_root_maker_lease_id: retryRootMakerLeaseId, retry_attempt: retryAttempt,
           ...(input.sibling ? { evolve_sibling_of: maker.id } : {}) }, now,

@@ -313,7 +313,7 @@ export class LoopVerificationService {
   private worktreeObservation(run: LoopRunRecord, lease: WorkerLeaseRecord): GateStatus {
     if (!lease.worktree_path) return 'fail';
     const unavailable = lease.status === 'completed' ? 'unknown' : 'fail';
-    const recorded = lease.metadata.worktree_head;
+    const recorded = lease.status === 'completed' ? lease.metadata.worktree_head : lease.metadata.worktree_initial_head;
     if (!run.repository_path || typeof recorded !== 'string' || !/^[0-9a-f]{40,64}$/.test(recorded)) return unavailable;
     try {
       if (!fs.lstatSync(lease.worktree_path).isDirectory()) return unavailable;
