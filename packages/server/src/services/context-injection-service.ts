@@ -63,6 +63,7 @@ export interface ContextResult {
  * (Qdrant cosine, OKF/KB search scores, experience retrieval), whose scales differ, and the trust tier outranks relevance
  * entirely. RETRIEVAL_NORMALISE_SCORES=true (default off) min-max normalises the score within each source before the
  * within-tier comparison; off keeps today's order exactly. The tier-first rule is unchanged either way.
+ * Numeric trust_score and contradictory-evidence labels are explanatory metadata, not admission or ranking signals.
  */
 export function rankContextResults(results: ContextResult[], env: NodeJS.ProcessEnv = process.env): ContextResult[] {
   const trustOrder: Record<string, number> = { approved: 0, validated: 1, agent_generated: 2 };

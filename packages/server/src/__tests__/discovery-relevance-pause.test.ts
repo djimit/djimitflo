@@ -40,7 +40,8 @@ it('default false: the flag is off unless exactly "true", and an unpaused FE2 in
   expect(discoveryRelevancePaused({ DISCOVERY_RELEVANCE_PAUSED: 'true' })).toBe(true);
   const fetchMock = jev(); vi.stubGlobal('fetch', fetchMock);
   expect(new ExpertSourceUnitsService(db).ingestDiscovery({ ...relevant, ref: 'arxiv:2610.70001' })).toBe('pending');
-  await vi.waitFor(() => expect(units()).toBe(1));
+  await vi.waitFor(() => expect(decisions()).toBe(1));
+  expect(units()).toBe(0);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
@@ -101,7 +102,8 @@ it('paused: the errored-retry tick and the re-judge stand still; unpaused, a par
   vi.stubEnv('DISCOVERY_RELEVANCE_PAUSED', 'false');
   const fetchMock = jev(); vi.stubGlobal('fetch', fetchMock);
   expect(svc.rejudgePaused()).toEqual({ claimed: 1 });
-  await vi.waitFor(() => expect(units()).toBe(1));
+  await vi.waitFor(() => expect(decisions()).toBe(1));
+  expect(units()).toBe(0);
   expect(backlog()).toMatchObject([{ state: 'judged', fence: 1, decision: 'yes' }]);
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(svc.rejudgePaused()).toEqual({ claimed: 0 }); // once
@@ -120,7 +122,8 @@ it('restart during backlog accumulation: parked rows survive a reopen of the dat
   vi.stubEnv('DISCOVERY_RELEVANCE_PAUSED', 'false');
   const fetchMock = jev(); vi.stubGlobal('fetch', fetchMock);
   expect(new ExpertSourceUnitsService(fdb).rejudgePaused()).toEqual({ claimed: 3 });
-  await vi.waitFor(() => expect(unitsIn(fdb)).toBe(3));
+  await vi.waitFor(() => expect(decisions(fdb)).toBe(3));
+  expect(unitsIn(fdb)).toBe(0);
   expect(fetchMock).toHaveBeenCalledTimes(3);
   expect(backlog(fdb).map((r) => r.state)).toEqual(['judged', 'judged', 'judged']);
   fdb.close();
@@ -143,7 +146,7 @@ it('crash between the jev response and the commit: the claim is reclaimed only a
   const committed = backlog()[0].judgment_id;
   release(0); await settle(); // worker 1's response finally arrives: old fence → vetoed, nothing written
   expect(decisions()).toBe(1);
-  expect(units()).toBe(1);
+  expect(units()).toBe(0);
   expect(backlog()).toMatchObject([{ state: 'judged', fence: 2, judgment_id: committed }]);
 });
 
@@ -162,7 +165,7 @@ it('stale worker with an old fence that answers before the new owner cannot comm
   release(1);
   await vi.waitFor(() => expect(backlog()).toMatchObject([{ state: 'judged', fence: 2 }]));
   expect(decisions()).toBe(1);
-  expect(units()).toBe(1);
+  expect(units()).toBe(0);
 });
 
 it('duplicate delivery: the same event id twice is one stored event, one backlog row and one judgment', async () => {
@@ -178,13 +181,14 @@ it('duplicate delivery: the same event id twice is one stored event, one backlog
   const fetchMock = jev(); vi.stubGlobal('fetch', fetchMock);
   const svc = new ExpertSourceUnitsService(db);
   expect(svc.rejudgePaused()).toEqual({ claimed: 1 });
-  await vi.waitFor(() => expect(units()).toBe(1));
+  await vi.waitFor(() => expect(decisions()).toBe(1));
+  expect(units()).toBe(0);
   expect(svc.rejudgePaused()).toEqual({ claimed: 0 });
   expect(jevCalls(fetchMock)).toBe(1);
   expect(decisions()).toBe(1);
 });
 
-it('partial DB failure: a failed judgment insert or a failed admission rolls the whole decision back; the row stays recoverable and is admitted once', async () => {
+it('partial DB failure: the observation and backlog update roll back together and remain recoverable', async () => {
   vi.stubEnv('DISCOVERY_RELEVANCE_PAUSED', 'true');
   parkN(new ExpertSourceUnitsService(db), 0, 1);
   vi.stubEnv('DISCOVERY_RELEVANCE_PAUSED', 'false');
@@ -196,18 +200,19 @@ it('partial DB failure: a failed judgment insert or a failed admission rolls the
   await vi.waitFor(() => expect(backlog()).toMatchObject([{ state: 'unjudged', attempts: 1 }]));
   expect(decisions()).toBe(0); expect(units()).toBe(0);
   db.exec('DROP TRIGGER fail_insert');
-  // 2) the admission step fails after the unit was created inside the transaction: unit and judgment roll back together
-  db.exec("CREATE TRIGGER fail_admission BEFORE UPDATE OF subject_type ON judgments BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END");
+  // 2) the backlog update fails inside the same transaction
+  db.exec("CREATE TRIGGER fail_admission BEFORE UPDATE OF state ON discovery_relevance_backlog WHEN NEW.state = 'judged' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END");
   expect(svc.rejudgePaused()).toEqual({ claimed: 1 });
   await vi.waitFor(() => expect(backlog()).toMatchObject([{ state: 'unjudged', attempts: 2 }]));
   expect(decisions()).toBe(0); expect(units()).toBe(0);
   db.exec('DROP TRIGGER fail_admission');
-  // 3) healthy again: one decision, one unit
+  // 3) healthy again: one observation, no unit
   expect(svc.rejudgePaused()).toEqual({ claimed: 1 });
-  await vi.waitFor(() => expect(units()).toBe(1));
+  await vi.waitFor(() => expect(decisions()).toBe(1));
+  expect(units()).toBe(0);
   expect(backlog()).toMatchObject([{ state: 'judged', attempts: 2, fence: 3 }]);
   expect(svc.rejudgePaused()).toEqual({ claimed: 0 });
-  expect(decisions()).toBe(1); expect(units()).toBe(1);
+  expect(decisions()).toBe(1); expect(units()).toBe(0);
 });
 
 it('concurrent re-judge workers on two connections: each event is claimed and judged once', async () => {
@@ -224,7 +229,7 @@ it('concurrent re-judge workers on two connections: each event is claimed and ju
   expect(rb.claimed).toBe(2); // worker B only got what A had not claimed
   await vi.waitFor(() => expect(backlog(a).every((r) => r.state === 'judged')).toBe(true));
   expect(fetchMock).toHaveBeenCalledTimes(5);
-  expect(decisions(a)).toBe(5); expect(unitsIn(a)).toBe(5);
+  expect(decisions(a)).toBe(5); expect(unitsIn(a)).toBe(0);
   expect(backlog(a).every((r) => r.fence === 1)).toBe(true);
   a.close(); b.close();
 });
@@ -236,16 +241,18 @@ it('pause/unpause toggles: no duplicate re-judge and no lost event; normal inges
   vi.stubEnv('DISCOVERY_RELEVANCE_PAUSED', 'false');
   const fetchMock = jev(); vi.stubGlobal('fetch', fetchMock);
   expect(svc.rejudgePaused({ limit: 1 })).toEqual({ claimed: 1 });
-  await vi.waitFor(() => expect(units()).toBe(1));
+  await vi.waitFor(() => expect(decisions()).toBe(1));
+  expect(units()).toBe(0);
   vi.stubEnv('DISCOVERY_RELEVANCE_PAUSED', 'true');
   expect(svc.ingestDiscovery(disc(1))).toBe('paused-pending'); // re-delivered while paused again: same identity, one row
   parkN(svc, 2, 1);
   expect(svc.rejudgePaused()).toEqual({ claimed: 0, skipped: 'paused' });
   vi.stubEnv('DISCOVERY_RELEVANCE_PAUSED', 'false');
-  expect(svc.ingestDiscovery({ ...disc(1), event_id: 'ev:1-again' })).toBe('known'); // the backlog owns ref 1: no jev call here
+  expect(svc.ingestDiscovery({ ...disc(1), event_id: 'ev:1-again' })).toBe('pending'); // the backlog owns ref 1: no jev call here
   expect(jevCalls(fetchMock)).toBe(1);
   expect(svc.rejudgePaused()).toEqual({ claimed: 2 });
-  await vi.waitFor(() => expect(units()).toBe(3));
+  await vi.waitFor(() => expect(decisions()).toBe(3));
+  expect(units()).toBe(0);
   expect(backlog().map((r) => [r.event_id, r.state, r.fence])).toEqual([['ev:0', 'judged', 1], ['ev:1', 'judged', 1], ['ev:2', 'judged', 1]]);
   expect(jevCalls(fetchMock)).toBe(3);
   expect(decisions()).toBe(3);

@@ -4,7 +4,6 @@ import { FrontierExpertRegistryService } from './frontier-expert-registry-servic
 import { ExpertEvidenceEnrichmentService } from './expert-evidence-enrichment-service';
 import type { ArxivPaper } from './knowledge-adapters/arxiv-adapter';
 import { judgmentMode, runJudgment } from './judgment-service';
-import { hasMandatoryProvenance, provenanceJson, readProvenance, type JudgmentProvenance } from './judgment-provenance';
 import { discoveryRelevance } from './judgments/discovery-relevance';
 import { CONFIDENCE_FLOOR } from './judgments/checker-second-opinion';
 import { buildEvidencePack } from './commons-evidence-pack';
@@ -116,34 +115,24 @@ export class ExpertSourceUnitsService {
         const pack = buildEvidencePack(this.db, 14);
         rejectedInFlight += 1;
         void runJudgment(this.db, discoveryRelevance, { type: 'discovery_rejected', id: ref }, { title, note, capabilities: [], open_problems: { failing_gates: pack.top_failing_gates, failure_causes: pack.failure_causes } })
-          .then((verdict) => {
-            // KE-2 (prod 09-10: 95 of 222 jev 'yes' sat on gate-rejected refs, so no unit and no consumer ever saw them): when jev
-            // decides unit creation (FRONTIER_UNITS_REQUIRE_RELEVANCE) its 'yes' overrides the keyword gate, as FE2 does for
-            // accepted ones. Otherwise the verdict stays a measurement and the gate is unchanged.
-            // DI-001 B: a promotion — only on a verdict with recorded provenance (fail-closed)
-            if (verdict?.decision === 'yes' && hasMandatoryProvenance(verdict) && process.env.FRONTIER_UNITS_REQUIRE_RELEVANCE === 'true' && !this.knownRefs().has(ref)) this.overrideUnit(d, verdict.id);
-          })
           .catch(() => undefined).finally(() => { rejectedInFlight -= 1; });
       }
       return 'irrelevant';
     }
     const createUnit = () => this.fleetUnit(d, capabilities);
-    // FE2 (plan, 29-09): ~1 000 units/week were created for every taxonomy match and nothing used them. With
-    // FRONTIER_UNITS_REQUIRE_RELEVANCE the unit is created only after jev classifies the discovery as an open problem or a lane
-    // technique; the verdict is then re-pointed at the new unit. Fail-closed: no verdict, no unit. A ref is judged once.
-    if (process.env.FRONTIER_UNITS_REQUIRE_RELEVANCE === 'true' && judgmentMode(discoveryRelevance.id) !== 'off') {
-      // a failed call (queue full, timeout) is not a verdict: the ref is judged again when it is sent again
-      if (this.db.prepare("SELECT 1 FROM judgments WHERE judgment = 'discovery_relevance' AND subject_id = ? AND decision <> 'error' LIMIT 1").get(ref)) return 'known';
-      if (discoveryRelevancePaused()) return this.park(event, ref, 'pending');
-      if (this.backlogOwns(ref)) return 'known'; // parked during a pause: rejudgePaused decides it
-      const pack = buildEvidencePack(this.db, 14);
-      void runJudgment(this.db, discoveryRelevance, { type: 'discovery_pending', id: ref }, { title, note, capabilities, open_problems: { failing_gates: pack.top_failing_gates, failure_causes: pack.failure_causes } })
-        .then((verdict) => {
-          const cls = verdict?.answers?.relevance?.choice;
-          // DI-001 B: unit creation is a promotion — no recorded provenance, no unit (fail-closed, like no verdict)
-          if (!verdict || !hasMandatoryProvenance(verdict) || (cls !== 'open_problem' && cls !== 'lane_technique') || this.knownRefs().has(ref)) return;
-          this.repointVerdict(verdict.id, createUnit());
-        }).catch(() => undefined);
+    // Relevance-required admission has no approved independent deciding
+    // evidence here. Keep the candidate pending in every judgment mode.
+    // Shadow observations may label it, but never create a unit.
+    if (process.env.FRONTIER_UNITS_REQUIRE_RELEVANCE === 'true') {
+      if (judgmentMode(discoveryRelevance.id) !== 'off') {
+        if (discoveryRelevancePaused()) return this.park(event, ref, 'pending');
+        const observed = this.db.prepare("SELECT 1 FROM judgments WHERE judgment = 'discovery_relevance' AND subject_id = ? AND decision <> 'error' LIMIT 1").get(ref);
+        if (!observed && !this.backlogOwns(ref)) {
+          const pack = buildEvidencePack(this.db, 14);
+          void runJudgment(this.db, discoveryRelevance, { type: 'discovery_pending', id: ref }, { title, note, capabilities, open_problems: { failing_gates: pack.top_failing_gates, failure_causes: pack.failure_causes } })
+            .catch(() => undefined);
+        }
+      }
       return 'pending';
     }
     const expertId = createUnit();
@@ -171,58 +160,16 @@ export class ExpertSourceUnitsService {
       metadata: { derived, agent: d.agent, note: d.note, categories: d.categories, ...(abstract ? { abstract } : {}), ...extra } }, capabilities, { source: 'fleet-discovery', agent: d.agent });
   }
 
-  /** KE-2: a gate-rejected discovery jev called relevant becomes a unit (no taxonomy capability, so it stops at EVIDENCE_COLLECTED). */
-  private overrideUnit(d: Discovery, judgmentId: string, extra: Record<string, unknown> = {}): string {
-    const unitId = this.fleetUnit(d, [], 'taxonomy_override:jev', extra);
-    this.repointVerdict(judgmentId, unitId);
-    return unitId;
-  }
-
-  /**
-   * AUTHZ-F2: re-point a discovery verdict at the expert unit it created. The row's subject moves to the unit (its readers
-   * join on expert_unit), and its provenance records the move: `evidence_reference` still names the judged discovery and
-   * `subject_rewrite` names from → to. NULL provenance (pre-DI-001 history) stays NULL — never backfilled.
-   */
-  private repointVerdict(judgmentId: string, unitId: string): void {
-    const row = this.db.prepare('SELECT subject_type, subject_id, provenance_json FROM judgments WHERE id = ?').get(judgmentId) as
-      { subject_type: string; subject_id: string; provenance_json: string | null } | undefined;
-    if (!row) return;
-    let provenance = row.provenance_json;
-    if (provenance !== null) {
-      const p = readProvenance(row);
-      if (p.status !== 'unrecorded') {
-        const rewrite = { from: { type: row.subject_type, id: row.subject_id }, to: { type: 'expert_unit', id: unitId }, at: new Date().toISOString(), reason: 'expert_unit_created' };
-        provenance = provenanceJson({ ...(p as JudgmentProvenance), subject_rewrite: rewrite }) ?? provenance;
-      }
-    }
-    this.db.prepare("UPDATE judgments SET subject_type = 'expert_unit', subject_id = ?, provenance_json = ? WHERE id = ?").run(unitId, provenance, judgmentId);
-  }
-
   private discoveryEvent(ref: string): Record<string, unknown> | null {
     const row = this.db.prepare("SELECT payload FROM external_events WHERE event_type LIKE 'discovery.%' AND json_extract(payload, '$.ref') = ? ORDER BY occurred_at DESC LIMIT 1").get(ref) as { payload: string } | undefined;
     try { return row ? JSON.parse(row.payload) as Record<string, unknown> : null; } catch { return null; }
   }
 
-  /**
-   * KE-2 one-shot backfill (not run automatically): every existing 'yes' verdict on a gate-rejected ref without a unit
-   * becomes a unit from its stored bus event, exactly as the live override does. Idempotent. No prod recipe (M2e): the app is
-   * the only writer of /data/djimitflo.sqlite, so run it against a copy in a throwaway container, never via docker exec on prod.
-   */
-  backfillRejectedOverrides(limit = 1_000): { candidates: number; created: number; missing_event: number; known: number; no_provenance: number } {
-    const rows = this.db.prepare(`SELECT subject_id AS ref, MAX(created_at) AS at, id, provenance_json FROM judgments WHERE judgment = 'discovery_relevance' AND subject_type = 'discovery_rejected' AND decision = 'yes'
-      GROUP BY subject_id ORDER BY at LIMIT ?`).all(limit) as Array<{ ref: string; id: string; provenance_json: string | null }>;
-    const out = { candidates: rows.length, created: 0, missing_event: 0, known: 0, no_provenance: 0 };
-    const known = this.knownRefs();
-    for (const row of rows) {
-      if (known.has(row.ref)) { out.known += 1; continue; }
-      // DI-001 B: a backfill is a NEW promotion, so a verdict without recorded provenance (pre-activation history) is not used
-      if (!hasMandatoryProvenance(row)) { out.no_provenance += 1; continue; }
-      const d = parseDiscovery(this.discoveryEvent(row.ref) ?? {});
-      if (!d || d.ref !== row.ref) { out.missing_event += 1; continue; }
-      this.overrideUnit(d, row.id, { backfill: true });
-      known.add(row.ref); out.created += 1;
-    }
-    return out;
+  /** Compatibility diagnostic. Recorded shadow observations never promote a unit. */
+  backfillRejectedOverrides(limit = 1_000): { candidates: number; created: number; missing_event: number; known: number; no_provenance: number; disabled: boolean } {
+    const rows = this.db.prepare(`SELECT DISTINCT subject_id FROM judgments
+      WHERE judgment = 'discovery_relevance' AND subject_type = 'discovery_rejected' AND decision = 'yes' LIMIT ?`).all(limit);
+    return { candidates: rows.length, created: 0, missing_event: 0, known: 0, no_provenance: 0, disabled: true };
   }
 
   /**
@@ -269,7 +216,7 @@ export class ExpertSourceUnitsService {
    * DI-001 C recovery contract. Each parked discovery is one row keyed by (event_id, policy) — the decision identity.
    *  - Claim: one atomic UPDATE moves 'unjudged' (or a 'rejudging' claim older than the claim timeout) to 'rejudging' and
    *    increments the row's fence (monotonic); the worker holds that fence value.
-   *  - Commit: the judgment row, the backlog decision and the downstream admission (unit creation / re-pointing) are ONE
+   *  - Commit: the judgment row and backlog observation are ONE
    *    transaction, and it commits only while the row is 'rejudging' with the worker's fence. A stale worker (its claim was
    *    reclaimed) is vetoed and writes nothing: at most one persisted decision per identity.
    *  - The jev call itself is at-least-once: a crash or a reclaimed claim can call jev again; one result is persisted.
@@ -320,19 +267,7 @@ export class ExpertSourceUnitsService {
     const pack = buildEvidencePack(this.db, 14);
     if (row.path === 'rejected') rejectedInFlight += 1;
     void runJudgment(this.db, discoveryRelevance, subject, { title: d.title, note: d.note, capabilities, open_problems: { failing_gates: pack.top_failing_gates, failure_causes: pack.failure_causes } }, undefined, undefined,
-      (verdict) => {
-        if (!finish('judged', verdict.decision, verdict.id)) return false; // stale fence: vetoed, nothing is written
-        const requireRelevance = process.env.FRONTIER_UNITS_REQUIRE_RELEVANCE === 'true';
-        if (row.path === 'pending') {
-          const cls = verdict.answers?.relevance?.choice;
-          // DI-001 B: under FRONTIER_UNITS_REQUIRE_RELEVANCE the verdict decides unit creation (a promotion) — recorded provenance
-          // is mandatory, as on the live ingest path (AUTHZ-F2: the backlog path lacked this check)
-          if ((!requireRelevance || ((cls === 'open_problem' || cls === 'lane_technique') && hasMandatoryProvenance(verdict))) && !unitOf()) {
-            this.repointVerdict(verdict.id, this.fleetUnit(d, capabilities));
-          }
-        } else if (row.path === 'rejected' && verdict.decision === 'yes' && requireRelevance && hasMandatoryProvenance(verdict) && !unitOf()) this.overrideUnit(d, verdict.id);
-        return true;
-      })
+      (verdict) => finish('judged', verdict.decision, verdict.id)) // stale fence: vetoed, nothing is persisted
       .then((verdict) => { if (!verdict) release(); }) // a no-op when the fence moved on
       .catch(() => undefined).finally(() => { if (row.path === 'rejected') rejectedInFlight -= 1; });
   }
