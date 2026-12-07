@@ -100,7 +100,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
     const snapshot = await new ContextInjectionService(undefined, 200).injectContextSnapshot('malformed task');
     expect(snapshot.text).toBe('');
     expect(snapshot.sources).toEqual([]);
-    expect(snapshot.unavailable?.map((u) => u.source)).toEqual(['qdrant_swarm']);
+    expect(snapshot.unavailable?.map((u) => u.source).sort()).toEqual(['djimitkb_search', 'okf_search', 'qdrant_swarm']);
   }, 5_000);
 
   it('with a db, a stalled Ollama embedding body (swarm, OKF, experience) degrades each source, injection continues', async () => {
@@ -110,7 +110,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
       const { value: snapshot, elapsed } = await timed(() => new ContextInjectionService(db, 200).injectContextSnapshot('stalled embed'));
       expect(reached.has(EMBED)).toBe(true);
       expect(elapsed).toBeLessThan(4_000); // experience retrieval keeps its fixed 2s deadline
-      expect(snapshot.unavailable?.map((u) => u.source).sort()).toEqual(['experience_retrieval', 'qdrant_swarm']);
+      expect(snapshot.unavailable?.map((u) => u.source).sort()).toEqual(['experience_retrieval', 'okf_search', 'qdrant_swarm']);
       expect(snapshot.sources).toEqual(['djimitkb_search']);
     } finally {
       db.close();
@@ -132,7 +132,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
     expect(reached.has(OKF_SEARCH)).toBe(true);
     expect(elapsed).toBeLessThan(2_000);
     expect(snapshot.sources).toEqual(['djimitkb_search']);
-    expect(snapshot.unavailable).toBeUndefined();
+    expect(snapshot.unavailable).toEqual([{ source: 'okf_search', reason: 'request_or_body_failed' }]);
   }, 5_000);
 
   it('a stalled djimitkb search body: djimitkb returns nothing, injection continues', async () => {
@@ -142,6 +142,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
     expect(elapsed).toBeLessThan(2_000);
     expect(snapshot.sources).toEqual([]);
     expect(snapshot.text).toBe('');
+    expect(snapshot.unavailable).toEqual([{ source: 'djimitkb_search', reason: 'request_or_body_failed' }]);
   }, 5_000);
 
   it('with a db, a stalled Qdrant experience query body falls back to local runs (fixed 2s deadline)', async () => {

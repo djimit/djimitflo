@@ -77,6 +77,9 @@ export function rankContextResults(results: ContextResult[], env: NodeJS.Process
   return results.sort((a, b) => (tier(a) !== tier(b) ? tier(a) - tier(b) : score(b) - score(a)));
 }
 
+type SourceSearch = { results: ContextResult[]; unavailable?: string };
+const httpSourceFailure = (status: number) => status === 401 || status === 403 ? 'access_denied' : `http_${status}`;
+
 export interface ContextSnapshot {
   text: string;
   sha256: string;
@@ -160,8 +163,14 @@ export class ContextInjectionService {
         results.push(...r.results);
         if (r.unavailable) unavailable.push({ source: 'qdrant_swarm', reason: r.unavailable });
       }),
-      this.searchOkfMcp(taskDescription).then((r) => results.push(...r)),
-      this.searchDjimitKB(taskDescription).then((r) => results.push(...r)),
+      this.searchOkfMcp(taskDescription).then((r) => {
+        results.push(...r.results);
+        if (r.unavailable) unavailable.push({ source: 'okf_search', reason: r.unavailable });
+      }),
+      this.searchDjimitKB(taskDescription).then((r) => {
+        results.push(...r.results);
+        if (r.unavailable) unavailable.push({ source: 'djimitkb_search', reason: r.unavailable });
+      }),
     ];
     if (this.experienceRetrieval) {
       searches.push(this.experienceRetrieval.retrieveWithProvenance(taskDescription, 5).then(({ results: expResults, vector }) => {
@@ -247,9 +256,9 @@ export class ContextInjectionService {
     }
   }
 
-  private async searchOkfMcp(query: string): Promise<ContextResult[]> {
+  private async searchOkfMcp(query: string): Promise<SourceSearch> {
     const results: ContextResult[] = [];
-    if (!qdrantUrl()) return results;
+    if (!qdrantUrl()) return { results };
 
     try {
       const embedRes = await fetchJsonWithTimeout<{ embedding: number[] }>(`${OLLAMA_URL}/api/embeddings`, {
@@ -257,8 +266,9 @@ export class ContextInjectionService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: 'nomic-embed-text:latest', prompt: query }),
       }, this.fetchTimeoutMs);
-      if (!embedRes.ok) return [];
+      if (!embedRes.ok) return { results, unavailable: httpSourceFailure(embedRes.status) };
       const vector = embedRes.json?.embedding;
+      if (!Array.isArray(vector) || vector.length === 0) return { results, unavailable: 'invalid_embedding' };
 
       const searchRes = await fetchJsonWithTimeout<{ result: any[] }>(`${qdrantUrl()}/collections/${OKF_COLLECTION}/points/search`, {
         method: 'POST',
@@ -266,8 +276,9 @@ export class ContextInjectionService {
         redirect: 'error',
         body: JSON.stringify({ vector, limit: 3, with_payload: true, score_threshold: MIN_SCORE }),
       }, this.fetchTimeoutMs);
-      if (!searchRes.ok) return [];
-      const hits = searchRes.json?.result || [];
+      if (!searchRes.ok) return { results, unavailable: httpSourceFailure(searchRes.status) };
+      const hits = searchRes.json?.result;
+      if (!Array.isArray(hits)) return { results, unavailable: 'invalid_response' };
 
       for (const h of hits) {
         results.push({
@@ -296,10 +307,10 @@ export class ContextInjectionService {
         }
       }
     } catch {
-      // OKF search failed, return empty
+      return { results: [], unavailable: 'request_or_body_failed' };
     }
 
-    return results;
+    return { results };
   }
 
   private readOkfConcept(conceptId: string): string | null {
@@ -324,25 +335,26 @@ export class ContextInjectionService {
     finally { if (fd !== undefined) fs.closeSync(fd); }
   }
 
-  private async searchDjimitKB(query: string): Promise<ContextResult[]> {
-    if (!djimitkbMcpUrl()) return [];
+  private async searchDjimitKB(query: string): Promise<SourceSearch> {
+    if (!djimitkbMcpUrl()) return { results: [] };
     try {
       const res = await fetchJsonWithTimeout<{ results: Array<{
         title: string; path: string; type: string; score: number;
         tags: string[]; date: string; excerpt: string; chunk_index: number;
-      }> }>(`${djimitkbMcpUrl()}/search?q=${encodeURIComponent(query)}&limit=3`, {}, this.fetchTimeoutMs);
-      if (!res.ok) return [];
+      }> }>(`${djimitkbMcpUrl()}/search?q=${encodeURIComponent(query)}&limit=3`, { redirect: 'error' }, this.fetchTimeoutMs);
+      if (!res.ok) return { results: [], unavailable: httpSourceFailure(res.status) };
+      if (!Array.isArray(res.json?.results)) return { results: [], unavailable: 'invalid_response' };
 
-      return (res.json?.results || []).map((r: any) => ({
+      return { results: res.json.results.map((r) => ({
         source: 'djimitkb_search' as const,
         title: r.title,
         type: r.type,
         score: r.score,
         excerpt: r.excerpt || '',
         trust_level: r.type === 'entity' ? 'approved' : r.type === 'report' ? 'validated' : 'agent_generated',
-      }));
+      })) };
     } catch {
-      return [];
+      return { results: [], unavailable: 'request_or_body_failed' };
     }
   }
 
