@@ -38,6 +38,7 @@ interface FakeQdrant {
  */
 function fakeQdrant(opts: { info: Record<string, unknown> | 404; dim: number; onInfo?: (q: FakeQdrant) => void }): FakeQdrant {
   const q: FakeQdrant = { calls: [], rows: 0, models: [], fetch: vi.fn() };
+  const points = new Map<string, unknown>();
   q.fetch.mockImplementation(async (url: string, init: any = {}) => {
     const method = init.method || 'GET';
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
@@ -51,7 +52,15 @@ function fakeQdrant(opts: { info: Record<string, unknown> | 404; dim: number; on
     if (!url.includes('/collections/')) return { ok: false, status: 503, json: async () => ({}) };
     if (method === 'DELETE') { q.rows = 0; return { ok: true, status: 200, json: async () => ({}) }; }
     if (url.endsWith('/points/search')) return { ok: true, status: 200, json: async () => ({ result: [] }) };
-    if (method === 'PUT' && url.endsWith('/points')) { q.rows++; return { ok: true, status: 200, json: async () => ({}) }; }
+    if (method === 'PUT' && /\/points(?:\?wait=true)?$/.test(url)) {
+      q.rows++;
+      for (const point of body?.points ?? []) points.set(String(point.id), point);
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    if (method === 'GET' && url.includes('/points/')) {
+      const point = points.get(url.split('/').at(-1)!);
+      return { ok: Boolean(point), status: point ? 200 : 404, json: async () => ({ result: point }) };
+    }
     if (method === 'PUT') return { ok: true, status: 200, json: async () => ({}) };
     // GET collection info
     if (opts.info === 404) return { ok: false, status: 404, json: async () => ({}) };
@@ -66,7 +75,7 @@ function fakeQdrant(opts: { info: Record<string, unknown> | 404; dim: number; on
 
 const deletes = (q: FakeQdrant) => q.calls.filter((c) => c.method === 'DELETE');
 const pointWrites = (q: FakeQdrant, collection: string) =>
-  q.calls.filter((c) => c.method === 'PUT' && c.url.endsWith(`/collections/${collection}/points`));
+  q.calls.filter((c) => c.method === 'PUT' && c.url.split('?')[0].endsWith(`/collections/${collection}/points`));
 const creates = (q: FakeQdrant, collection: string) =>
   q.calls.filter((c) => c.method === 'PUT' && c.url.endsWith(`/collections/${collection}`));
 const embedModels = (q: FakeQdrant) => q.calls.filter((c) => c.url.includes('/api/embed')).map((c) => c.body?.model);
@@ -205,7 +214,7 @@ describe('CODE-001/002: memory flywheel (second djimitflo_swarm writer)', () => 
 
   function promoted(svc: MemoryCandidateService) {
     const c = svc.create({ title: 'lesson', content: 'a promoted lesson', memory_type: 'operational_memory' });
-    svc.promote(c.id, { approved_by: 'test' });
+    svc.promote(c.id, { approved_by: 'test', sinks: ['qdrant'] });
     return c.id;
   }
 
@@ -248,7 +257,7 @@ describe('CODE-002: one embedding contract for djimitflo_swarm writers and reade
 
     const svc = new MemoryCandidateService(db);
     const c = svc.create({ title: `lesson ${Math.random()}`, content: 'a promoted lesson', memory_type: 'operational_memory' });
-    svc.promote(c.id, { approved_by: 'test' });
+    svc.promote(c.id, { approved_by: 'test', sinks: ['qdrant'] });
     q = fakeQdrant({ info: info(3, 1), dim: 3 });
     await svc.upsertToSwarmMemory(c.id);
     const flywheel = embedModels(q);

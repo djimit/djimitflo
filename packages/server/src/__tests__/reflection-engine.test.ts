@@ -26,9 +26,15 @@ function insertRunWithLeases(runId: string, leases: Array<{ cap: string; status:
   }
 }
 
+function certifyFixture(runId: string) {
+  const gates = ['maker_checker_separation', 'checker_verdict', 'tests_lint_typecheck'].map(name => ({ name, status: 'pass' }));
+  db.prepare('UPDATE loop_runs SET gates_json = ? WHERE id = ?').run(JSON.stringify(gates), runId);
+}
+
 describe('G65: Reflection Engine', () => {
   it('reflects on successful run', () => {
     insertRunWithLeases('run-1', [{ cap: 'ts-fix', status: 'completed' }]);
+    certifyFixture('run-1');
     const reflection = engine.reflectOnRun('run-1');
     expect(reflection.whatWorked.length).toBe(1);
     expect(reflection.whatFailed.length).toBe(0);
@@ -64,6 +70,7 @@ describe('G65: Reflection Engine', () => {
 
   it('all success generates positive lesson', () => {
     insertRunWithLeases('run-6', [{ cap: 'ts-fix', status: 'completed' }, { cap: 'lint-fix', status: 'completed' }]);
+    certifyFixture('run-6');
     const reflection = engine.reflectOnRun('run-6');
     expect(reflection.lessonsLearned.some(l => l.includes('succeeded'))).toBe(true);
   });

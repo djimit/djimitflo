@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
-import { displayEndpoint, resetServiceMapCache, serviceMap, serviceTargets } from '../services/service-map';
+import { integrationState, displayEndpoint, resetServiceMapCache, serviceMap, serviceTargets } from '../services/service-map';
 
 beforeEach(() => resetServiceMapCache());
 
@@ -196,4 +196,13 @@ describe('DF-07 integration state ladder', () => {
     expect(by['event bus']).toMatchObject({ state: 'DEGRADED', last_success_at: ago(3 * H), last_failure_at: ago(H), evidence_source: 'event_outbox' });
     expect(by['agent registry']).toMatchObject({ state: 'HEALTHY', last_success_at: ago(H), evidence_source: 'registry_agents' });
   });
+});
+
+
+it('does not treat a future timestamp or unbound evidence origin as business health', () => {
+  const now = Date.parse('2026-12-07T10:00:00Z');
+  const probe = { http: 200, error: null };
+  expect(integrationState(probe, { source: 'event_outbox', ok_at: '2027-12-07T10:00:00Z', fail_at: null }, now).state).toBe('CONNECTED');
+  expect(integrationState(probe, { source: null, ok_at: '2026-12-07T09:00:00Z', fail_at: null }, now).state).toBe('CONNECTED');
+  expect(integrationState(probe, { source: 'event_outbox', ok_at: '2026-12-07T09:00:00Z', fail_at: null }, now).state).toBe('HEALTHY');
 });

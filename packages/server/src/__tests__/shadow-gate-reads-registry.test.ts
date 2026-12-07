@@ -26,10 +26,6 @@ interface Entry { file: string; pattern: Pattern; count: number; kind: Kind; why
 
 const GATE_READS: Entry[] = [
   // ── gate_read: a 'shadow' label that decides (known 2026-10-29; all restrict, none widens — except requeue eligibility) ──
-  { file: 'services/expert-source-units-service.ts', pattern: 'judgmentMode', count: 7, kind: 'gate_read', judgment: 'discovery_relevance',
-    why: "FRONTIER_UNITS_REQUIRE_RELEVANCE=true: the discovery_relevance verdict (TYPESAFE_DISCOVERY_RELEVANCE_MODE=shadow in prod) decides unit creation and overrides the keyword gate; the rest park/skip/retry the same judgment",
-    anchors: ["process.env.FRONTIER_UNITS_REQUIRE_RELEVANCE === 'true' && judgmentMode(discoveryRelevance.id) !== 'off'",
-      "process.env.FRONTIER_UNITS_REQUIRE_RELEVANCE === 'true' && !this.knownRefs().has(ref)) this.overrideUnit(d, verdict.id)"] },
   { file: 'services/loop-auto-merge.ts', pattern: 'assertionStrengthVerdict', count: 1, kind: 'gate_read',
     why: 'earned auto-merge merges only on an assertion-strength pass; the check runs with WEAK_ASSERTION_CHECK_MODE=shadow in prod (verdict in shadow_status)',
     anchors: ["if (strength !== 'pass') { record('ineligible', `assertion_strength_${strength ?? 'missing'}`); continue; }"] },
@@ -46,6 +42,8 @@ const GATE_READS: Entry[] = [
   { file: 'services/kb-corpus.ts', pattern: 'modeCheck', count: 1, kind: 'enforce_only', why: 'kb_passage_relevance drops passages only on an enforce record' },
   { file: 'services/memory-template-dedup.ts', pattern: 'modeCheck', count: 1, kind: 'enforce_only', why: "template dedup skips only under enforce ('would_skip' otherwise)" },
   // ── measurement: the mode only switches the judgment (a measurement) on or off ──
+  { file: 'services/expert-source-units-service.ts', pattern: 'judgmentMode', count: 7, kind: 'measurement',
+    why: 'discovery shadow measurements can annotate but do not admit units or individual sources' },
   { file: 'services/local-shadow-queue.ts', pattern: 'judgmentMode', count: 2, kind: 'measurement', why: 'local shadow jobs are skipped when their judgment is off' },
   { file: 'services/self-improvement-service.ts', pattern: 'judgmentMode', count: 1, kind: 'measurement', why: 'reflection_triage fire-and-forget (its consumer, needs-grounding triage, reads rows, see value-allocator GATE_READ_JUDGMENTS)' },
   { file: 'services/loop-worker-executor-service.ts', pattern: 'judgmentMode', count: 1, kind: 'measurement', why: 'checker second opinion recorded, never a verdict' },
@@ -101,7 +99,8 @@ describe('GATE_READS: every shadow/enforce judgment coupling that guards control
 
   it('the known 2026-10-29 couplings are registered as gate_read', () => {
     const gateReads = GATE_READS.filter((e) => e.kind === 'gate_read').map((e) => e.file);
-    expect(gateReads).toEqual(expect.arrayContaining(['services/expert-source-units-service.ts', 'services/loop-auto-merge.ts']));
+    expect(gateReads).toContain('services/loop-auto-merge.ts');
+    expect(gateReads).not.toContain('services/expert-source-units-service.ts');
   });
 
   it('a judgment-level gate_read is also counted by the value-allocator runtime registry (GATE_READ_JUDGMENTS)', () => {

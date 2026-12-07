@@ -205,10 +205,10 @@ export function createGovernanceRoutes(db: Database, auth?: AuthMiddleware, wsSe
     } catch (error) { next(mapMemoryCandidateError(error)); }
   });
 
-  router.post('/memory/candidates/:id/promote', requirePermission('approve:task'), (req, res, next) => {
+  router.post('/memory/candidates/:id/promote', requirePermission('approve:task'), async (req, res, next) => {
     try {
       const approvedBy = req.user?.sub || req.user?.email;
-      const out = memoryCandidates.promote(param(req, 'id'), {
+      let out = memoryCandidates.promote(param(req, 'id'), {
         sinks: req.body?.sinks,
         human_approved: req.body?.human_approved === true && Boolean(approvedBy),
         approved_by: req.body?.human_approved === true ? approvedBy : undefined,
@@ -216,6 +216,12 @@ export function createGovernanceRoutes(db: Database, auth?: AuthMiddleware, wsSe
         // P0-9: the human gate is satisfied only by the authenticated user id, never by a body or machine string
         approver_user_id: req.body?.human_approved === true ? req.user?.sub : undefined,
       });
+      if (out.sinks.some(sink => sink.sink === 'qdrant' && sink.status !== 'pass') &&
+          (!Array.isArray(req.body?.sinks) || req.body.sinks.includes('qdrant'))) {
+        await memoryCandidates.upsertToSwarmMemory(out.candidate.id);
+        const candidate = memoryCandidates.get(out.candidate.id);
+        out = { candidate, sinks: candidate.metadata.promoted_sinks as Array<Record<string, unknown>> };
+      }
       audit.record({ event_type: AuditEventType.POLICY_UPDATED, action: 'memory_candidate_promoted', resource_type: 'memory_candidate', resource_id: param(req, 'id'),
         user_id: approvedBy, risk_level: RiskLevel.MEDIUM, metadata: { human_approved: req.body?.human_approved === true, sinks: req.body?.sinks ?? null } });
       res.json(out);

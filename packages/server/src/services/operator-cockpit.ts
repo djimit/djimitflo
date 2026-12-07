@@ -87,8 +87,8 @@ export interface CockpitSnapshot {
    *  scope: 'gym' for loop-maker:gym:* (benchmark makers), 'production' for makers on real goals — never mixed in one table. */
   genomes: Array<{ genome: string; skill_id: string; scope: 'gym' | 'production'; outcomes: number; wins: number; win_pct: number }>;
   remote_workers: Array<{ host: string; claims_24h: number; last_claim: string | null; interrupted_24h: number }>;
-  maker_usage_7d: Array<{ role: string; runtime: string; model: string | null; leases: number; tokens: number }>;
-  judgments_7d: Array<{ judgment: string; calls: number; errors: number; input_tokens: number }>;
+  maker_usage_7d: Array<{ role: string; runtime: string; model: string | null; leases: number; tokens: number | null; measured_leases: number }>;
+  judgments_7d: Array<{ judgment: string; calls: number; errors: number; input_tokens: number | null; measured_calls: number }>;
   deploys: Array<{ at: string; event: string; sha: string; detail: string }>;
   /** 'Restore Evolutionary Health': lineage funnel, 4-way regression split, survival-adjusted NEV (shadow, read-only) */
   evolution: ReturnType<typeof evolutionLineage> | null;
@@ -109,6 +109,16 @@ export function operatorCockpit(db: Database, now = Date.now(), env: NodeJS.Proc
     try { const r = db.prepare(sql).get(...args) as Record<string, unknown> | undefined; const v = r ? Object.values(r)[0] : null; return v === null || v === undefined ? null : Number(v); } catch (e) { fail(section, e); return null; }
   };
   const all = <T>(sql: string, ...args: unknown[]): T[] | null => { try { return db.prepare(sql).all(...args) as T[]; } catch (e) { fail(section, e); return null; } };
+  const tokens = (alias = '') => {
+    const meta = `${alias}metadata`;
+    const field = `json_extract(CASE WHEN json_valid(${meta}) THEN ${meta} ELSE '{}' END, '$.runtime_usage.total_tokens')`;
+    return `CASE WHEN typeof(${field}) = 'integer' AND ${field} >= 0 THEN ${field} END`;
+  };
+  const directScope = `FROM self_improvements s JOIN goals g ON g.improvement_id = s.id JOIN loop_runs r ON r.goal_id = g.id
+      LEFT JOIN worker_leases l ON l.loop_run_id = r.id AND l.role IN ('maker', 'checker', 'security_checker')
+      WHERE s.status = 'verified' AND s.updated_at >= ?`;
+  const spendScope = `FROM worker_leases WHERE role IN ('maker', 'checker', 'security_checker') AND created_at >= ?
+      AND ${realRunIdSql('worker_leases.loop_run_id')}`;
   const scorecard = {
     verified_7d: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'verified' AND updated_at >= ?", d7),
     regressed_7d: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'regressed' AND updated_at >= ?", d7),
@@ -127,19 +137,19 @@ export function operatorCockpit(db: Database, now = Date.now(), env: NodeJS.Proc
     // tokens_per_verified_change_7d is the same number under its old name (kept for older clients).
     // direct_tokens_per_verified_change_7d: tokens of the leases of the verified proposals' own runs over the same verified count.
     spend_per_verified_change_7d: null as number | null,
-    direct_tokens_per_verified_change_7d: one(`SELECT ROUND(COALESCE(SUM(json_extract(l.metadata, '$.runtime_usage.total_tokens')), 0) * 1.0 / NULLIF(COUNT(DISTINCT s.id), 0))
-      FROM self_improvements s JOIN goals g ON g.improvement_id = s.id JOIN loop_runs r ON r.goal_id = g.id
-      LEFT JOIN worker_leases l ON l.loop_run_id = r.id AND l.role IN ('maker', 'checker', 'security_checker')
-      WHERE s.status = 'verified' AND s.updated_at >= ?`, d7),
+    direct_tokens_per_verified_change_7d: one(`SELECT ROUND(SUM(${tokens('l.')}) * 1.0 / NULLIF(COUNT(DISTINCT s.id), 0)) ${directScope}`, d7),
+    direct_token_measurements_7d: one(`SELECT COUNT(${tokens('l.')}) ${directScope}`, d7),
+    direct_token_measurements_expected_7d: one(`SELECT COUNT(l.id) ${directScope}`, d7),
     reflection_inflow_24h: one("SELECT COUNT(*) FROM self_improvements WHERE source = 'reflection' AND created_at >= ?", d1),
     needs_grounding_stock: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'needs_grounding'"),
     needs_more_evidence_stock: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'needs_more_evidence'"),
     memory_reads_7d: one('SELECT COUNT(*) FROM memory_access_log WHERE accessed_at >= ?', d7),
     // was 'tokens per outcome' = AVG over every skill outcome incl. zero-token gym outcomes (prod 08-10: 64 576, ~37× too low).
     // Now: everything the maker + reviewer leases spent in the window over the proposals verified in it (prod ≈ 62.8 M / 26).
-    tokens_per_verified_change_7d: one(`SELECT ROUND(COALESCE(SUM(json_extract(metadata, '$.runtime_usage.total_tokens')), 0) * 1.0
-        / NULLIF((SELECT COUNT(*) FROM self_improvements WHERE status = 'verified' AND updated_at >= ?), 0))
-      FROM worker_leases WHERE role IN ('maker', 'checker', 'security_checker') AND created_at >= ? AND ${realRunIdSql('worker_leases.loop_run_id')}`, d7, d7),
+    tokens_per_verified_change_7d: one(`SELECT ROUND(SUM(${tokens()}) * 1.0
+        / NULLIF((SELECT COUNT(*) FROM self_improvements WHERE status = 'verified' AND updated_at >= ?), 0)) ${spendScope}`, d7, d7),
+    token_measurements_7d: one(`SELECT COUNT(${tokens()}) ${spendScope}`, d7),
+    token_measurements_expected_7d: one(`SELECT COUNT(*) ${spendScope}`, d7),
   };
   scorecard.spend_per_verified_change_7d = scorecard.tokens_per_verified_change_7d;
   const v = scorecard.verified_7d;
@@ -200,11 +210,11 @@ export function operatorCockpit(db: Database, now = Date.now(), env: NodeJS.Proc
     `SELECT json_extract(metadata, '$.gym.remote_host') AS host, SUM(created_at >= ?) AS claims_24h, MAX(created_at) AS last_claim,
        SUM(created_at >= ? AND status = 'interrupted') AS interrupted_24h FROM loop_runs WHERE json_extract(metadata, '$.gym.remote_host') IS NOT NULL GROUP BY host`, d1, d1) ?? [];
   section = 'usage';
-  const maker_usage_7d = all<{ role: string; runtime: string; model: string | null; leases: number; tokens: number }>(
-    `SELECT role, runtime, json_extract(metadata, '$.model') AS model, COUNT(*) AS leases, COALESCE(SUM(json_extract(metadata, '$.runtime_usage.total_tokens')), 0) AS tokens
+  const maker_usage_7d = all<{ role: string; runtime: string; model: string | null; leases: number; tokens: number | null; measured_leases: number }>(
+    `SELECT role, runtime, json_extract(metadata, '$.model') AS model, COUNT(*) AS leases, SUM(${tokens()}) AS tokens, COUNT(${tokens()}) AS measured_leases
        FROM worker_leases WHERE created_at >= ? AND runtime != 'manual' AND ${realRunIdSql('worker_leases.loop_run_id')} GROUP BY role, runtime, model ORDER BY tokens DESC`, d7) ?? []; // U3: by run — an LLM review checker is not 'manual'
-  const judgments_7d = all<{ judgment: string; calls: number; errors: number; input_tokens: number }>(
-    `SELECT judgment, COUNT(*) AS calls, SUM(decision = 'error') AS errors, COALESCE(SUM(input_tokens), 0) AS input_tokens FROM judgments WHERE created_at >= ? GROUP BY judgment ORDER BY calls DESC`, d7) ?? [];
+  const judgments_7d = all<{ judgment: string; calls: number; errors: number; input_tokens: number | null; measured_calls: number }>(
+    `SELECT judgment, COUNT(*) AS calls, SUM(decision = 'error') AS errors, SUM(input_tokens) AS input_tokens, COUNT(input_tokens) AS measured_calls FROM judgments WHERE created_at >= ? GROUP BY judgment ORDER BY calls DESC`, d7) ?? [];
   const d30 = new Date(now - 30 * 86_400_000).toISOString();
   // prod 08-10: the 'real makers' table was mostly gym makers (loop-maker:gym:*); each scope now gets its own top 20
   section = 'genomes';

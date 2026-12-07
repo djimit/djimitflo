@@ -336,7 +336,7 @@ export function UsagePage() {
       api.getUsageTokens({ group_by: 'day' }).catch(() => null),
     ]).then(([accounts, tokens]) => {
       setData(accounts);
-      if (tokens && tokens.total_tokens > 0) setLegacy({ total_tokens: tokens.total_tokens, total_cost: tokens.total_cost || 0, daily_usage: tokens.breakdown || [] });
+      if (typeof tokens?.total_tokens === 'number' && tokens.total_tokens > 0) setLegacy({ total_tokens: tokens.total_tokens, total_cost: tokens.total_cost || 0, daily_usage: tokens.breakdown || [] });
     }).catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
   }, []);

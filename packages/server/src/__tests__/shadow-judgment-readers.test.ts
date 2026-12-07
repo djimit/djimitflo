@@ -22,8 +22,8 @@ const READERS: Record<string, Reader> = {
   // ── gate_read: a shadow-labelled row decides something (operator: see the PR's list before any shadow → enforce change) ──
   'services/loop-daemon.ts': { policy: 'gate_read', judgments: ['auto_approve_shadow'], flags: ['LOOP_AUTO_APPROVE_TEST_GAP'],
     why: "J5: rule-v1's 'yes' (recorded mode='shadow') auto-approves a test-gap maker (autonomy:test-gap-rule-v1) — operator-approved autonomy" },
-  'services/expert-source-units-service.ts': { policy: 'gate_read', judgments: ['discovery_relevance'], flags: ['FRONTIER_UNITS_REQUIRE_RELEVANCE', 'ARENA_GATE_ENABLED'],
-    why: 'a jev discovery_relevance verdict (shadow) creates an expert unit (promotion); fleetSourceGate skips a source' },
+  'services/expert-source-units-service.ts': { policy: 'measurement',
+    why: 'discovery relevance verdicts are recorded and deduplicated but never admit an expert unit or decide source scope' },
   'services/knowledge-overview.ts': { policy: 'gate_read', judgments: ['discovery_relevance'], flags: ['ARENA_GATE_ENABLED'],
     why: 'sources[] feeds committee-swarm fleetSourceGate (a source with 0 relevant stops being ingested); the rest is display' },
   'services/committee-swarm.ts': { policy: 'gate_read', judgments: ['forecast:resident:*', 'discovery_relevance'], flags: ['ARENA_GATE_ENABLED', 'COMMITTEE_SWARM_ENABLED'],
@@ -160,8 +160,9 @@ describe('judgments readers: every file that reads judgments declares its mode p
   });
 
   it('the re-20261105 E8 acting-on-shadow couplings are declared gate_read', () => {
-    for (const f of ['services/loop-daemon.ts', 'services/expert-source-units-service.ts', 'services/knowledge-overview.ts', 'services/committee-swarm.ts',
+    for (const f of ['services/loop-daemon.ts', 'services/knowledge-overview.ts', 'services/committee-swarm.ts',
       'services/interest-feedback.ts', 'services/dream-evolution.ts']) expect(READERS[f]?.policy, f).toBe('gate_read');
+    expect(READERS['services/expert-source-units-service.ts'].policy).toBe('measurement');
     expect(Object.keys(GATE_READ_JUDGMENTS)).toEqual(expect.arrayContaining(['auto_approve_shadow', 'discovery_relevance', 'forecast:resident:*']));
   });
 });

@@ -682,8 +682,8 @@ export type OperatorCockpit = {
   remote_workers: Array<{ host: string; claims_24h: number; last_claim: string | null; interrupted_24h: number }>;
   /** UX-2: maker outcomes per strategy genome and maker skill (30 d); scope separates gym makers from production makers. */
   genomes?: Array<{ genome: string; skill_id: string; scope?: 'gym' | 'production'; outcomes: number; wins: number; win_pct: number }>;
-  maker_usage_7d: Array<{ role: string; runtime: string; model: string | null; leases: number; tokens: number }>;
-  judgments_7d: Array<{ judgment: string; calls: number; errors: number; input_tokens: number }>;
+  maker_usage_7d: Array<{ role: string; runtime: string; model: string | null; leases: number; tokens: number | null; measured_leases: number }>;
+  judgments_7d: Array<{ judgment: string; calls: number; errors: number; input_tokens: number | null; measured_calls: number }>;
   deploys: Array<{ at: string; event: string; sha: string; detail: string }>;
   evolution?: EvolutionLineage | null;
   /** Workstream B: capability chain per watched capability (server: services/capability-chain.ts) */
@@ -2481,8 +2481,11 @@ class ApiClient {
   }
 
   async getUsageTokens(params?: { group_by?: 'hour' | 'day'; days?: number }): Promise<{
-    total_tokens: number;
+    total_tokens: number | null;
     total_cost: number;
+    measured_rows: number;
+    total_rows: number;
+    conflicting_rows: number;
     breakdown: UsageBreakdown[];
   }> {
     const query = new URLSearchParams();

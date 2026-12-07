@@ -553,7 +553,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `PROPOSAL_DEDUPE_THRESHOLD` | no | no | `services/proposal-dedupe.ts` |
 | `PROPOSAL_GROUNDING_REQUIRED` | yes | yes | `services/proposal-grounding.ts` |
 | `PYTHONPATH` | no | no | `execution/executors/deep-agent-executor.ts` |
-| `QDRANT_API_KEY` | no | no | `services/context-injection-service.ts`, `services/explainer-knowledge-service.ts` +3 |
+| `QDRANT_API_KEY` | no | no | `services/context-injection-service.ts`, `services/experience-retrieval-service.ts` +4 |
 | `QDRANT_API_KEY_ENV` | no | no | `services/explainer-knowledge-service.ts` |
 | `QDRANT_URL` | no | no | `routes/health.ts`, `services/context-injection-service.ts` +5 |
 | `QDRANT_WRITE_API_KEY` | no | no | `services/memory-sync-service.ts`, `services/reasoning-bank-service.ts` |
