@@ -3,6 +3,7 @@ import express from 'express';
 import request from 'supertest';
 import { createTestDb } from './helpers/test-db';
 import { schema } from '../database/schema';
+import { runMigrations } from '../database/migrate';
 import { EvidenceService } from '../services/evidence-service';
 import { ExportService } from '../services/export-service';
 import { ApprovalService } from '../services/approval-service';
@@ -21,7 +22,7 @@ function app() {
   return instance;
 }
 beforeEach(() => {
-  db = createTestDb(); db.exec(schema); service = new EvidenceService(db);
+  db = createTestDb(); db.exec(schema); runMigrations(db); service = new EvidenceService(db);
   db.prepare("INSERT INTO users (id,email,password_hash,role) VALUES ('fixture-admin','fixture@example.test','fixture','admin')").run();
   db.prepare("INSERT INTO tasks (id,title,description,status,priority,risk_level,execution_mode,metadata) VALUES ('fixture','Fixture task','No provider execution','awaiting_approval','medium','medium','review_only',?)").run(JSON.stringify({ executorKind: 'codex' }));
 });

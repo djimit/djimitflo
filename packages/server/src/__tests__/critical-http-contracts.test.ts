@@ -152,7 +152,23 @@ describe('critical HTTP contracts', () => {
     expect((await request('/exports/audit', { method: 'POST', body: '{}' })).status).toBe(200);
     expect((await request('/exports/repository/missing', { method: 'POST', body: '{}' })).status).toBe(404);
     expect((await request('/exports/report/summary', { method: 'POST', body: '{}' })).status).toBe(200);
-    expect((await request('/exports/training')).status).toBe(200);
+    db.prepare(`INSERT INTO users (id,email,password_hash,role,organization_id)
+      VALUES ('other-training-owner','other@example.test','unused-test-hash','maker','other-tenant')`).run();
+    const addTask = db.prepare(`INSERT INTO tasks
+      (id,title,description,status,priority,risk_level,execution_mode,tags,metadata,created_by,owner_user_id)
+      VALUES (?,'test title','prompt must not be exported','completed','low','low','local','[]','{}',?,?)`);
+    addTask.run('training-local', 'system', null);
+    addTask.run('training-other', 'other-training-owner', 'other-training-owner');
+    const training = await request('/exports/training');
+    expect(training.status).toBe(200);
+    const trainingText = await training.text();
+    expect(trainingText).not.toContain('prompt must not be exported');
+    expect(trainingText).not.toContain('test title');
+    const rows = trainingText.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ task_id: 'training-local', machine_id: null, output_excerpt: null, outcome: 'completed_unverified' }),
+    ]));
+    expect(rows.map(row => row.task_id)).not.toContain('training-other');
     const stream = await request('/exports/stream/audit');
     expect(stream.status).toBe(200);
     expect(stream.headers.get('content-type')).toContain('application/x-ndjson');
