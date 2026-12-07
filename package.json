@@ -65,7 +65,7 @@
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "vite": "^8.3.8",
-    "ws": "^8.22.1"
+    "ws": "^8.23.0"
   },
   "overrides": {
     "esbuild": "^0.28.1",
