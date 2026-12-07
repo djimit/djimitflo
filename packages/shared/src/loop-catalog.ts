@@ -52,3 +52,13 @@ export function isCanonicalLoopName(value: string): value is LoopName {
 export function canonicalWorkerRole(value: string): string {
   return value.trim().toLowerCase().replace(/_/g, '-');
 }
+
+
+// Lifecycle values exposed by operator and MCP filters, including terminal states.
+export const LOOP_RUN_LIFECYCLE_STATUSES = [
+  'created', 'planning', 'running', 'verifying', 'ready_for_human_merge',
+  'blocked', 'completed', 'failed', 'escalated', 'cancelled', 'interrupted',
+] as const;
+export const GOAL_LIFECYCLE_STATUSES = [
+  'created', 'decomposed', 'running', 'blocked', 'completed', 'failed', 'cancelled',
+] as const;

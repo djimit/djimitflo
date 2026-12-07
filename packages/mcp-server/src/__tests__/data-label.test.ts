@@ -49,7 +49,7 @@ describe('every db-backed tool response carries the label', () => {
     const db = new Database(':memory:');
     db.exec(`CREATE TABLE loop_runs (id TEXT PRIMARY KEY, loop_name TEXT, mode TEXT, status TEXT, gates_json TEXT, next_actions_json TEXT, created_at TEXT NOT NULL, updated_at TEXT, completed_at TEXT);
       CREATE TABLE worker_leases (id TEXT, loop_run_id TEXT, role TEXT, status TEXT, runtime TEXT, created_at TEXT);
-      CREATE TABLE loop_events (loop_run_id TEXT, event_type TEXT, severity TEXT, message TEXT, created_at TEXT);
+      CREATE TABLE loop_events (loop_run_id TEXT, event_type TEXT, level TEXT, message TEXT, created_at TEXT);
       INSERT INTO loop_runs VALUES ('r1', 'doc-drift-and-small-fix-loop', 'closed', 'completed', '[]', '[]', '2026-07-14T09:00:00Z', '2026-07-14T09:00:00Z', NULL);`);
     const server = new McpServer({ name: 'test', version: '0.0.0' });
     registerTools(server, handleOf(db, '/tmp/snapshot.sqlite'));

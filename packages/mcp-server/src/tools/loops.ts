@@ -6,7 +6,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { DbHandle } from '../db.js';
-import { LOOP_CATALOG, isCanonicalLoopName } from '@djimitflo/shared';
+import { LOOP_CATALOG, LOOP_RUN_LIFECYCLE_STATUSES, isCanonicalLoopName } from '@djimitflo/shared';
 
 export function registerLoopTools(server: McpServer, dbHandle: DbHandle) {
   const { db } = dbHandle;
@@ -17,7 +17,7 @@ export function registerLoopTools(server: McpServer, dbHandle: DbHandle) {
       description: 'List recent loop runs with their status, loop name, and creation time',
       inputSchema: {
         limit: z.number().int().min(1).max(100).default(20).optional(),
-        status: z.enum(['created', 'running', 'verifying', 'blocked', 'completed', 'escalated', 'failed']).optional(),
+        status: z.enum(LOOP_RUN_LIFECYCLE_STATUSES).optional(),
       },
     },
     async ({ limit = 20, status }) => {
@@ -54,7 +54,7 @@ export function registerLoopTools(server: McpServer, dbHandle: DbHandle) {
       }
 
       const leases = db.prepare('SELECT id, role, status, runtime, created_at FROM worker_leases WHERE loop_run_id = ? ORDER BY created_at DESC LIMIT 20').all(runId);
-      const events = db.prepare('SELECT event_type, severity, message, created_at FROM loop_events WHERE loop_run_id = ? ORDER BY created_at DESC LIMIT 10').all(runId);
+      const events = db.prepare('SELECT event_type, level AS severity, message, created_at FROM loop_events WHERE loop_run_id = ? ORDER BY created_at DESC LIMIT 10').all(runId);
 
       const gatesJson = (run.gates_json as string) || '[]';
       const nextActionsJson = (run.next_actions_json as string) || '[]';
