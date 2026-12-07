@@ -30,6 +30,11 @@ function makeUser(role: UserRole, userId: string) {
 function seedTask(db: Database.Database, overrides: Record<string, unknown> = {}) {
   const id = overrides.id as string || crypto.randomUUID();
   const now = new Date().toISOString();
+  for (const id of new Set([overrides.owner_user_id, overrides.created_by])) {
+    if (typeof id !== 'string' || id === 'system') continue;
+    db.prepare(`INSERT OR IGNORE INTO users (id, email, password_hash, role)
+      VALUES (?, ?, 'fixture', 'viewer')`).run(id, `${id}@example.test`);
+  }
   db.prepare(`
     INSERT INTO tasks (id, title, description, status, priority, risk_level, execution_mode, created_by, owner_user_id, tags, metadata, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

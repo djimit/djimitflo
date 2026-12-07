@@ -6,6 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { databaseProvenance, requireLiveMode, type DbHandle } from '../db.js';
 import { requireMcpPermission } from '../auth-context.js';
+import { api } from './platform.js';
 
 type OpenApiToolRow = {
   id: string;
@@ -725,29 +726,26 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
   server.registerTool(
     'djimitflo_get_evidence_chain',
     {
-      description: 'Return task, execution evidence, events, approvals, and graph edges for one task',
+      description: 'Read an authorized task evidence chain from the current Djimitflo API',
       inputSchema: {
-        taskId: z.string().describe('Task ID to inspect'),
+        taskId: z.string().min(1).max(128).describe('Task ID to inspect'),
       },
     },
     async ({ taskId }) => {
-      const task = one(dbHandle, 'SELECT * FROM tasks WHERE id = ?', taskId);
-      if (!task) {
-        return { content: [{ type: 'text' as const, text: `Task not found: ${taskId}` }], isError: true };
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(taskId)) {
+        return { content: [{ type: 'text' as const, text: 'Task evidence unavailable' }], isError: true };
       }
-      return text({
-        task,
-        evidence: rows(dbHandle, 'SELECT * FROM execution_evidence WHERE task_id = ? ORDER BY created_at DESC', taskId),
-        events: rows(dbHandle, 'SELECT * FROM execution_events WHERE task_id = ? ORDER BY created_at DESC LIMIT 50', taskId),
-        approvals: rows(dbHandle, 'SELECT * FROM approvals WHERE task_id = ? ORDER BY created_at DESC', taskId),
-        graph_edges: rows(dbHandle, `
-          SELECT * FROM swarm_evidence_edges
-          WHERE from_ref LIKE ? OR to_ref LIKE ?
-          ORDER BY created_at DESC
-          LIMIT 50
-        `, `%${taskId}%`, `%${taskId}%`),
-      });
-    }
+      try {
+        const response = await api(`/evidence/chain/${encodeURIComponent(taskId)}`, {
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        });
+        return text(await response.json());
+      } catch {
+        // Do not leak existence, response bodies, or local snapshot data.
+        return { content: [{ type: 'text' as const, text: 'Task evidence unavailable' }], isError: true };
+      }
+    },
   );
 
   server.registerTool(

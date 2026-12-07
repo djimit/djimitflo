@@ -38,7 +38,7 @@ describe('MCP write tools require the permission of their HTTP route twin', () =
     db.exec(fullSchema); // explainer tables; the mcp_* tables above win (IF NOT EXISTS)
     server = new McpServer({ name: 'perm-test', version: '0' });
     registerGovernanceTools(server, { db, mode: 'live', close: () => db.close() });
-    registerExplainerTools(server, db);
+    registerExplainerTools(server, { db, mode: 'snapshot', close: () => db.close() });
   });
 
   afterEach(() => db.close());
@@ -64,6 +64,18 @@ describe('MCP write tools require the permission of their HTTP route twin', () =
     expect(JSON.parse(preview.content[0].text)).toMatchObject({ apply: false });
     const applied = await asRole(UserRole.ADMIN, () => tools.djimitflo_sync_mcp_catalog.handler({ apply: true }));
     expect(JSON.parse(applied.content[0].text)).toMatchObject({ apply: true });
+  });
+
+  it('refuses snapshot explainer mutations even for an authenticated admin', async () => {
+    const tools = handlers(server);
+    const created = await asRole(UserRole.ADMIN, () => tools.explainer_create_task.handler({ title: 'fixture' }));
+    expect(created.isError).toBe(true);
+    expect(created.content[0].text).toContain('DJIMITFLO_LIVE_DATA_REQUIRED');
+    const queued = await asRole(UserRole.ADMIN, () => tools.explainer_run_task.handler({ id: 'fixture' }));
+    expect(queued.isError).toBe(true);
+    expect(queued.content[0].text).toContain('DJIMITFLO_LIVE_DATA_REQUIRED');
+    expect(db.prepare('SELECT COUNT(*) AS c FROM explainer_tasks').get()).toEqual({ c: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS c FROM explainer_jobs').get()).toEqual({ c: 0 });
   });
 
   it('refuses explainer task creation and runs without write:governance and writes nothing', async () => {

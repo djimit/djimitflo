@@ -91,7 +91,7 @@ export function registerTools(server: McpServer, db: DbHandle): void {
   registerOpenMythosTools(dbServer, db);
   registerGovernanceTools(dbServer, db);
   registerNotebookTools(server);
-  registerExplainerTools(dbServer, db.db);
+  registerExplainerTools(dbServer, db);
   registerAuthorityTools(dbServer, db);
   registerPlatformTools(dbServer, db);
   registerDjimitSecTools(dbServer, db);
