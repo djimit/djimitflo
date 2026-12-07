@@ -8,7 +8,7 @@ Owner: Djimitflo operator for promotion and independent reviewers for labels and
 - Keep fixed-commit lexical and TypeScript declaration discovery in local experiments. The five development queries span two files. The parser sees only lexical candidates. Identity, completeness and utility outside that scope remain unmeasured.
 - Keep local embedding availability distinct from retrieval quality. The twelve loopback responses used one public string. GPU assignment, total cost, benefit to DjimitSec and retained task improvement remain open.
 - Reject Jev governance and external submission of internal source. Reuse existing ranking, receipt and label services. Defer another MCP server, shared cache or persistent code index until measured need.
-- The [assessment](../research/context-intelligence/ASSESSMENT.md), [pinned candidate matrix](../research/context-intelligence/candidates.json) and [registered protocol](../research/context-intelligence/PROTOCOL.md) contain the upstream analysis, observations, acceptance thresholds, recovery instructions and candidate decisions.
+- The [assessment](../../docs/research/context-intelligence/ASSESSMENT.md), [pinned candidate matrix](../../docs/research/context-intelligence/candidates.json) and [registered protocol](../../docs/research/context-intelligence/PROTOCOL.md) contain the upstream analysis, observations, acceptance thresholds, recovery instructions and candidate decisions.
 
 ## Work and acceptance
 
@@ -27,7 +27,7 @@ The intake snapshot records what was attached at creation. A later edit to a tas
 
 ## Production evidence by producer
 
-HTTP intake stores task metadata. Ordinary loop makers also have separate lease assignment receipts. Their file hash can exist with an empty set of contextual blocks. Proof-run retrieval has its own lease field. Count each separately. The [coverage query](../research/context-intelligence/producer-coverage.sql) groups distinct tasks by lease role and reports engine admissions. Use the existing executionReceipt verdict for independent verification. Repeated context or a completed task supplies no causal credit.
+HTTP intake stores task metadata. Ordinary loop makers also have separate lease assignment receipts. Their file hash can exist with an empty set of contextual blocks. Proof-run retrieval has its own lease field. Count each separately. The [coverage query](../../docs/research/context-intelligence/producer-coverage.sql) groups distinct tasks by lease role and reports engine admissions. Use the existing executionReceipt verdict for independent verification. Repeated context or a completed task supplies no causal credit.
 
 ## Reproduction
 
