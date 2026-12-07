@@ -1263,8 +1263,14 @@ export class LoopService {
         evidenceReadSet = captureReadSet(wt, changed);
       } catch { /* freshness is evidence, never a reason to fail the checks */ }
     }
+    let worktreeHead: string | null = null;
+    if (!failed && makerLease.worktree_path) {
+      try { worktreeHead = this.git(makerLease.worktree_path, ['rev-parse', '--verify', 'HEAD^{commit}']); }
+      catch { /* Missing provenance cannot prove completion. */ }
+    }
     // prod 2026-10-01..07: 21 doc-drift makers failed here with no reason ('unspecified: caller supplied no reason')
     this.updateWorkerLeaseStatus(makerLease.id, failed ? 'failed' : 'completed', {
+      worktree_head: worktreeHead,
       deterministic_checks: checks,
       required_deterministic_checks: scripts,
       checks_completed_at: new Date().toISOString(),

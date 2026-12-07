@@ -10,7 +10,7 @@ import { planLoaded } from './project-room';
 import { FORECAST_REQUEST, makerForecastMode, parseForecast } from './maker-forecast';
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { skillAssignment } from './executable-skills';
 import { ExecutionEngine } from '../execution/execution-engine';
 import { createError } from '../middleware/error-handler';
@@ -412,9 +412,15 @@ export class LoopWorkerExecutorService {
     const leaseFinding = run.findings.find((candidate) => candidate.id === makerLease.finding_id);
     const textRisk = this.loopService.highRiskReason(run, leaseFinding) ?? (this.loopService.isHighRiskRun(run) ? 'run_findings_text' : null);
     const changedFilesRisk = this.loopService.changedFilesRiskReason(changedFiles);
+    let worktreeHead: string | null = null;
+    if (completionStatus === 'completed' && makerLease.worktree_path) {
+      try { worktreeHead = this.loopService.git(makerLease.worktree_path, ['rev-parse', '--verify', 'HEAD^{commit}']); }
+      catch { /* Missing provenance is insufficient for verification, but does not erase the attempt. */ }
+    }
     const metadataPatch: Record<string, unknown> = {
       risk_inputs: { text_risk_reason: textRisk, changed_files_risk_reason: changedFilesRisk, effective_risk: textRisk || changedFilesRisk ? 'high' : 'low' },
       completed_at: new Date().toISOString(), stdout_path: stdoutPath, stderr_path: stderrPath,
+      worktree_head: worktreeHead,
       diff_lines: diffLines, diff_max_lines: diffMaxLines, changed_files: changedFiles, exit_status: exitStatus, timed_out: timedOut,
       runtime_adapter: makerLease.runtime, runtime_contract: runtimeContract, runtime_pid: result.runtimePid,
       runtime_signal: result.signal, runtime_timed_out: result.timedOut, runtime_timed_out_at: result.timedOutAt,
@@ -622,6 +628,7 @@ export class LoopWorkerExecutorService {
     this.loopService.updateWorkerLeaseStatus(checker.id, exitStatus === 0 && !timedOut ? 'completed' : 'failed', {
       verdict, notes: this.loopService.extractCheckerNotes(result.stdout || '') || `Checker runtime ${exitStatus === 0 && !timedOut ? 'completed' : 'failed'}.`,
       maker_lease_id: maker.id, completed_at: new Date().toISOString(), stdout_path: stdoutPath, stderr_path: stderrPath,
+      stdout_sha256: createHash('sha256').update(result.stdout || '', 'utf8').digest('hex'),
       exit_status: exitStatus, timed_out: timedOut, runtime_pid: result.runtimePid, runtime_signal: result.signal,
       runtime_timed_out: result.timedOut, runtime_timed_out_at: result.timedOutAt, runtime_adapter: runtime,
       runtime_contract: runtimeContract, runtime_usage: runtimeUsage || { usage_source: 'unknown' }, runtime_warnings: runtimeWarnings,

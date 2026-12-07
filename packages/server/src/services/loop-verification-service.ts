@@ -8,6 +8,8 @@
  */
 
 import fs from 'fs';
+import path from 'path';
+import { createHash } from 'crypto';
 import { swarmEventBus } from './swarm-event-bus';
 import { recordPolicyViolation } from './policy-violations';
 import type {
@@ -109,8 +111,8 @@ export class LoopVerificationService {
       },
       {
         name: 'worktree_isolation',
-        status: combine(activeMakerLeases.map((lease) => this.worktreeObservation(lease))),
-        evidence: 'Every maker lease must have an existing isolated worktree (a completed maker whose recorded worktree is gone is insufficient evidence, not a failure).',
+        status: combine(activeMakerLeases.map((lease) => this.worktreeObservation(run, lease))),
+        evidence: 'Every maker lease must have a readable isolated worktree bound to its repository and recorded commit. Unavailable historical proof is insufficient evidence.',
       },
       {
         name: 'assignment_file_present',
@@ -307,18 +309,62 @@ export class LoopVerificationService {
     return { gates: new Set(), reason: '' };
   }
 
-  /** No recorded worktree is a durable failure; a completed (historical) maker whose recorded worktree is gone is unknown. */
-  private worktreeObservation(lease: WorkerLeaseRecord): GateStatus {
+  /** Absent or mismatched historical evidence is insufficient, not a verdict. */
+  private worktreeObservation(run: LoopRunRecord, lease: WorkerLeaseRecord): GateStatus {
     if (!lease.worktree_path) return 'fail';
-    if (fs.existsSync(lease.worktree_path)) return 'pass';
+    const unavailable = lease.status === 'completed' ? 'unknown' : 'fail';
+    const recorded = lease.status === 'completed' ? lease.metadata.worktree_head : lease.metadata.worktree_initial_head;
+    if (!run.repository_path || typeof recorded !== 'string' || !/^[0-9a-f]{40,64}$/.test(recorded)) return unavailable;
+    try {
+      if (!fs.lstatSync(lease.worktree_path).isDirectory()) return unavailable;
+      const worktree = fs.realpathSync(lease.worktree_path);
+      const repository = fs.realpathSync(run.repository_path);
+      if (worktree === repository || fs.realpathSync(this.loopService.git(worktree, ['rev-parse', '--show-toplevel'])) !== worktree) return unavailable;
+      const common = (cwd: string) => fs.realpathSync(path.resolve(cwd, this.loopService.git(cwd, ['rev-parse', '--git-common-dir'])));
+      const head = this.loopService.git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      return common(worktree) === common(repository) && head === recorded ? 'pass' : unavailable;
+    } catch { return unavailable; }
+  }
+
+  private assignmentObservation(lease: WorkerLeaseRecord): GateStatus {
+    const assignmentPath = this.loopService.resolveWorkAssignmentPath(lease);
+    if (!assignmentPath) return 'fail';
+    try {
+      if (lease.worktree_path && fs.lstatSync(assignmentPath).isFile()) {
+        const relative = path.relative(fs.realpathSync(lease.worktree_path), fs.realpathSync(assignmentPath));
+        if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+          fs.accessSync(assignmentPath, fs.constants.R_OK);
+          return 'pass';
+        }
+      }
+    } catch { /* unavailable */ }
     return lease.status === 'completed' ? 'unknown' : 'fail';
   }
 
-  /** No assignment recorded at all is a failure; an unreadable historical assignment of a completed maker is unknown. */
-  private assignmentObservation(lease: WorkerLeaseRecord): GateStatus {
-    const assignmentPath = this.loopService.resolveWorkAssignmentPath(lease);
-    if (assignmentPath && fs.existsSync(assignmentPath)) return 'pass';
-    return assignmentPath && lease.status === 'completed' ? 'unknown' : 'fail';
+  private stdoutObservation(lease: WorkerLeaseRecord, recorded: string): GateStatus {
+    const digest = lease.metadata.stdout_sha256;
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) return 'unknown';
+    const root = path.resolve(this.loopService.evidenceRoot);
+    const expected = path.resolve(root, lease.loop_run_id, 'checker-output', lease.id, 'stdout.log');
+    if (!expected.startsWith(root + path.sep) || path.resolve(recorded) !== expected) return 'unknown';
+    let fd: number | undefined;
+    try {
+      const expectedReal = path.join(fs.realpathSync(root), path.relative(root, expected));
+      if (fs.realpathSync(recorded) !== expectedReal) return 'unknown';
+      fd = fs.openSync(expectedReal, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      if (!fs.fstatSync(fd).isFile()) return 'unknown';
+      const hash = createHash('sha256');
+      const buffer = Buffer.alloc(64 * 1024);
+      let count: number;
+      let total = 0;
+      while ((count = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+        total += count;
+        if (total > 32 * 1024 * 1024) return 'unknown';
+        hash.update(buffer.subarray(0, count));
+      }
+      return total > 0 && hash.digest('hex') === digest ? 'pass' : 'unknown';
+    } catch { return 'unknown'; }
+    finally { if (fd !== undefined) fs.closeSync(fd); }
   }
 
   private reviewObservation(makerLeaseId: string, reviewerLeases: WorkerLeaseRecord[]): GateStatus {
@@ -357,7 +403,7 @@ export class LoopVerificationService {
       && contract?.available === true && contract.status === 'ok'
       && typeof proof.stdout_path === 'string';
     if (!proven) return 'fail';
-    return fs.existsSync(proof.stdout_path as string) ? 'pass' : 'unknown';
+    return this.stdoutObservation(lease, proof.stdout_path as string);
   }
 
   /**
