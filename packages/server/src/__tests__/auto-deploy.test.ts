@@ -602,3 +602,22 @@ it('the installer writes through unpredictable temp names inside the install dir
   expect(install(root, RAN).status).toBe(0);
   expect(fs.readdirSync(path.join(root, 'lib')).sort()).toEqual(['deploy-vps.installed.sh', 'deploy-vps.installed.sh.source']);
 });
+
+it.each([
+  ['true', 'echo 0', true],
+  ['false', 'echo 0', false],
+  ['true', 'false', false],
+  ['false', 'false', false],
+])('records success only with both post-deploy measurements (%s, %s)', (stalls, restarts, known) => {
+  const root = fs.mkdtempSync(path.join(TMPDIR, 'post-deploy-fixture-'));
+  const opts = { AD_CURRENT_SHA: `echo ${NEW}`, AD_STALLS: stalls, AD_RESTARTS: restarts, AUTO_DEPLOY_VERDICT_MIN: '0' };
+  try {
+    fs.writeFileSync(path.join(root, '.last-deploy'), `${NEW} ${Math.floor(osNow() / 1000) - 1200}\n`);
+    fs.writeFileSync(path.join(root, '.deploy-baseline'), '');
+    run(opts, root);
+    const verdict = path.join(root, `.deploy-verdict-${NEW}`);
+    expect(fs.existsSync(verdict)).toBe(known);
+    if (!known) run({ ...opts, AD_STALLS: 'true', AD_RESTARTS: 'echo 0' }, root);
+    expect(fs.readFileSync(verdict, 'utf8')).toBe('ok\n');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

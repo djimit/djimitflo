@@ -164,9 +164,9 @@ running_leases() {
 # P2: what the stall watch reports now (one subsystem per line) and how often the container restarted
 stalls() {
   probe STALLS docker exec -e NODE_PATH=/app/node_modules djimitflo-live node -e \
-    "const D=require('better-sqlite3');const {detectStalls}=require('/app/packages/server/dist/services/stall-watch.js');console.log(detectStalls(new D('/data/djimitflo.sqlite',{readonly:true})).map((s)=>s.subsystem).join('\\n'))" 2>/dev/null || true
+    "const D=require('better-sqlite3');const {detectStalls}=require('/app/packages/server/dist/services/stall-watch.js');console.log(detectStalls(new D('/data/djimitflo.sqlite',{readonly:true})).map((s)=>s.subsystem).join('\\n'))" 2>/dev/null
 }
-restarts() { probe RESTARTS docker inspect -f '{{.RestartCount}}' djimitflo-live 2>/dev/null || echo 0; }
+restarts() { probe RESTARTS docker inspect -f '{{.RestartCount}}' djimitflo-live 2>/dev/null; }
 # P2: deploy-vps.sh already rolls back an unhealthy start; this catches what only shows later. 15 min after a deploy
 # (once per commit) a restart or a NEW structural stall (default: panel, goals — provider/host noise is only logged)
 # pauses auto-deploy with the reason in the kill-switch file. Rollback stays a human decision.
@@ -175,15 +175,29 @@ post_deploy_check() {
   local dsha dts; read -r dsha dts < "$ROOT/.last-deploy"
   [ -f "$ROOT/.deploy-verdict-$dsha" ] && return 0
   [ $(( ($(date +%s) - dts) / 60 )) -ge "${AUTO_DEPLOY_VERDICT_MIN:-15}" ] || return 0
-  local new blocking r
-  new="$(comm -13 <(sort -u "$ROOT/.deploy-baseline" 2>/dev/null) <(stalls | sed '/^$/d' | sort -u))"
-  blocking="$(printf '%s\n' "$new" | grep -xE "${AUTO_DEPLOY_REGRESSION_STALLS:-panel|goals}" || true)"
-  r="$(restarts)"
+  local new="" blocking="" r="" measured="" baseline="" unknown=""
+  if ! measured="$(stalls)"; then
+    unknown="stalls unavailable"
+  elif ! baseline="$(cat "$ROOT/.deploy-baseline" 2>/dev/null)" || [ "$baseline" = "!unavailable" ]; then
+    unknown="stall baseline unavailable"
+  else
+    new="$(comm -13 <(printf '%s\n' "$baseline" | sed '/^$/d' | sort -u) <(printf '%s\n' "$measured" | sed '/^$/d' | sort -u))"
+    blocking="$(printf '%s\n' "$new" | grep -xE "${AUTO_DEPLOY_REGRESSION_STALLS:-panel|goals}" || true)"
+  fi
+  if ! r="$(restarts)" || ! [[ "$r" =~ ^(0|[1-9][0-9]*)$ ]]; then
+    r=""
+    unknown="${unknown:+$unknown; }restart count unavailable"
+  fi
   [ -n "$new" ] && log "new stalls since ${dsha:0:8}: $(echo $new)"
-  if [ -n "$blocking" ] || [ "${r:-0}" != "0" ]; then
+  if [ -n "$blocking" ] || { [ -n "$r" ] && [ "$r" != "0" ]; }; then
     printf 'post-deploy regression after %s: stalls [%s] restarts=%s\n' "$dsha" "$(echo $blocking)" "$r" > "$ROOT/AUTO_DEPLOY_DISABLED"
     echo regressed > "$ROOT/.deploy-verdict-$dsha"
     log "post-deploy regression after ${dsha:0:8} (stalls: $(echo $blocking); restarts: $r) — auto-deploy paused"; event paused "$dsha" "stalls: $(echo $blocking); restarts: $r"; exit 0
+  fi
+  if [ -n "$unknown" ]; then
+    log "post-deploy verdict unknown for ${dsha:0:8}: $unknown; will retry"
+    event verdict_unknown "$dsha" "$unknown"
+    exit 0
   fi
   echo ok > "$ROOT/.deploy-verdict-$dsha"; log "post-deploy check ok for ${dsha:0:8}"; event verdict_ok "$dsha"
 }
@@ -331,5 +345,8 @@ RUNNING="$(running_leases)"
 deploy_gate "$SHA"
 log "deploying $SHA (was $CUR)"; event deploying "$SHA" "was $CUR"
 deploy "$SHA" || { log "deploy of $SHA failed (deploy-vps.sh exited non-zero; it rolls back an unhealthy start)"; event failed "$SHA" "deploy-vps.sh exited non-zero"; exit 1; }
-stalls | sed '/^$/d' > "$ROOT/.deploy-baseline"; echo "$SHA $(date +%s)" > "$ROOT/.last-deploy"
+if ! stalls | sed '/^$/d' > "$ROOT/.deploy-baseline"; then
+  printf '%s\n' '!unavailable' > "$ROOT/.deploy-baseline"
+fi
+echo "$SHA $(date +%s)" > "$ROOT/.last-deploy"
 log "done $SHA"; event done "$SHA"
