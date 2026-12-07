@@ -24,6 +24,7 @@ import { LoopBudgetService, type EfficiencyMetric } from './loop-budget-service'
 import { WorktreeManager } from './worktree-manager';
 import { GoalService } from './goal-service';
 import { LoopWorkerExecutorService } from './loop-worker-executor-service';
+import { runtimeConcurrencySemaphore } from './concurrency-semaphore';
 import { RuntimeCommandService } from './runtime-command-service';
 import { LoopLifecycleService } from './loop-lifecycle-service';
 import { LoopDiscoveryService } from './loop-discovery-service';
@@ -831,6 +832,19 @@ export class LoopService {
         previous_status: run.status,
       });
     }
+
+    const queued = this.db.transaction(() => {
+      const tasks = this.db.prepare(`
+        SELECT DISTINCT t.id FROM tasks t JOIN worker_leases l
+          ON json_extract(CASE WHEN json_valid(l.metadata) THEN l.metadata ELSE '{}' END, '$.execution_task_id') = t.id
+        WHERE l.loop_run_id = ? AND t.status IN ('pending', 'queued', 'awaiting_approval')
+      `).all(id) as Array<{ id: string }>;
+      const cancel = this.db.prepare("UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?");
+      const now = new Date().toISOString();
+      for (const task of tasks) cancel.run(now, task.id);
+      return tasks;
+    }).immediate();
+    for (const task of queued) runtimeConcurrencySemaphore.cancel(`execution:${task.id}`);
 
     for (const lease of this.listWorkerLeases(id).filter(lease => ['prepared', 'running'].includes(lease.status))) {
       this.updateWorkerLeaseStatus(lease.id, 'cancelled', { stopped_by_runner: true, stopped_at: new Date().toISOString(), cancellation_reason: 'operator_stop' });

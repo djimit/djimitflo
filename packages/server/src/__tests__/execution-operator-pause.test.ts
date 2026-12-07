@@ -132,3 +132,36 @@ it('preserves canonical server-created loop/lease bindings through metadata repl
   expect(erase.body.metadata).toMatchObject({ loop_run_id: 'bound-run', lease_id: 'bound-lease' });
   expect(start).not.toHaveBeenCalled();
 });
+
+it('cancels the queued native task immediately when its loop is stopped', async () => {
+  vi.stubEnv('RUNTIME_MAX_CONCURRENCY', '1');
+  db.prepare("UPDATE worker_leases SET status = 'running' WHERE id = 'bound-lease'").run();
+  db.prepare("UPDATE tasks SET status = 'pending', metadata = '{}' WHERE id = 'bound-task'").run();
+  await runtimeConcurrencySemaphore.acquire('pause-fixture-reservation');
+  const dispatch = engine.executeTask('bound-task', 'mock');
+  // Always observe settlement, even if a baseline assertion fails first.
+  const settled = dispatch.then(() => 'started', error => error.message);
+  await Promise.resolve();
+  expect(db.prepare('SELECT status FROM tasks WHERE id = ?').get('bound-task')).toEqual({ status: 'queued' });
+  await loops.stopLoopRun('bound-run');
+  const statusAfterStop = db.prepare('SELECT status FROM tasks WHERE id = ?').get('bound-task');
+  runtimeConcurrencySemaphore.release('pause-fixture-reservation');
+  await settled;
+  expect(statusAfterStop).toEqual({ status: 'cancelled' });
+  expect(start).not.toHaveBeenCalled();
+  expect(runtimeConcurrencySemaphore.activeCount).toBe(0);
+  await expect(engine.executeTask('bound-task', 'mock')).rejects.toMatchObject({ code: 'LOOP_STOPPED' });
+});
+
+it('never starts a different runtime after a read-only project profile fails', async () => {
+  const wrongRuntime = vi.fn(async () => { throw new Error('Unapproved provider started'); });
+  const primary = vi.fn(async () => { throw new Error('Provider temporarily unavailable before process start'); });
+  engine.registerExecutor({ kind: 'codex', canExecute: () => true, start: primary });
+  engine.registerExecutor({ kind: 'gemini', canExecute: () => true, start: wrongRuntime });
+  db.prepare("UPDATE tasks SET status = 'pending', metadata = ? WHERE id = 'bound-task'").run(
+    JSON.stringify({ project_room: { goal_id: goalId, profile: 'review' }, codexSandbox: 'read-only' }),
+  );
+  await expect(engine.executeTask('bound-task', 'codex')).rejects.toThrow();
+  expect(primary).toHaveBeenCalledOnce();
+  expect(wrongRuntime).not.toHaveBeenCalled();
+});
