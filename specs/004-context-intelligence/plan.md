@@ -25,6 +25,10 @@ Owner: Djimitflo operator for promotion and independent reviewers for labels and
 
 The intake snapshot records what was attached at creation. A later edit to a task description can change future executor input. The local execution check covers the unchanged description after a metadata edit. It establishes neither model consumption nor a causal quality gain.
 
+## Container release gate
+
+The image scan on `2ee3af58` reported 16 HIGH findings in npm's bundled tar 7.5.21. Apply the operator-approved Dockerfile and tar 8 compatibility files from PR #1409 at `4d79a750`. The build installs tar 8.1.2 and runs offline archive packing, installation, clean installation, executable and diff checks. Acceptance requires a successful image build and Trivy image scan on the exact PR head. Remove the compatibility patch when every pinned npm caller supports tar 8 natively. Production promotion remains a separate operator action.
+
 ## Production evidence by producer
 
 HTTP intake stores task metadata. Ordinary loop makers also have separate lease assignment receipts. Their file hash can exist with an empty set of contextual blocks. Proof-run retrieval has its own lease field. Count each separately. The [coverage query](../../docs/research/context-intelligence/producer-coverage.sql) groups distinct tasks by lease role and reports engine admissions. Use the existing executionReceipt verdict for independent verification. Repeated context or a completed task supplies no causal credit.
