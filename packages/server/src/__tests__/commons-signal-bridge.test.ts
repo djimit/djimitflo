@@ -397,14 +397,14 @@ describe('stale running traces', () => {
 });
 
 /** A run whose maker finished, with the given evidence around it. */
-function settledRun(id: string, o: { runStatus?: string; checks?: unknown; checker?: null | { verdict?: string; maker?: string | null; status?: string }; taskStatus?: string; admit?: boolean; goalId?: string } = {}) {
+function settledRun(id: string, o: { runStatus?: string; required?: unknown; checks?: unknown; checker?: null | { verdict?: string; maker?: string | null; status?: string }; taskStatus?: string; admit?: boolean; goalId?: string } = {}) {
   run(id, o.runStatus ?? 'completed', o.goalId ?? null);
   db.prepare("INSERT INTO loop_events (id, loop_run_id, event_type, level, message, metadata, created_at) VALUES (?, ?, 'assignment_context', 'info', 'm', ?, ?)")
     .run(`ev-${id}`, id, JSON.stringify({ skill_route: { capability_id: 'cap-oracle-gate', version: '1.0.0', artifact_digest: 'sha256:abc', script_path: 'scripts/skills/oracle-gate.mjs' } }), iso());
   task(`t-${id}`, o.taskStatus ?? 'completed');
   if (o.admit !== false) { event(`t-${id}`, 'log', iso(1000), admitted('opencode')); event(`t-${id}`, 'task.completed', iso()); }
   lease(`mk-${id}`, id, { status: 'completed', metadata: { execution_task_id: `t-${id}`, model: 'glm-5.2:cloud', evidence_read_set: { base: 'a'.repeat(40) },
-    deterministic_checks: o.checks === undefined ? [{ name: 'test', status: 'pass', exit_status: 0 }, { name: 'lint', status: 'pass', exit_status: 0 }] : o.checks } });
+    required_deterministic_checks: o.required, deterministic_checks: o.checks === undefined ? [{ name: 'test', status: 'pass', exit_status: 0 }, { name: 'lint', status: 'pass', exit_status: 0 }] : o.checks } });
   if (o.checker !== null) lease(`ck-${id}`, id, { role: 'checker', runtime: 'codex', status: o.checker?.status ?? 'completed', metadata: { verdict: o.checker?.verdict ?? 'accepted', ...(o.checker?.maker === null ? {} : { maker_lease_id: o.checker?.maker ?? `mk-${id}` }) } });
   return `mk-${id}`;
 }
@@ -445,7 +445,7 @@ describe('outcome → memory / skill candidate', () => {
       .run(id, JSON.stringify({ source: 'self-improvement', improvement_id: 'p1', commons_signal: { source: 'commons_signal', signature: 'sig-1', thread_id: 't', evidence_refs: [], improvement_id: 'p1' } }));
   }
   it('verified: one review-gated how-to (the skill candidate) with the receipt, once', () => {
-    signalGoal('g1'); settledRun('rv', { goalId: 'g1' }); mode('on');
+    signalGoal('g1'); settledRun('rv', { goalId: 'g1', required: ['test', 'lint'] }); mode('on');
     expect(recordSignalOutcome(db, 'g1', 'rv', 'completed')).toMatchObject({ decision: 'verified', candidate_id: expect.any(String) });
     expect(recordSignalOutcome(db, 'g1', 'rv', 'completed')).toBeNull(); // a resumed daemon does not learn the same outcome twice
     const [c, ...rest] = candidates();
@@ -453,6 +453,33 @@ describe('outcome → memory / skill candidate', () => {
     expect(c).toMatchObject({ memory_type: 'engineering_rule', store: 'procedural', status: 'review_required', source_ref: 'signal:sig-1' });
     expect(c.promotion_status).not.toBe('promoted');
     expect(JSON.parse(c.metadata)).toMatchObject({ skill_candidate: true, origin: 'commons-signal-bridge', goal_id: 'g1', receipt: { verdict: 'verified', capability_id: 'cap-oracle-gate', skill_hash: 'sha256:abc' } });
+  });
+  it('creates a reviewable candidate when the required script passed and an optional check explicitly skipped', () => {
+    signalGoal('optional');
+    settledRun('optional-run', { goalId: 'optional', required: ['build'], checks: [
+      { name: 'build', status: 'pass', exit_status: 0 },
+      { name: 'test:assertion-strength', status: 'skipped', exit_status: null },
+    ] });
+    mode('on');
+    expect(recordSignalOutcome(db, 'optional', 'optional-run', 'completed')).toMatchObject({ decision: 'verified' });
+    expect(candidates()).toMatchObject([{ status: 'review_required' }]);
+  });
+  it.each([
+    ['missing result', ['test', 'build'], ['test']],
+    ['duplicate execution', ['test'], ['test', 'test']],
+    ['duplicate declaration', ['test', 'test'], ['test']],
+    ['malformed declaration', null, ['test']],
+    ['no executed check', undefined, ['skipped']],
+    ['unrecognised status', undefined, ['test', 'pending']],
+    ['skipped requirement', ['skipped'], ['test', 'skipped']],
+  ] as const)('incomplete evidence (%s) cannot create a skill candidate', (_label, required, names) => {
+    signalGoal('gap');
+    settledRun('partial', { goalId: 'gap', required, checks: names.map(name => ({
+      name, status: name === 'test' ? 'pass' : name, exit_status: 0,
+    })) });
+    mode('on');
+    expect(recordSignalOutcome(db, 'gap', 'partial', 'completed')).toMatchObject({ decision: 'unknown', candidate_id: null });
+    expect(candidates()).toHaveLength(0);
   });
   it('negative: a "completed" claim without independent verification is refused and teaches nothing', () => {
     signalGoal('g2'); settledRun('rn', { goalId: 'g2', checker: null }); mode('on');

@@ -91,7 +91,7 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
   const skill = latestSkillRoute(db, lease.loop_run_id);
   const trace = taskTrace(db, str(meta.execution_task_id), now);
   const checks = Array.isArray(meta.deterministic_checks)
-    ? meta.deterministic_checks.map((c) => { const o = json(JSON.stringify(c)); return { name: str(o.name), status: str(o.status), exit_status: typeof o.exit_status === 'number' ? o.exit_status : null }; })
+    ? meta.deterministic_checks.map((c) => { const o = json(JSON.stringify(c)); return { name: typeof o.name === 'string' ? o.name : null, status: typeof o.status === 'string' ? o.status : null, exit_status: typeof o.exit_status === 'number' ? o.exit_status : null }; })
     : null;
   const checkerMeta = json(checker?.metadata);
   // independent = another lease that says which maker it reviewed; a checker without that link proves nothing about this maker
@@ -104,9 +104,19 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
   if (trace.state === 'failed' || trace.state === 'cancelled') failed.push(`trace ${trace.state}`);
   else if (trace.state !== 'completed') missing.push(`trace is ${trace.state}${trace.reason ? ` (${trace.reason})` : ''}`);
   if (!trace.admitted_event_runtime) missing.push('no observed runtime: the engine recorded no admission for this lease');
+  const required = meta.required_deterministic_checks;
   if (!checks?.length) missing.push('no deterministic check result recorded');
   else if (checks.some((c) => c.status === 'fail' || (c.exit_status !== null && c.exit_status !== 0))) failed.push('a deterministic check failed'); // a timed-out check is `fail` with exit 0
-  else if (checks.some((c) => c.exit_status === null)) missing.push('a deterministic check has no exit status');
+  else if (checks.some(c => c.exit_status === null && !(Array.isArray(required) && c.name && c.status === 'skipped' && !required.includes(c.name)))) missing.push('a deterministic check has no exit status');
+  else if (!checks.some(c => c.status === 'pass') || checks.some(c => c.status !== 'pass' && c.status !== 'skipped')) {
+    missing.push('no confirmed pass or unrecognised deterministic check status');
+  } else if (required !== undefined) {
+    // Older leases predate the declaration. For newer leases each requested script must pass exactly once.
+    if (!Array.isArray(required) || !required.length || new Set(required).size !== required.length || !required.every(name => {
+      const results = checks.filter(c => c.name === name);
+      return typeof name === 'string' && name.trim().length > 0 && results.length === 1 && results[0].status === 'pass';
+    })) missing.push('required deterministic checks were not each recorded once with a pass');
+  }
   if (!checker) missing.push('no checker lease');
   else if (!independent) missing.push('the checker is not independent of this maker');
   else if (verdictOf === 'rejected' || verdictOf === 'needs_revision') failed.push(`checker verdict ${verdictOf}`);
