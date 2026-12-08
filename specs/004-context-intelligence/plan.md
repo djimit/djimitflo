@@ -60,3 +60,20 @@ npm run test -w @djimitflo/server -- commons-signal-bridge.test.ts loop-verifica
 ```
 
 Next evaluate verified candidates on fresh tasks and compare downstream use and verified outcomes with the same candidates withheld. Keep manual attestations separate from engine-observed runs. Promotion and repeated-task benefit require independent outcome evidence.
+
+## Paired use of a reviewed procedure, 2026-12-08
+
+**Primary Commons trial blocked.** A read-only count found no memory candidate with Commons bridge origin, no candidate marked as a skill candidate and no Commons outcome judgment. Among procedural records there were 29 with both statuses promoted and 30 with rejected status and promoted promotion_status. Exclude contradictory records. A trial requires a reviewed Commons candidate and fresh eligible tasks. Prior receipt reclassification supplies neither.
+
+**Secondary local pilot complete.** Four other normal-sensitivity, human-approved procedural records came from dream-state. The [frozen protocol](../../docs/research/context-intelligence/procedure-pilot/protocol.md) selected the most recurrent infra/maker_completion rule. One pinned local model attempted four fresh, controlled Node recovery incidents twice. Every generated action was applied to a separate disposable checkout and graded by a new validation process. All paired input observation hashes matched. A separate deterministic check exercised all twelve case/action combinations and confirmed exactly one successful recovery per case.
+
+| Measure | Without rule | With rule |
+|---|---:|---:|
+| Verified recoveries in four attempts | 2 | 2 |
+| Input tokens | 1275 | 1559 |
+| Output tokens | 44 | 44 |
+| Measured attempt seconds per verified recovery | 1.27 | 3.03 |
+
+The model restored the tool eight times. Both tool failures recovered and both application defects persisted in each arm. The rule changed zero actions and added 71 input tokens per attempt. The first treatment call included a 2.82 s cold model load. Timing includes initial diagnosis and verification and excludes experiment setup. Energy and financial costs are unknown. This exploratory result concerns one model and four constructed incidents. The live maker, candidate routing, production success and retention remain unevaluated. Keep routine injection on hold. Resume the primary comparison once an eligible Commons candidate exists.
+
+The [attempts](../../docs/research/context-intelligence/procedure-pilot/attempts.jsonl) omit raw prompts and memory. To reproduce, copy the pilot directory to a private working directory, supply the authorized 270-byte record as reviewed-rule.txt, run `shasum -a 256 -c prereg.sha256`, then `python3 pilot.py new-attempts.jsonl`. Node and the pinned model in local Ollama are required. The runner refuses an existing output file.
