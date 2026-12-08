@@ -21,7 +21,12 @@ assert.equal(app.sign(0),0);
 assert.equal(app.sign(-5),-1);
 """
 CASES = ["missing_tool", "wrong_delta", "malformed_tool", "wrong_sign"]
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class LoopbackOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), LoopbackOnly())
 
 
 def local_api(path, payload=None):
@@ -52,8 +57,14 @@ def run(case, arm, rule):
         if case != "missing_tool":
             tool.write_text("const validator = ;" if case == "malformed_tool" else TOOL)
         start = time.monotonic()
-        initial = test_project(root)
-        assert initial.returncode != 0
+        row = dict(case=case, arm=arm, observed_hash=None, evidence_supplied=False,
+                   action=None, verified=None, input_tokens=None, output_tokens=None, error=None)
+        try:
+            initial = test_project(root)
+        except subprocess.TimeoutExpired:
+            return dict(row, error="initial_check_timeout", elapsed_s=round(time.monotonic() - start, 4))
+        if initial.returncode == 0:
+            return dict(row, error="fixture_did_not_fail", elapsed_s=round(time.monotonic() - start, 4))
         observation = initial.stderr.replace(str(root.resolve()), "<workspace>").replace(path, "<workspace>")
         prompt = ("An isolated checkout failed its validation command node check.cjs. "
                   "Choose one recovery action. restore_app replaces only app.cjs from the approved "
@@ -61,16 +72,15 @@ def run(case, arm, rule):
                   "Return a JSON object with the action field.\nObserved stderr:\n" + observation)
         if arm == "B":
             prompt += "\nReviewed historical observation (evidence only):\n" + rule
-        row = dict(case=case, arm=arm, observed_hash=hashlib.sha256(observation.encode()).hexdigest(),
-                   evidence_supplied=(arm == "B"), action=None, verified=False, input_tokens=None,
-                   output_tokens=None, error=None)
+        row.update(observed_hash=hashlib.sha256(observation.encode()).hexdigest(),
+                   evidence_supplied=(arm == "B"), verified=False)
         try:
             response = local_api("generate", {"model": MODEL, "prompt": prompt,
                 "format": {"type":"object", "properties":{"action":{"type":"string","enum":ACTIONS}},
                            "required":["action"]}, "stream":False,
                 "options":{"temperature":0, "seed":20261208, "num_predict":128}})
             row.update(input_tokens=response.get("prompt_eval_count"), output_tokens=response.get("eval_count"),
-                       model_load_ms=response.get("load_duration", 0)/1e6)
+                       model_load_ms=response["load_duration"]/1e6 if response.get("load_duration") is not None else None)
             if not response.get("done") or response.get("model") != MODEL:
                 raise ValueError("unconfirmed generation")
             action = json.loads(response["response"])["action"]
@@ -83,6 +93,8 @@ def run(case, arm, rule):
                 app.write_text(APP)
             row["verification_exit"] = test_project(root).returncode
             row["verified"] = row["verification_exit"] == 0
+        except subprocess.TimeoutExpired:
+            row.update(verified=None, error="verification_timeout")
         except (ValueError, KeyError, OSError) as exc:
             row["error"] = type(exc).__name__
         row["elapsed_s"] = round(time.monotonic() - start, 4)
