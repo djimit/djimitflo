@@ -464,6 +464,16 @@ describe('outcome → memory / skill candidate', () => {
     expect(recordSignalOutcome(db, 'optional', 'optional-run', 'completed')).toMatchObject({ decision: 'verified' });
     expect(candidates()).toMatchObject([{ status: 'review_required' }]);
   });
+  it.each(['1', undefined])('an optional skip with an invalid exit field (%s) cannot teach a skill', exit => {
+    signalGoal('invalid');
+    settledRun('invalid-run', { goalId: 'invalid', required: ['build'], checks: [
+      { name: 'build', status: 'pass', exit_status: 0 },
+      { name: 'optional', status: 'skipped', exit_status: exit },
+    ] });
+    mode('on');
+    expect(recordSignalOutcome(db, 'invalid', 'invalid-run', 'completed')).toMatchObject({ decision: 'unknown', candidate_id: null });
+    expect(candidates()).toHaveLength(0);
+  });
   it.each([
     ['missing result', ['test', 'build'], ['test']],
     ['duplicate execution', ['test'], ['test', 'test']],

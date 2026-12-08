@@ -90,9 +90,8 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
   const meta = json(lease.metadata);
   const skill = latestSkillRoute(db, lease.loop_run_id);
   const trace = taskTrace(db, str(meta.execution_task_id), now);
-  const checks = Array.isArray(meta.deterministic_checks)
-    ? meta.deterministic_checks.map((c) => { const o = json(JSON.stringify(c)); return { name: typeof o.name === 'string' ? o.name : null, status: typeof o.status === 'string' ? o.status : null, exit_status: typeof o.exit_status === 'number' ? o.exit_status : null }; })
-    : null;
+  const rawChecks = Array.isArray(meta.deterministic_checks) ? meta.deterministic_checks : null;
+  const checks = rawChecks?.map((c) => { const o = json(JSON.stringify(c)); return { name: typeof o.name === 'string' ? o.name : null, status: typeof o.status === 'string' ? o.status : null, exit_status: typeof o.exit_status === 'number' ? o.exit_status : null }; }) ?? null;
   const checkerMeta = json(checker?.metadata);
   // independent = another lease that says which maker it reviewed; a checker without that link proves nothing about this maker
   const independent = checker ? checker.id !== lease.id && str(checkerMeta.maker_lease_id) === lease.id : null;
@@ -107,7 +106,11 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
   const required = meta.required_deterministic_checks;
   if (!checks?.length) missing.push('no deterministic check result recorded');
   else if (checks.some((c) => c.status === 'fail' || (c.exit_status !== null && c.exit_status !== 0))) failed.push('a deterministic check failed'); // a timed-out check is `fail` with exit 0
-  else if (checks.some(c => c.exit_status === null && !(Array.isArray(required) && c.name && c.status === 'skipped' && !required.includes(c.name)))) missing.push('a deterministic check has no exit status');
+  else if (checks.some((c, i) => {
+    if (c.exit_status !== null) return false;
+    const optionalSkip = c.status === 'skipped' && c.name && Array.isArray(required) && !required.includes(c.name);
+    return !optionalSkip || rawChecks?.[i]?.exit_status !== null;
+  })) missing.push('a deterministic check has no exit status');
   else if (!checks.some(c => c.status === 'pass') || checks.some(c => c.status !== 'pass' && c.status !== 'skipped')) {
     missing.push('no confirmed pass or unrecognised deterministic check status');
   } else if (required !== undefined) {

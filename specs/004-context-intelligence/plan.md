@@ -47,9 +47,9 @@ Rollback uses the repository release procedure. This patch requires no database 
 
 ## Commons outcomes eligible for procedural memory
 
-Keep the existing Commons mode, independent checker and operator review. The receipt must observe a zero exit and a pass for each declared required script exactly once. Missing or malformed declarations on newer records cannot prove completeness. A legacy record without a declaration still needs a recorded pass. An explicitly skipped optional check has no process exit to observe. An unknown outcome cannot create a procedural candidate.
+Keep the existing Commons mode, independent checker and operator review. The receipt must observe a zero exit and a pass for each declared required script exactly once. Missing or malformed declarations on newer records cannot prove completeness. A legacy record without a declaration still needs a recorded pass. An explicitly skipped optional check must record a literal null exit or a zero exit. Missing or malformed exit fields leave the receipt unknown. An unknown outcome cannot create a procedural candidate.
 
-Read-only sample on 2026-12-08, anchored at worker_leases.rowid 8140, maker rows newest first. Of the latest 200, the deployed receipt marked 1 verified, 56 failed and 143 unknown. Of those unknowns, 130 lacked an observed runtime, a complete trace and deterministic check results. This patch cannot reconstruct them. In 13 cases the only objection was an absent exit status for skipped optional checks.
+Read-only sample on 2026-12-08, anchored at worker_leases.rowid 8140, maker rows newest first. Of the latest 200, the deployed receipt marked 1 verified, 56 failed and 143 unknown. Of those unknowns, 130 lacked an observed runtime, a complete trace and deterministic check results. All 130 were manual leases without an execution task ID. This patch cannot reconstruct their work. In 13 cases the only objection was an absent exit status for skipped optional checks.
 
 For the comparison, select deployed receipts already verified or with that single objection. Replay their pseudonymized check names, declared requirements, statuses and exits in SQLite, holding the other passing receipt prerequisites fixed. On the newest 200, baseline and patch verified 1 and 14 of the 14 selected records. On the next 200 older makers, selected after fixing the rule, they verified 1 and 10 of 10. The older cohort is a retrospective check with possible repeated tasks. This measures receipt classification, not independent task correctness, retention, cost, or actual skill use. Seven negative controls exposing false positives on the original code abstain on the patch.
 
@@ -59,4 +59,4 @@ Reproduce the behavior locally with the following command. The fixtures cover th
 npm run test -w @djimitflo/server -- commons-signal-bridge.test.ts loop-verification-completion.test.ts room-timeline.test.ts
 ```
 
-Next investigate a sample of the 130 incomplete maker records grouped by execution route and historical recording contract. Establish whether runtime admission was expected for each route before extending instrumentation. Promotion and repeated-task benefit require independent outcome evidence.
+Next evaluate verified candidates on fresh tasks and compare downstream use and verified outcomes with the same candidates withheld. Keep manual attestations separate from engine-observed runs. Promotion and repeated-task benefit require independent outcome evidence.
