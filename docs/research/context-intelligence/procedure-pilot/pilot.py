@@ -103,7 +103,8 @@ def run(case, arm, rule):
 
 if __name__ == "__main__":
     rule_bytes = (ROOT / "reviewed-rule.txt").read_bytes()
-    assert hashlib.sha256(rule_bytes).hexdigest() == RULE_HASH
+    if hashlib.sha256(rule_bytes).hexdigest() != RULE_HASH:
+        raise ValueError("reviewed rule digest mismatch")
     assert_model()
     with Path(sys.argv[1]).open("x") as out:
         for i, case in enumerate(CASES):
