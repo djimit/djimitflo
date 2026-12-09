@@ -187,11 +187,13 @@ export class ContextInjectionService {
       if (!hit.memory_candidate_id) return false;
       try {
         if (!this.db) throw new Error('Memory database unavailable');
-        const candidate = readPromotedMemoryCandidate(this.db, hit.memory_candidate_id);
-        if (!candidate) return false;
-        hit.title = candidate.title;
-        hit.excerpt = candidate.content.slice(0, 500);
-        return true;
+        const isSwarmPoint = hit.source === 'qdrant_swarm';
+        const candidate = readPromotedMemoryCandidate(this.db, hit.memory_candidate_id, isSwarmPoint ? 'qdrant' : 'okf');
+        if (!candidate || typeof hit.excerpt !== 'string' || !hit.excerpt.trim()) return false;
+        // An index hit can select existing evidence, never hydrate extra SQLite plaintext into a prompt.
+        if (isSwarmPoint) return hit.excerpt === candidate.content.slice(0, 500);
+        const okfBody = `# ${candidate.title}\n\n${candidate.content}\n`;
+        return (!hit.title || hit.title === candidate.title) && okfBody.includes(hit.excerpt);
       } catch {
         if (!unavailable.some(x => x.source === hit.source)) unavailable.push({ source: hit.source, reason: 'memory candidate lookup unavailable' });
         return false;

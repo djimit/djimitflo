@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
@@ -58,10 +58,18 @@ export interface MemoryPromotionInput {
 
 const VALID_TYPES: MemoryType[] = ['operational_memory', 'engineering_rule', 'policy_rule'];
 
-/** SQLite owns eligibility and content. A vector index or OKF document can outlive a review. */
-export function readPromotedMemoryCandidate(db: Database, id: string): Pick<MemoryCandidateRecord, 'title' | 'content'> | undefined {
-  return db.prepare(`SELECT title, content FROM memory_candidates
-    WHERE id = ? AND status = 'promoted' AND promotion_status = 'promoted'`).get(id) as Pick<MemoryCandidateRecord, 'title' | 'content'> | undefined;
+/** Validate current eligibility and an existing assignment-context seal without sealing or publishing anything. */
+export function readPromotedMemoryCandidate(db: Database, id: string, sink?: 'okf' | 'qdrant'): Pick<MemoryCandidateRecord, 'title' | 'content'> | undefined {
+  const row = db.prepare(`SELECT title, content, metadata, content_hash FROM memory_candidates
+    WHERE id = ? AND status = 'promoted' AND promotion_status = 'promoted'`).get(id) as
+    { title: string; content: string; metadata: string; content_hash: string | null } | undefined;
+  if (!row || (row.content_hash !== null && row.content_hash !== createHash('sha256').update(row.content).digest('hex'))) return undefined;
+  if (sink) {
+    const receipts = JSON.parse(row.metadata)?.promoted_sinks;
+    const status = sink === 'qdrant' ? 'pending_async' : 'pass';
+    if (!Array.isArray(receipts) || !receipts.some(receipt => receipt?.sink === sink && receipt.status === status)) return undefined;
+  }
+  return { title: row.title, content: row.content };
 }
 
 export class MemoryCandidateService {
@@ -338,6 +346,7 @@ export class MemoryCandidateService {
     try {
       const candidate = this.get(candidateId);
       if (candidate.status !== 'promoted' || candidate.promotion_status !== 'promoted') return { ok: false, reason: 'candidate_not_found_or_not_promoted' };
+      if (!readPromotedMemoryCandidate(this.db, candidateId, 'qdrant')) return { ok: false, reason: 'candidate_ineligible_for_qdrant' };
       const QDRANT_URL = (process.env.QDRANT_URL || '').replace(/\/$/, '');
       const OLLAMA_URL = (process.env.OLLAMA_URL || '').replace(/\/$/, '');
       if (!QDRANT_URL || !OLLAMA_URL) return { ok: false, reason: 'qdrant_or_ollama_url_unset' };
@@ -366,7 +375,8 @@ export class MemoryCandidateService {
       if (state.status !== 'ready') return { ok: false, reason: `qdrant_unavailable:${state.reason}` };
 
       // A review can revoke a candidate while the embedding and collection checks are in flight.
-      if (!readPromotedMemoryCandidate(this.db, candidateId)) return { ok: false, reason: 'candidate_not_found_or_not_promoted' };
+      const latest = readPromotedMemoryCandidate(this.db, candidateId, 'qdrant');
+      if (!latest || latest.content !== candidate.content || latest.title !== candidate.title) return { ok: false, reason: 'candidate_ineligible_for_qdrant' };
       const upsertRes = await fetchTO(`${QDRANT_URL}/collections/${COLLECTION}/points`, {
         method: 'PUT',
         headers: { ...json, ...auth },
