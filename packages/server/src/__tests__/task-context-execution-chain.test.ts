@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExecutionEngine } from '../execution/execution-engine';
 import { MockExecutor } from '../execution/executors/mock-executor';
+import { runtimeConcurrencySemaphore } from '../services/concurrency-semaphore';
 import { taskTrace } from '../services/execution-receipt';
 vi.mock('../execution/runtime-admission', () => import('./helpers/admission-now').then((m) => m.admissionAtFixedNow()));
 import express from 'express';
@@ -32,8 +33,53 @@ describe('task context reaches the durable executor input', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     db.close();
+  });
+
+  it.each([
+    ['http', true], ['maker', true], ['http', false], ['maker', false],
+  ] as const)('checks the %s rule after waiting for capacity (revoked=%s)', async (source, revoke) => {
+    const rule = 'queued-rule';
+    db.prepare(`INSERT INTO memory_candidates (id,title,content,memory_type,store,status,promotion_status,sensitivity)
+      VALUES (?, 'Example', 'Old rule', 'engineering_rule', 'procedural','promoted','promoted','normal')`).run(rule);
+    const snapshot = { text: 'Old rule', sha256: createHash('sha256').update('Old rule').digest('hex'),
+      advisory: true as const, independently_reviewed: false as const, sources: ['qdrant_swarm'], memory_candidate_ids: [rule] };
+    const intake = vi.spyOn(ContextInjectionService.prototype, 'injectContextSnapshot');
+    if (source === 'http') intake.mockResolvedValue(snapshot);
+    const app = express(); app.use(express.json());
+    app.use((req: any, _res, next) => { req.user = { sub: 'owner', role: 'admin' }; next(); });
+    app.use('/tasks', createTaskRoutes(db));
+    const { body: task } = await request(app).post('/tasks').send({ title: 'Validate example', description: source === 'maker' ? 'Check the example using Old rule' : 'Check the example', use_swarm_context: source === 'http' }).expect(201);
+    intake.mockRestore();
+    if (source === 'maker') {
+      db.prepare("INSERT INTO loop_runs (id,loop_name,mode,status) VALUES ('r','example','closed','completed')").run();
+      db.prepare("INSERT INTO worker_leases (id,loop_run_id,role,runtime,status,metadata) VALUES ('l','r','maker','mock','prepared',?)")
+        .run(JSON.stringify({ execution_task_id: task.id, assignment_receipt: { blocks: { memory_rules: { ids: [rule] } } } }));
+    }
+    const engine = new ExecutionEngine(db);
+    const executor = new MockExecutor();
+    const start = vi.spyOn(executor, 'start');
+    engine.registerExecutor(executor);
+    vi.stubEnv('RUNTIME_MAX_CONCURRENCY', '1');
+    await runtimeConcurrencySemaphore.acquire('rule-fixture');
+    const dispatch = engine.executeTask(task.id, 'mock');
+    try {
+      await Promise.resolve();
+      expect(db.prepare('SELECT status FROM tasks WHERE id=?').get(task.id)).toEqual({ status: 'queued' });
+      if (revoke) db.prepare("UPDATE memory_candidates SET status='rejected' WHERE id=?").run(rule);
+    } finally {
+      runtimeConcurrencySemaphore.release('rule-fixture');
+    }
+    if (revoke) {
+      await expect(dispatch.then(async result => { await result.completion; return result.status; })).rejects.toMatchObject({ code: 'TASK_CONTEXT_MEMORY_REVOKED' });
+      expect(start).not.toHaveBeenCalled();
+    } else {
+      await (await dispatch).completion;
+      expect(start.mock.calls[0]?.[0].description).toContain('Old rule');
+    }
   });
 
   it('preserves the intake snapshot through edits and completed local dispatch', async () => {

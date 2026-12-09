@@ -2,6 +2,7 @@
  * Execution engine - orchestrates task execution, event persistence, and WebSocket broadcasting
  */
 
+import { readPromotedMemoryCandidate } from '../services/memory-candidate-service';
 import { assertSkillAssignmentCurrent, ExecutableSkills, skillFirstMode } from '../services/executable-skills';
 import type { Database } from 'better-sqlite3';
 import {
@@ -327,7 +328,7 @@ export class ExecutionEngine {
       return { status: 'denied', reason };
     }
 
-    this.assertTaskLoopNotPaused(parsedTask);
+    this.assertAssignmentCurrent(parsedTask);
     this.assertAssignedAgentAvailable(parsedTask);
 
     const attributionBlockReason = this.blockInvalidSkillAttribution(parsedTask);
@@ -507,7 +508,7 @@ export class ExecutionEngine {
     }
     try {
       const currentTask = this.getTask(taskId);
-      this.assertTaskLoopNotPaused(currentTask);
+      this.assertAssignmentCurrent(currentTask);
       this.assertAssignedAgentAvailable(currentTask);
       if (currentTask.metadata.execution_recovery_hold === true) {
         throw createError(409, 'Task now requires execution recovery', 'EXECUTION_RECOVERY_REQUIRED');
@@ -578,13 +579,21 @@ export class ExecutionEngine {
     }
   }
 
-  private assertTaskLoopNotPaused(task: Task): void {
+  private assertAssignmentCurrent(task: Task): void {
     const loopIds = new Set<string>();
     // Resolve server-owned pointers as well: old clients could previously erase
     // the task's editable metadata, but cannot detach its canonical worker.
-    const workers = this.db.prepare(`SELECT loop_run_id FROM worker_leases
+    const workers = this.db.prepare(`SELECT loop_run_id, metadata -> '$.assignment_receipt.blocks.memory_rules.ids' AS rules FROM worker_leases
       WHERE json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.execution_task_id') = ?`)
-      .all(task.id) as Array<{ loop_run_id: string }>;
+      .all(task.id) as Array<{ loop_run_id: string; rules: string | null }>;
+    const snapshot = task.metadata.context_snapshot as { memory_candidate_ids?: unknown } | undefined;
+    const references = [snapshot?.memory_candidate_ids, ...workers.map(w => w.rules === null ? undefined : JSON.parse(w.rules))];
+    for (const ids of references) {
+      if (ids === undefined) continue; // Older snapshots can lack individual source identities.
+      if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && readPromotedMemoryCandidate(this.db, id))) {
+        throw createError(409, 'Stored memory is no longer eligible. Recreate the assignment from current evidence.', 'TASK_CONTEXT_MEMORY_REVOKED');
+      }
+    }
     for (const worker of workers) loopIds.add(worker.loop_run_id);
     if (typeof task.metadata.loop_run_id === 'string') loopIds.add(task.metadata.loop_run_id);
     if (typeof task.metadata.lease_id === 'string') {
@@ -633,7 +642,7 @@ export class ExecutionEngine {
   ): Promise<ExecutionSession> {
     // Capacity waits and fallback attempts are new admission boundaries: an
     // agent can be paused, retired or quarantined after the initial request.
-    this.assertTaskLoopNotPaused(task);
+    this.assertAssignmentCurrent(task);
     this.assertAssignedAgentAvailable(task);
     const executor = this.executors.get(executorKind);
     if (!executor || !executor.canExecute(task)) {
@@ -649,7 +658,10 @@ export class ExecutionEngine {
       throw new Error(`Fallback executor ${executorKind} was not admitted by policy`);
     }
     // every attempt, including fallbacks, passes runtime admission (a fallback chain is not a bypass)
-    if (executor instanceof DjimitSecExecutor) await executor.prepare(task);
+    if (executor instanceof DjimitSecExecutor) {
+      await executor.prepare(task);
+      this.assertAssignmentCurrent(task);
+    }
     const admission = this.admitRuntime(task.id, executorKind);
     if (!admission.allowed) throw new Error(`RUNTIME_NOT_ADMITTED: ${executorKind}: ${admission.reasons[0]}`);
 
