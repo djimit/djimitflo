@@ -58,6 +58,12 @@ export interface MemoryPromotionInput {
 
 const VALID_TYPES: MemoryType[] = ['operational_memory', 'engineering_rule', 'policy_rule'];
 
+/** SQLite owns eligibility and content. A vector index or OKF document can outlive a review. */
+export function readPromotedMemoryCandidate(db: Database, id: string): Pick<MemoryCandidateRecord, 'title' | 'content'> | undefined {
+  return db.prepare(`SELECT title, content FROM memory_candidates
+    WHERE id = ? AND status = 'promoted' AND promotion_status = 'promoted'`).get(id) as Pick<MemoryCandidateRecord, 'title' | 'content'> | undefined;
+}
+
 export class MemoryCandidateService {
   constructor(private db: Database) {}
 
@@ -221,11 +227,11 @@ export class MemoryCandidateService {
 
   promote(id: string, input: MemoryPromotionInput = {}): { candidate: MemoryCandidateRecord; sinks: Array<Record<string, unknown>> } {
     const candidate = this.get(id);
-    if (candidate.promotion_status === 'promoted') {
-      return { candidate, sinks: [] };
-    }
     if (candidate.promotion_status === 'rejected' || candidate.status === 'rejected') {
       throw new Error('MEMORY_PROMOTION_REJECTED_CANDIDATE');
+    }
+    if (candidate.promotion_status === 'promoted') {
+      return { candidate, sinks: [] };
     }
     const humanApproval = input.human_approved === true && typeof input.approver_user_id === 'string' && input.approver_user_id.length > 0;
     if (candidate.human_required && !humanApproval) {
@@ -331,7 +337,7 @@ export class MemoryCandidateService {
     if (process.env.PROOF_RUN_MEMORY_FLYWHEEL === 'false') return { ok: false, reason: 'flywheel_disabled_by_env' };
     try {
       const candidate = this.get(candidateId);
-      if (!candidate || candidate.promotion_status !== 'promoted') return { ok: false, reason: 'candidate_not_found_or_not_promoted' };
+      if (candidate.status !== 'promoted' || candidate.promotion_status !== 'promoted') return { ok: false, reason: 'candidate_not_found_or_not_promoted' };
       const QDRANT_URL = (process.env.QDRANT_URL || '').replace(/\/$/, '');
       const OLLAMA_URL = (process.env.OLLAMA_URL || '').replace(/\/$/, '');
       if (!QDRANT_URL || !OLLAMA_URL) return { ok: false, reason: 'qdrant_or_ollama_url_unset' };
@@ -359,6 +365,8 @@ export class MemoryCandidateService {
       const state = await ensureCollection(QDRANT_URL, COLLECTION, { ...json, ...auth }, vector.length, model);
       if (state.status !== 'ready') return { ok: false, reason: `qdrant_unavailable:${state.reason}` };
 
+      // A review can revoke a candidate while the embedding and collection checks are in flight.
+      if (!readPromotedMemoryCandidate(this.db, candidateId)) return { ok: false, reason: 'candidate_not_found_or_not_promoted' };
       const upsertRes = await fetchTO(`${QDRANT_URL}/collections/${COLLECTION}/points`, {
         method: 'PUT',
         headers: { ...json, ...auth },
