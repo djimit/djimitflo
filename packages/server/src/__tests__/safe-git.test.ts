@@ -82,10 +82,10 @@ describe('SAFE_GIT_CONFIG', () => {
   });
 
   it('forwards extra trusted config entries (and drops none)', () => {
-    expect(safeGit(repo, ['config', '--get', 'user.name'], { config: ['user.name=loop', 'user.email=loop@djimitflo'] }).trim()).toBe('loop');
-    expect(safeGit(repo, ['config', '--get', 'user.email'], { config: ['user.name=loop', 'user.email=loop@djimitflo'] }).trim()).toBe('loop@djimitflo');
+    expect(safeGit(repo, ['config', '--get', 'djimitflo.testname'], { config: ['djimitflo.testname=loop', 'djimitflo.testemail=loop@djimitflo'] }).trim()).toBe('loop');
+    expect(safeGit(repo, ['config', '--get', 'djimitflo.testemail'], { config: ['djimitflo.testname=loop', 'djimitflo.testemail=loop@djimitflo'] }).trim()).toBe('loop@djimitflo');
     // a config entry that is not forwarded would make git exit 1 instead of returning the value
-    expect(() => safeGit(repo, ['config', '--get', 'user.name'], { config: [] })).toThrow();
+    expect(() => safeGit(repo, ['config', '--get', 'djimitflo.testname'], { config: [] })).toThrow();
   });
 });
 
