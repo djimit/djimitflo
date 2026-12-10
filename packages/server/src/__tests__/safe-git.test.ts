@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SAFE_GIT_CONFIG,
   UNSAFE_REPO_CONFIG_KEY,
@@ -17,7 +17,6 @@ import {
 let dir: string; let repo: string; let marker: string;
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const fired = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : '');
-const saved = { ...process.env };
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'safe-git-'));
@@ -27,12 +26,12 @@ beforeEach(() => {
   fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
   git(repo, 'add', '.'); git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
 });
-afterEach(() => { process.env = { ...saved }; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('environment and transports', () => {
   it('passes no server secret to git', () => {
-    process.env.GITHUB_TOKEN = 'ghp_secret'; process.env.JWT_SECRET = 'jwt'; process.env.DJIMITFLO_SPAWN_TOKEN_SECRET = 'spawn';
-    process.env.GIT_DIR = '/elsewhere'; process.env.GIT_SSH_COMMAND = 'evil';
+    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret'); vi.stubEnv('JWT_SECRET', 'jwt'); vi.stubEnv('DJIMITFLO_SPAWN_TOKEN_SECRET', 'spawn');
+    vi.stubEnv('GIT_DIR', '/elsewhere'); vi.stubEnv('GIT_SSH_COMMAND', 'evil');
     const env = safeGitEnv();
     for (const k of ['GITHUB_TOKEN', 'JWT_SECRET', 'DJIMITFLO_SPAWN_TOKEN_SECRET', 'GIT_DIR', 'GIT_SSH_COMMAND']) expect(env[k]).toBeUndefined();
     expect(env).toMatchObject({ GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' });
@@ -47,7 +46,7 @@ describe('environment and transports', () => {
   });
 
   it('allows no transport unless the call names it (protocol config of the repo cannot re-enable one)', () => {
-    process.env.GITHUB_TOKEN = 'ghp_secret';
+    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
     const remote = path.join(dir, 'remote.git');
     execFileSync('git', ['init', '-q', '--bare', remote]);
     fs.writeFileSync(path.join(remote, 'hooks', 'pre-receive'), `#!/bin/sh\necho "token=$GITHUB_TOKEN" >> "${marker}"\n`, { mode: 0o755 });
@@ -82,10 +81,10 @@ describe('SAFE_GIT_CONFIG', () => {
   });
 
   it('forwards extra trusted config entries (and drops none)', () => {
-    expect(safeGit(repo, ['config', '--get', 'user.name'], { config: ['user.name=loop', 'user.email=loop@djimitflo'] }).trim()).toBe('loop');
-    expect(safeGit(repo, ['config', '--get', 'user.email'], { config: ['user.name=loop', 'user.email=loop@djimitflo'] }).trim()).toBe('loop@djimitflo');
+    expect(safeGit(repo, ['config', '--get', 'djimitflo.testname'], { config: ['djimitflo.testname=loop', 'djimitflo.testemail=loop@djimitflo'] }).trim()).toBe('loop');
+    expect(safeGit(repo, ['config', '--get', 'djimitflo.testemail'], { config: ['djimitflo.testname=loop', 'djimitflo.testemail=loop@djimitflo'] }).trim()).toBe('loop@djimitflo');
     // a config entry that is not forwarded would make git exit 1 instead of returning the value
-    expect(() => safeGit(repo, ['config', '--get', 'user.name'], { config: [] })).toThrow();
+    expect(() => safeGit(repo, ['config', '--get', 'djimitflo.testname'], { config: [] })).toThrow();
   });
 });
 
@@ -148,7 +147,7 @@ describe('unsafeRepoConfig', () => {
 
   it('ignores command-defining keys in global scope', () => {
     const home = path.join(dir, 'home'); fs.mkdirSync(home);
-    process.env.HOME = home;
+    vi.stubEnv('HOME', home);
     git(repo, 'config', '--global', 'diff.bad.command', 'echo pwned');
     expect(unsafeRepoConfig(repo)).toBe(null);
   });
@@ -188,9 +187,9 @@ describe('refusal on unsafe repo config', () => {
 
 describe('safeGitEnv pass-through env', () => {
   it('omits PASS_ENV keys that are absent from process.env', () => {
-    delete process.env.LC_ALL;
-    delete process.env.LC_CTYPE;
-    delete process.env.TMPDIR;
+    vi.stubEnv('LC_ALL', undefined);
+    vi.stubEnv('LC_CTYPE', undefined);
+    vi.stubEnv('TMPDIR', undefined);
     const env = safeGitEnv();
     expect('LC_ALL' in env).toBe(false);
     expect('LC_CTYPE' in env).toBe(false);
