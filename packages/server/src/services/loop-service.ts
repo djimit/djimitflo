@@ -402,6 +402,16 @@ function recordedAttestation(input: CheckerVerdictInput, actor?: VerdictActor): 
 }
 
 const DIRECT_TESTS_SCRIPT = 'test:changed:direct';
+/** Descriptive worker output, never an input to admission or verification. Older runners have no count report. */
+function directTestEvidence(stdout: string) {
+  const match = /^direct-evidence selected=(\d{1,8}) discovered=(\d{1,8}) executed=(\d{1,8})$/m.exec(stdout);
+  return {
+    selected_files: match ? Number(match[1]) : null,
+    discovered_tests: match ? Number(match[2]) : null,
+    executed_tests: match ? Number(match[3]) : null,
+    fallback: /^direct-evidence fallback=outside_workspace_source$/m.test(stdout) ? 'outside_workspace_source' : null,
+  };
+}
 /** LOOP_CHECK_DIRECT_TESTS_MODE = off | shadow | on (default off) */
 export const directTestsMode = (env: NodeJS.ProcessEnv = process.env): 'off' | 'shadow' | 'on' =>
   env.LOOP_CHECK_DIRECT_TESTS_MODE === 'on' ? 'on' : env.LOOP_CHECK_DIRECT_TESTS_MODE === 'shadow' ? 'shadow' : 'off';
@@ -1213,13 +1223,17 @@ export class LoopService {
         duration_ms: Date.now() - startedAt, // prod 2026-11-21: 18 of 144 makers hit the test:changed cap and nothing said how close the others came
         stdout_path: stdoutPath,
         stderr_path: stderrPath,
-        ...(direct === 'on' ? { ran_script: ranScript } : {}),
+        ...(direct === 'on' ? { ran_script: ranScript, direct_evidence: directTestEvidence(result.stdout ?? '') } : {}),
         // shadow: what the direct selection would have said, next to the unchanged verdict of test:changed
         ...(direct === 'shadow' ? { direct_shadow: await (async () => {
           const t = Date.now();
           const r = await spawnAsync('npm', ['run', DIRECT_TESTS_SCRIPT], { cwd: makerLease.worktree_path!, timeout: timeoutMs, env: this.buildRuntimeEnv(), maxBuffer: 5 * 1024 * 1024 });
           const to = Boolean(r.error && r.error.message.includes('ETIMEDOUT'));
-          return { status: r.status === 0 && !to ? 'pass' : 'fail', exit_status: typeof r.status === 'number' ? r.status : null, timed_out: to, duration_ms: Date.now() - t };
+          const evidence = directTestEvidence(r.stdout ?? '');
+          let status = 'fail';
+          if (!to && r.status === 0) status = evidence.executed_tests ? 'pass' : 'inconclusive';
+          if (!to && r.status === 2 && evidence.executed_tests !== null) status = 'inconclusive';
+          return { ...evidence, status, exit_status: typeof r.status === 'number' ? r.status : null, timed_out: to, duration_ms: Date.now() - t };
         })() } : {}),
       };
     })());

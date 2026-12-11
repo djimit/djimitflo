@@ -128,7 +128,10 @@ describe('runDeterministicChecks: test:assertion-strength', () => {
     expect(await check()).toMatchObject({ status: 'fail' });
     expect((await check()).direct_shadow).toBeUndefined();
     vi.stubEnv('LOOP_CHECK_DIRECT_TESTS_MODE', 'shadow');
-    expect(await check()).toMatchObject({ status: 'fail', direct_shadow: { status: 'pass', exit_status: 0, timed_out: false } });
+    expect(await check()).toMatchObject({ status: 'fail', direct_shadow: { status: 'inconclusive', exit_status: 0, timed_out: false, executed_tests: null } });
+    fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\nif [ "$2" = test:changed:direct ]; then echo "direct-evidence selected=1 discovered=2 executed=0"; exit 2; fi\nexit 0\n', { mode: 0o755 });
+    expect(await check()).toMatchObject({ status: 'pass', direct_shadow: { status: 'inconclusive', selected_files: 1, discovered_tests: 2, executed_tests: 0 } });
+    fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\n[ "$2" = test:changed:direct ] && exit 0\nexit 1\n', { mode: 0o755 });
     vi.stubEnv('LOOP_CHECK_DIRECT_TESTS_MODE', 'on');
     expect(await check()).toMatchObject({ status: 'pass', ran_script: 'test:changed:direct' });
     expect(EVOLUTION_FLAGS).toContainEqual({ name: 'LOOP_CHECK_DIRECT_TESTS_MODE', acting: true });

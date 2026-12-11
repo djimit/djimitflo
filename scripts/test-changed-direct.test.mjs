@@ -26,3 +26,37 @@ assert.deepEqual(select(['packages/server/src/services/lonely.ts'], tests, read)
 for (const f of ['package.json', 'packages/server/package.json', 'packages/server/vitest.config.ts', 'scripts/x.mjs'])
   assert.match(select(['packages/server/src/services/a.ts', f], tests, read).fallback, /not a workspace source file/);
 console.log('test-changed-direct: ok');
+
+// Exercise the command through git selection, npm workspace dispatch and Vitest discovery.
+const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } = await import('node:fs');
+const { tmpdir } = await import('node:os');
+const { join, resolve } = await import('node:path');
+const { spawnSync } = await import('node:child_process');
+const root = mkdtempSync(join(tmpdir(), 'direct-evidence-'));
+const write = (p, value) => writeFileSync(join(root, p), value);
+const run = (...args) => spawnSync(args[0], args.slice(1), { cwd: root, encoding: 'utf8' });
+try {
+  for (const ws of ['server', 'shared', 'agent-catalog']) {
+    mkdirSync(join(root, 'packages', ws, 'src'), { recursive: true });
+    write('packages/' + ws + '/package.json', JSON.stringify({
+      name: '@fixture/' + ws, type: 'module', scripts: { build: 'node -v', test: 'vitest run --passWithNoTests' },
+    }));
+  }
+  write('package.json', JSON.stringify({ private: true, workspaces: ['packages/*'] }));
+  write('.gitignore', 'node_modules\n');
+  symlinkSync(resolve(import.meta.dirname, '../node_modules'), join(root, 'node_modules'), 'dir');
+  assert.equal(run('git', 'init', '-q').status, 0);
+  assert.equal(run('git', 'add', '.').status, 0);
+  assert.equal(run('git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'fixture').status, 0);
+  const check = () => run(process.execPath, resolve(import.meta.dirname, 'test-changed-direct.mjs'));
+  write('packages/server/src/lonely.ts', 'export const value = 2;');
+  assert.equal(check().status, 2, 'empty selection is inconclusive');
+  write('packages/server/src/a.test.js', "import { it } from 'vitest'; it.skip('unused', () => {});");
+  assert.equal(check().status, 2, 'skipped tests cannot verify a change');
+  write('packages/server/src/a.test.js', "import { it, expect } from 'vitest'; it('checks', () => expect(2).toBe(2));");
+  const positive = check();
+  assert.equal(positive.status, 0, positive.stderr);
+  assert.match(positive.stdout, /direct-evidence selected=1 discovered=1 executed=1/);
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}

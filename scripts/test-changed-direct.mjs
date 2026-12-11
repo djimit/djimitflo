@@ -14,6 +14,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const TEST_RE = /\.test\.[cm]?[jt]sx?$/;
@@ -46,14 +47,53 @@ function main() {
   const changed = [...new Set([...git('diff', '--name-only', 'HEAD'), ...git('ls-files', '--others', '--exclude-standard')])];
   const tests = git('ls-files', '--cached', '--others', '--exclude-standard', 'packages').filter((f) => TEST_RE.test(f));
   const sel = select(changed, tests, (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } });
-  if (sel.fallback) { console.log(`direct-tests: fallback to test:changed (${sel.fallback})`); process.exit(npm('run', 'test:changed')); }
+  if (sel.fallback) {
+    console.log('direct-evidence fallback=outside_workspace_source');
+    console.log(`direct-tests: fallback to test:changed (${sel.fallback})`);
+    process.exit(npm('run', 'test:changed'));
+  }
   const n = Object.values(sel.byWorkspace).flat().length;
   console.log(`direct-tests: ${n} test file(s) for ${changed.length} changed file(s)`);
-  if (!n) return; // like --passWithNoTests; the full suite runs in CI
+  let discovered = 0;
+  let executed = 0;
+  const reportCounts = () => console.log(`direct-evidence selected=${n} discovered=${discovered} executed=${executed}`);
+  if (!n) {
+    reportCounts();
+    process.exitCode = 2;
+    return;
+  }
   for (const ws of ['shared', 'agent-catalog']) if (npm('run', 'build', '-w', `packages/${ws}`)) process.exit(1);
-  for (const [ws, files] of Object.entries(sel.byWorkspace)) {
-    const status = npm('run', 'test', '-w', `packages/${ws}`, '--', ...files.map((f) => f.slice(`packages/${ws}/`.length)));
-    if (status) process.exit(status);
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'direct-vitest-'));
+  try {
+    let incomplete = false;
+    for (const [ws, files] of Object.entries(sel.byWorkspace)) {
+      const report = path.join(temporary, ws + '.json');
+      const status = npm('run', 'test', '-w', `packages/${ws}`, '--', ...files.map((f) => f.slice(`packages/${ws}/`.length)),
+        '--reporter=default', '--reporter=json', '--outputFile.json', report);
+      if (!fs.existsSync(report)) {
+        console.error('direct-tests: workspace report missing');
+        process.exitCode = status || 2;
+        return;
+      }
+      const suites = JSON.parse(fs.readFileSync(report, 'utf8')).testResults;
+      for (const file of files) {
+        const matching = suites.filter((suite) => suite.name === path.resolve(file));
+        const cases = matching.length === 1 ? matching[0].assertionResults : [];
+        const ran = cases.filter((test) => test.status === 'passed' || test.status === 'failed').length;
+        discovered += cases.length;
+        executed += ran;
+        if (!ran) incomplete = true;
+      }
+      if (status) {
+        reportCounts();
+        process.exitCode = status;
+        return;
+      }
+    }
+    reportCounts();
+    if (incomplete) process.exitCode = 2;
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
   }
 }
 
