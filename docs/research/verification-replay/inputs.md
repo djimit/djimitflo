@@ -26,3 +26,21 @@ python3 -m unittest discover -s scripts -p 'test_verification_replay*.py'
 - `WorktreeManager.applySourceWorkingTreeDiff` already uses binary tracked diffs against HEAD. The offline Git contract test exercises that primitive on an explicit already-tracked file in an isolated repository, with staged and subsequent unstaged changes, compares complete projected tree IDs, and leaves an untracked file behind. Its existing general-purpose wrapper also copies untracked files and is unsuitable for automatic immutable retention.
 - Production needs a scheduler-owned, repository-scoped allowlist before maker execution, a retained tree object for that authorized projection before the first check, and check execution on that sealed projection. Check digest, arguments, dependency/runtime identity, ownership, cancellation and retention must also match before a retry. The later draft-publication checkpoint is created after verification. Persisting a seal retrospectively on the surviving mutable worktree cannot establish which bytes the historical check saw.
 - A new checker can independently evaluate a reconstructed historical candidate, labelled as a fresh experiment. Keep historical outcomes and production decisions unchanged. This probe records no verdict and executes no repository code.
+
+## Capturing a future controlled task
+
+Use only a locally authorized scratch checkout with trusted Git administration whose **entire pinned base** and individually selected source files have been approved for this experiment. Keep the output in a user-private directory outside all participating Git checkouts. The capsule constructs its own Git index. It records a projection of the declared source files on the pinned base. The first check and its retry must both run in independently restored projections. Historical checks on an arbitrary dirty worktree cannot be certified retroactively.
+
+```sh
+python3 scripts/verification-replay-tree.py capture \
+  --approved-checkout /private/scratch/public-fixture --base FULL_HEAD_SHA \
+  --path src/example.ts --output /private/evidence/candidate.json
+python3 scripts/verification-replay-tree.py restore \
+  --approved-checkout /private/scratch/public-fixture \
+  --artifact /private/evidence/candidate.json --expect-sha256 PINNED_MANIFEST_SHA256 \
+  --output /private/evidence/independent-attempt-01
+```
+
+Record the capture's `manifest_sha256` in the independent task receipt before verification. Supply that same digest on every restore. Both operations require fresh output paths. Capture reads only caller-declared, already-tracked regular source files, with no symlink traversal. It supports up to 64 paths, 1 MiB per file and 4 MiB total on POSIX SHA-1 Git repositories. Obvious sensitive paths and key formats are refused. Explicit source classification remains required. The private JSON contains source bytes and belongs outside version control.
+
+Restore reuses the authorized repository's base objects, validates the manifest, scope and projected tree, and creates a fresh checkout with its own local object store. The worktree shows the selected changes relative to the original base for changed-test discovery. Base history is shallow. External dependency mounts, ignored build products and other untracked files are excluded. A link escaping the private output directory, an absolute link or a link into Git metadata refuses restoration. The output reports unavailable links inside the capsule. If a check needs such a dependency, classify it as unavailable. Restoring a tree authenticates tracked inputs; a production retry also needs independently pinned dependencies, tooling, acceptance contract and authorization. No builds or model calls run from this CLI.
