@@ -46,6 +46,10 @@ export function triedTasks(db: Database, speciesKey: string): Set<string | null>
 }
 
 export function infraFailing(db: Database, speciesKey: string, since: string): boolean {
+  return gymInfraBreaker(db, speciesKey, since, Date.now(), process.env).benched;
+}
+
+export function gymInfraBreaker(db: Database, speciesKey: string, since: string, now: number, env: NodeJS.ProcessEnv) {
   // a success proves the species works: only discards after its latest success count (prod 2026-09-27: atomic@llama-router
   // was benched by three discards from since-fixed bugs, two of them before and after two successes)
   const lastSuccess = (db.prepare(`SELECT MAX(created_at) AS t FROM loop_runs WHERE json_extract(metadata, '$.gym.species') = ? AND json_extract(metadata, '$.gym.canary') IS NULL AND ${NOT_PL} AND json_extract(metadata, '$.gym_result.status') = 'success'`)
@@ -53,11 +57,12 @@ export function infraFailing(db: Database, speciesKey: string, since: string): b
   const from = lastSuccess && lastSuccess > since ? lastSuccess : since;
   const trips = db.prepare(`SELECT COUNT(*) AS n, MAX(created_at) AS last FROM loop_runs WHERE json_extract(metadata, '$.gym.species') = ? AND json_extract(metadata, '$.gym.canary') IS NULL AND ${NOT_PL} AND json_extract(metadata, '$.gym_result.reason') LIKE 'infra:%' AND created_at > ?`)
     .get(speciesKey, from) as { n: number; last: string | null };
-  if (trips.n < (Number(process.env.EVOLUTION_GYM_INFRA_TRIP) || 3)) return false;
+  const threshold = Number(env.EVOLUTION_GYM_INFRA_TRIP) || 3;
   // half-open: after a quiet cool-down one probe attempt is let through (prod 2026-09-27: a fixed worker stayed benched for
   // the rest of the 24 h window); a new infra discard re-opens the breaker for another cool-down
-  const coolDownMs = Number(process.env.EVOLUTION_GYM_BREAKER_RETRY_MS) || 2 * 3_600_000;
-  return !trips.last || Date.now() - new Date(trips.last.replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(trips.last) ? '' : 'Z')).getTime() < coolDownMs;
+  const coolDownMs = Number(env.EVOLUTION_GYM_BREAKER_RETRY_MS) || 2 * 3_600_000;
+  const benched = trips.n >= threshold && (!trips.last || now - new Date(trips.last.replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(trips.last) ? '' : 'Z')).getTime() < coolDownMs);
+  return { benched, discards: trips.n, lastDiscard: trips.last };
 }
 
 export const gymEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env.EVOLUTION_GYM_ENABLED === 'true';
