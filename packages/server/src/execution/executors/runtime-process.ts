@@ -59,7 +59,18 @@ export function spawnRuntime(command: string, args: readonly string[], options: 
     // A verifier has its own wall-clock deadline. When its wrapper exits early, let its
     // inherited output drain normally until that deadline rather than killing live test workers.
     const closed = runtimeProcessClosed(child);
+    if (exitGraceMs === 'after-close') {
+      child.once('exit', () => {
+        // An escaped descendant can hold a pipe without belonging to this group. Once the group
+        // is known to be empty, discard its numeric id before the later timeout or stream closure.
+        if (!processGroupExists(pgid)) {
+          groupLeaders.delete(child);
+          liveGroups.delete(pgid);
+        }
+      });
+    }
     child.once(exitGraceMs === 'after-close' ? 'close' : 'exit', () => {
+      if (!groupLeaders.has(child)) return;
       const reap = setTimeout(() => {
         if (processGroupExists(pgid)) { try { process.kill(-pgid, 'SIGKILL'); } catch { /* raced */ } }
         liveGroups.delete(pgid);
