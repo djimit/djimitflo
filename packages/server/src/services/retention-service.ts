@@ -105,7 +105,7 @@ export class RetentionService {
       this.deleteOlderThan('trajectory_steps', 'created_at', cutoff),
       // Vector memories (only those without explicit TTL)
       this.deleteOlderThan('vector_memories', 'created_at', cutoff, 'ttl IS NULL'),
-      this.deleteOlderThan('cognitive_episodes', 'recorded_at', cutoff),
+      this.purgeTable('cognitive_episodes', cutoff, () => this.deleteExpiredEpisodes(cutoff)),
       this.deleteOlderThan('cognitive_patterns', 'last_seen_at', cutoff),
       this.deleteOlderThan('llm_provider_metrics', 'created_at', metricsCutoff),
       this.deleteOlderThan('model_routing_decisions', 'created_at', metricsCutoff),
@@ -155,17 +155,37 @@ export class RetentionService {
 
   // ─── Private ──────────────────────────────────────────────────────────
 
+  private deleteExpiredEpisodes(cutoff: string): number | null {
+    return this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(cognitive_episodes)').all() as Array<{ name: string; type: string }>;
+      if (!columns.length) return null;
+      const clocks = columns.filter(c => c.name === 'created_at' || c.name === 'recorded_at');
+      if (clocks.length !== 1 || clocks[0].type.toUpperCase() !== 'TEXT') throw new Error('Unsupported cognitive episode retention clock');
+      const clock = clocks[0].name;
+      // Producers write SQLite UTC timestamps or ISO UTC timestamps. Reject malformed or unknown formats
+      // before deleting any row, including SQLite date functions' numeric and relative-time inputs.
+      const normalized = `replace(rtrim(${clock}, 'Z'), 'T', ' ')`;
+      const valid = `(strftime('%Y-%m-%d %H:%M:%S', ${clock}) = substr(${normalized}, 1, 19)
+        AND (length(${normalized}) = 19 OR substr(${normalized}, 20) GLOB '.[0-9][0-9][0-9]'))`;
+      if (this.db.prepare(`SELECT 1 FROM cognitive_episodes WHERE ${valid} IS NOT 1 LIMIT 1`).get())
+        throw new Error('Invalid cognitive episode retention timestamp');
+      return this.db.prepare(`DELETE FROM cognitive_episodes WHERE julianday(${clock}) < julianday(?)`).run(cutoff).changes;
+    }).immediate();
+  }
+
   private deleteOlderThan(table: string, column: string, cutoff: string, extraWhere?: string): PurgeResult {
+    const where = extraWhere ? `WHERE ${column} < ? AND ${extraWhere}` : `WHERE ${column} < ?`;
+    return this.purgeTable(table, cutoff, () => this.db.prepare(`DELETE FROM ${table} ${where}`).run(cutoff).changes);
+  }
+
+  private purgeTable(table: string, cutoff: string, remove: () => number | null): PurgeResult {
     try {
-      const where = extraWhere
-        ? `WHERE ${column} < ? AND ${extraWhere}`
-        : `WHERE ${column} < ?`;
-      const result = this.db.prepare(`DELETE FROM ${table} ${where}`).run(cutoff);
-      return { table, status: 'ok', deleted: result.changes, cutoff };
+      const deleted = remove();
+      return { table, status: deleted === null ? 'missing' : 'ok', deleted: deleted ?? 0, cutoff };
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       // only "no such table" is the known no-op (its owning service has not created it yet)
-      if (/^no such table/i.test(error)) return { table, status: 'missing', deleted: 0, cutoff };
+      if (error === `no such table: ${table}`) return { table, status: 'missing', deleted: 0, cutoff };
       return { table, status: 'error', deleted: null, cutoff, error: error.slice(0, 200) };
     }
   }
