@@ -53,3 +53,35 @@ it('UX-21: KB pages store model + dim, a mismatched page is counted and never re
   expect(embeddingDimMismatch()).toEqual({ kb_pages: 1 });
   expect(buildEvolutionEvidence(db, {}, Date.now()).embedding_dim_mismatch).toEqual({ strict: false, by_store: { kb_pages: 1 } });
 });
+
+it('KB search excludes legacy and foreign model spaces until explicitly re-ingested with the query model', async () => {
+  vi.stubEnv('NVIDIA_API_KEY', 'k');
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'off');
+  vi.stubEnv('EMBEDDING_MODEL', 'first-model');
+  const pages = ['foreign.md', 'legacy.md'].map(path => ({ path, title: 'Topic', body: 'Same text' }));
+  const fake = vi.fn<typeof fetch>(async () => Response.json({ data: [{ embedding: [1, 0] }] }));
+  await ingestKbPages(db, 'fixture', pages, fake);
+  db.prepare('UPDATE kb_pages SET embedding_model = NULL WHERE path = ?').run('legacy.md');
+  vi.stubEnv('EMBEDDING_MODEL', 'second-model');
+  const subject = { type: 'panel', id: 'p' };
+  fake.mockClear();
+  expect(await kbContext(db, subject, 'Topic', 3, fake)).toBeNull();
+  expect(fake).not.toHaveBeenCalled();
+  const unavailable: typeof fetch = async () => new Response(null, { status: 410 });
+  expect((await ingestKbPages(db, 'fixture', [pages[1]], unavailable)).failed).toEqual(['legacy.md']);
+  expect(db.prepare('SELECT embedding_model FROM kb_pages WHERE path = ?').get('legacy.md')).toEqual({ embedding_model: null });
+
+  const respond: typeof fetch = async (_url, init) => {
+    expect(JSON.parse(String(init?.body)).model).toBe('second-model');
+    vi.stubEnv('EMBEDDING_MODEL', 'next-model');
+    return Response.json({ data: [{ embedding: [1, 0] }] });
+  };
+  expect((await ingestKbPages(db, 'fixture', [pages[1]], respond)).accepted).toEqual(['legacy.md']);
+  expect(db.prepare('SELECT embedding_model FROM kb_pages WHERE path = ?').get('legacy.md')).toEqual({ embedding_model: 'second-model' });
+  vi.stubEnv('EMBEDDING_MODEL', 'second-model');
+  const result = await kbContext(db, subject, 'Topic', 3, respond);
+  expect(result).toContain('[kb:legacy.md]');
+  expect(result).not.toContain('foreign.md');
+  expect(db.prepare("SELECT model FROM judgments WHERE judgment = 'kb_retrieval'").get()).toEqual({ model: 'second-model' });
+});

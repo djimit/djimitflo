@@ -36,3 +36,23 @@ it('does not flag a refinement as a duplicate of its parent (lineage, not duplic
   expect(await checkProposalDuplicate(db, { id: 'child', title: 't', description: 'd' }, vec([1, 0]))).toBeNull();
   expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'proposal_near_duplicate'").get()).toEqual({ n: 0 });
 });
+
+it('compares only embeddings from the requested model even when two models return identical vectors', async () => {
+  vi.stubEnv('PROPOSAL_DEDUPE_MODE', 'shadow');
+  vi.stubEnv('NVIDIA_API_KEY', 'k');
+  const proposal = (id: string) => ({ id, title: 'title', description: 'description' });
+  vi.stubEnv('EMBEDDING_MODEL', 'first-model');
+  await checkProposalDuplicate(db, proposal('old'), vec([1, 0]));
+  vi.stubEnv('EMBEDDING_MODEL', 'second-model');
+  expect(await checkProposalDuplicate(db, proposal('new'), vec([1, 0]))).toBeNull();
+
+  const respond: typeof fetch = async (_url, init) => {
+    expect(JSON.parse(String(init?.body)).model).toBe('second-model');
+    vi.stubEnv('EMBEDDING_MODEL', 'next-model');
+    return Response.json({ data: [{ embedding: [1, 0] }] });
+  };
+  expect(await checkProposalDuplicate(db, proposal('repeat'), respond)).toEqual({ id: 'new', score: 1 });
+  expect(db.prepare('SELECT model FROM proposal_embeddings WHERE proposal_id = ?').get('repeat')).toEqual({ model: 'second-model' });
+  expect(db.prepare("SELECT subject_id, model FROM judgments WHERE judgment = 'proposal_near_duplicate'").all())
+    .toEqual([{ subject_id: 'repeat', model: 'second-model' }]);
+});
