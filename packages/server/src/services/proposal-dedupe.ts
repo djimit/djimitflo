@@ -13,7 +13,7 @@ import { dimsMatch } from './embedding-dims';
  */
 export const proposalDedupeEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env.PROPOSAL_DEDUPE_MODE === 'shadow' && Boolean(env.NVIDIA_API_KEY);
 
-const configuredEmbeddingModel = () => process.env.EMBEDDING_MODEL || 'nvidia/nemotron-3-embed-1b';
+export const configuredEmbeddingModel = () => process.env.EMBEDDING_MODEL || 'nvidia/nemotron-3-embed-1b';
 
 /** `source` (re-20261105 C4): where the text came from (e.g. 'kb_page') for the egress shadow judgment on the ledger row. */
 export async function embed(text: string, fetchFn: typeof fetch = fetch, inputType: 'passage' | 'query' = 'passage', source?: string, model = configuredEmbeddingModel()): Promise<Float32Array | null> {
