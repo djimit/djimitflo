@@ -94,7 +94,7 @@ interface ApprovalLike { id: string; title?: string | null; risk_level?: string 
 const parse = (v: unknown): Record<string, unknown> => (typeof v === 'string' ? (() => { try { return JSON.parse(v) as Record<string, unknown>; } catch { return {}; } })() : (v ?? {}) as Record<string, unknown>);
 
 /** TG-2: what the operator needs to decide, from approval → task → maker lease → loop run → goal → proposal. Null when unlinked. */
-export interface ApprovalContext { lane: string | null; proposal: string | null; files: string[]; run_id: string | null; role: string | null; why: string | null }
+export interface ApprovalContext { lane: string | null; proposal: string | null; files: string[]; run_id: string | null; lease_id: string; role: string | null; why: string | null }
 export function approvalContext(db: Database, a: ApprovalLike): ApprovalContext | null {
   try {
     const leaseId = /^loop-worker-(.+)-[0-9a-f]{8}$/.exec(String(a.task_id ?? ''))?.[1];
@@ -111,7 +111,7 @@ export function approvalContext(db: Database, a: ApprovalLike): ApprovalContext 
     const assessment = parse(parse(a.request_data).assessment);
     const rules = Array.isArray(assessment.matched_rules) ? (assessment.matched_rules as unknown[]).map(String) : [];
     const why = rules.length || assessment.explanation ? [rules.join(', '), assessment.explanation].filter(Boolean).join(' — ') : null;
-    return { lane: run?.loop_name ?? null, proposal: proposal?.title ?? null, files, run_id: run?.id ?? null, role: lease.role, why: why ? String(why) : null };
+    return { lane: run?.loop_name ?? null, proposal: proposal?.title ?? null, files, run_id: run?.id ?? null, lease_id: leaseId, role: lease.role, why: why ? String(why) : null };
   } catch { return null; }
 }
 
@@ -129,6 +129,7 @@ export function approvalMessage(a: ApprovalLike, ctx: ApprovalContext | null = n
     ctx?.run_id ? `Run: ${clean(ctx.run_id, 40).slice(0, 8)}` : null,
     a.expires_at ? `Expires: ${clean(a.expires_at, 25)}` : null,
     `Id: ${clean(a.id, 40)}`,
+    ctx?.lease_id ? `Lease: ${clean(ctx.lease_id, 64)}` : null,
   ].filter(Boolean).join('\n');
   return text.slice(0, 1000);
 }
