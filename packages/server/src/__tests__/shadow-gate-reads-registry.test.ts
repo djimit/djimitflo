@@ -57,6 +57,8 @@ const GATE_READS: Entry[] = [
   { file: 'services/value-allocator.ts', pattern: 'modeCheck', count: 6, kind: 'infrastructure', why: 'GATE_READ_JUDGMENTS: which enforce rows a gate consumed; shadow-row counting' },
   { file: 'services/test-assertion-strength.ts', pattern: 'assertionStrengthVerdict', count: 1, kind: 'infrastructure', why: 'the definition' },
   // ── not_a_judgment: another component's mode ──
+  { file: 'services/execution-receipt.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment',
+    why: 'assignment skill-route mode excludes a hypothetical skill from receipt provenance; independent checks determine the verdict' },
   { file: 'services/loop-service.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: "display of a deterministic check's shadow status" },
   { file: 'services/inference-budget.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: 'inference budget would_pause (its own shadow flag)' },
   { file: 'services/asg/oracle-lane.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: 'oracle lane shadow verification stop' },

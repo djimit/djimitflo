@@ -472,6 +472,23 @@ describe('outcome → memory / skill candidate', () => {
     db.exec("UPDATE worker_leases SET capability_id='registered' WHERE id='sibling'");
     expect(executionReceipt(db, 'sibling')).toMatchObject({ capability_id: 'registered', skill_hash: null });
   });
+  it('produces the same verified outcome and review candidate with a shadow suggestion as with no route', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('on');
+    const observe = () => {
+      const outcome = recordSignalOutcome(db, 'g', 'r', 'completed');
+      const candidate = db.prepare(`SELECT content, memory_type, store, status, promotion_status FROM memory_candidates
+        WHERE id=?`).get(outcome?.candidate_id);
+      return { verdict: outcome?.decision, receipt: outcome?.receipt, candidate };
+    };
+    db.exec('SAVEPOINT baseline');
+    db.exec("DELETE FROM loop_events WHERE id='ev-r'");
+    const baseline = observe();
+    expect(baseline).toMatchObject({ verdict: 'verified', receipt: { capability_id: null, skill_hash: null },
+      candidate: { memory_type: 'engineering_rule', status: 'review_required' } });
+    db.exec('ROLLBACK TO baseline; RELEASE baseline');
+    db.exec("UPDATE loop_events SET metadata=json_set(metadata,'$.skill_route.mode','shadow','$.skill_route.would_deliver',1) WHERE id='ev-r'");
+    expect(observe()).toEqual(baseline);
+  });
   it('keeps shadow bookkeeping independent of an explicit settlement with the bridge on', () => {
     signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('shadow');
     expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toMatchObject({ decision: 'verified', candidate_id: null });
