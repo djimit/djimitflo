@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import { failureSignature } from './commons-failure-recurrence';
 import { SENSITIVE } from './commons-grounding';
-import { runReceipt, staleRunningMs, type ExecutionReceipt } from './execution-receipt';
+import { executionReceipt, runReceipt, staleRunningMs, type ExecutionReceipt } from './execution-receipt';
 import { MemoryCandidateService } from './memory-candidate-service';
 import { guardTick, markRun, noteScheduler } from './scheduler-registry';
 import { redactSecrets } from './secret-patterns';
@@ -285,13 +285,23 @@ export interface SignalOutcome { goal_id: string; signature: string; decision: '
  *              `failed` claim without an observed failure (expired approval, no run) is not a lesson about the change.
  * Once per goal. shadow records the decision and creates no candidate.
  */
-export function recordSignalOutcome(db: Database, goalId: string, runId: string | null, claimed: 'completed' | 'failed', env: NodeJS.ProcessEnv = process.env, now = Date.now(), memory: Pick<MemoryCandidateService, 'create'> = new MemoryCandidateService(db)): SignalOutcome | null {
+export function recordSignalOutcome(db: Database, goalId: string, run: string | { id: string; makerLeaseId: string } | null, claimed: 'completed' | 'failed', env: NodeJS.ProcessEnv = process.env, now = Date.now(), memory: Pick<MemoryCandidateService, 'create'> = new MemoryCandidateService(db)): SignalOutcome | null {
   const mode = signalBridgeMode(env);
   if (mode === 'off') return null;
   const [goal] = rows<{ objective: string; metadata: string }>(db, 'SELECT objective, metadata FROM goals WHERE id = ?', goalId);
   const origin = json(JSON.stringify(json(goal?.metadata).commons_signal ?? {})) as unknown as Partial<SignalOrigin>;
   if (!goal || !origin.signature || judged(db, 'commons_signal_outcome', goalId)) return null;
-  const receipt = runId ? runReceipt(db, runId, now) : null;
+  const runId = typeof run === 'string' ? run : run?.id;
+  const owned = runId && db.prepare('SELECT 1 FROM loop_runs WHERE id = ? AND goal_id = ?').get(runId, goalId);
+  let receipt: ExecutionReceipt | null = null;
+  if (owned && runId) {
+    if (run && typeof run === 'object') {
+      const observed = executionReceipt(db, run.makerLeaseId, now);
+      if (observed?.role === 'maker' && observed.run_id === runId) receipt = observed;
+    } else {
+      receipt = runReceipt(db, runId, now);
+    }
+  }
   // `failed` is an observed failure on the receipt. A goal that ended without one (an expired approval, a crash before any run)
   // says nothing about the change: unknown, and nothing is learned from it.
   const decision: SignalOutcome['decision'] = receipt?.verdict === 'verified' && claimed === 'completed' ? 'verified' : receipt?.verdict === 'failed' ? 'failed' : 'unknown';

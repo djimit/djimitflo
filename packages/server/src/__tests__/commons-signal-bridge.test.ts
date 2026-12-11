@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
+import { readFileSync } from 'node:fs';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { AgentCommunicationService } from '../services/agent-communication-service';
@@ -453,6 +454,28 @@ describe('outcome → memory / skill candidate', () => {
     expect(c).toMatchObject({ memory_type: 'engineering_rule', store: 'procedural', status: 'review_required', source_ref: 'signal:sig-1' });
     expect(c.promotion_status).not.toBe('promoted');
     expect(JSON.parse(c.metadata)).toMatchObject({ skill_candidate: true, origin: 'commons-signal-bridge', goal_id: 'g1', receipt: { verdict: 'verified', capability_id: 'cap-oracle-gate', skill_hash: 'sha256:abc' } });
+  });
+  it('keeps trial readiness tied to the reviewed candidate of the original verified goal', () => {
+    const query = readFileSync(new URL('../../../../docs/research/procedure-loop/commons-outcome-prescreen.sql', import.meta.url), 'utf8');
+    const read = () => db.prepare(query).get();
+    signalGoal('g1'); settledRun('r1', { goalId: 'g1' }); mode('on');
+    expect(read()).toMatchObject({ tagged_goals: 1, terminal_without_outcome: 1 });
+    recordSignalOutcome(db, 'g1', 'r1', 'completed');
+    expect(read()).toMatchObject({ terminal_without_outcome: 0, promoted_candidates_for_review: 0 });
+    db.exec(`UPDATE memory_candidates SET status='promoted', promotion_status='promoted',
+      metadata=json_set(metadata,'$.promoted_by','operator','$.approver_type','human','$.approver_user_id','operator','$.trust_level','validated')`);
+    expect(read()).toMatchObject({ promoted_candidates_for_review: 1, human_approved_subset: 1 });
+    db.exec("UPDATE memory_candidates SET status='rejected'");
+    expect(read()).toMatchObject({ promoted_candidates_for_review: 0, human_approved_subset: 0 });
+  });
+  it('cannot attribute a foreign run or a foreign maker to a settled goal', () => {
+    signalGoal('a'); signalGoal('b'); signalGoal('c'); mode('on');
+    const foreign = settledRun('rc', { goalId: 'c' });
+    settledRun('rb', { goalId: 'b' });
+    expect(recordSignalOutcome(db, 'a', 'rc', 'completed')).toMatchObject({ decision: 'unknown', receipt: null });
+    expect(recordSignalOutcome(db, 'b', { id: 'rb', makerLeaseId: foreign }, 'completed'))
+      .toMatchObject({ decision: 'unknown', receipt: null });
+    expect(candidates()).toEqual([]);
   });
   it('negative: a "completed" claim without independent verification is refused and teaches nothing', () => {
     signalGoal('g2'); settledRun('rn', { goalId: 'g2', checker: null }); mode('on');

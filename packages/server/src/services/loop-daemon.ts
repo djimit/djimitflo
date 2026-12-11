@@ -1084,8 +1084,6 @@ export class LoopDaemon {
       // 9b. Record the certified outcome; hand verified work to a human.
       if (allGatesPass) {
         try { new CommonsProposalReviewService(this.db).recordGoalOutcome(goal.id, 'completed', `run ${run.id} certified`); } catch { /* best-effort learning */ }
-        // COMMONS_SIGNAL_BRIDGE_MODE: the claim is 'completed'; what is learned follows the execution receipt (no-op off / non-signal goals)
-        try { recordSignalOutcome(this.db, goal.id, run.id, 'completed'); } catch { /* best-effort learning */ }
         // G4: hand verified work to a human as a draft PR (default off; records draft_pr_failed on any problem).
         try { await new LoopDraftPrService(this.db).openForRun(run.id); } catch { /* never fail the daemon over a PR */ }
         // M1 (29-10): the loop-learning closure (vacuous eval + unconsumed work items) is retired; stored closures stay readable.
@@ -1098,6 +1096,8 @@ export class LoopDaemon {
         .run(goalStatus, new Date().toISOString(), goal.id);
       this.db.prepare('UPDATE loop_runs SET status = ?, updated_at = ? WHERE id = ?')
         .run(runStatus, new Date().toISOString(), run.id);
+      // A failed verdict is a normal end to verification. Bind the receipt to the maker that settled this run.
+      try { recordSignalOutcome(this.db, goal.id, { id: run.id, makerLeaseId: activeMakerLease.id }, goalStatus); } catch { /* best-effort learning */ }
       // PRC-3 (WORK_ITEM_OUTCOME_SYNC): the source work item learns the outcome (done / blocked + pr_url, run_id); never throws
       syncWorkItemOutcome(this.db, goal.id, allGatesPass ? 'completed' : 'failed', run.id);
       // project room: candidate knowledge only after an independently certified outcome (candidates, never promoted here)
