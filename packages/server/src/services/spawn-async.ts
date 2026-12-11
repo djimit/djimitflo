@@ -1,5 +1,6 @@
+import { spawnVerifier } from './verifier-process';
 import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
-import { runtimeProcessClosed, spawnRuntime, stopRuntimeProcess } from '../execution/executors/runtime-process';
+import { runtimeProcessClosed, runtimeProcessGroupKillEnabled, stopRuntimeProcess } from '../execution/executors/runtime-process';
 
 /**
  * Event-loop-freeze plan (2026-11-18): `spawnSync` for minutes-long commands (npm checks, npm ci) froze the whole server —
@@ -13,6 +14,7 @@ export interface SpawnAsyncResult { status: number | null; stdout: string; stder
 
 export function spawnAsync(command: string, args: readonly string[], opts: SpawnOptions & { timeout?: number; maxBuffer?: number } = {}): Promise<SpawnAsyncResult> {
   const { timeout, maxBuffer = 5 * 1024 * 1024, ...spawnOpts } = opts;
+  const started = performance.now();
   return new Promise((resolve) => {
     let stdout = '', stderr = '', error: Error | undefined, timer: NodeJS.Timeout | undefined;
     const append = (cur: string, chunk: Buffer) => (cur.length >= maxBuffer ? cur : (cur + chunk.toString('utf8')).slice(0, maxBuffer));
@@ -23,8 +25,15 @@ export function spawnAsync(command: string, args: readonly string[], opts: Spawn
     let child: ChildProcess;
     let drainTimer: NodeJS.Timeout | undefined;
     const options: SpawnOptions = { ...spawnOpts, stdio: ['ignore', 'pipe', 'pipe'] };
+    // Explicit detachment and AbortSignal require native spawn option semantics. Current
+    // verification and install callers supply only cwd and env, plus timeout/output budgets.
+    const supervised = ms > 0 && runtimeProcessGroupKillEnabled() && !spawnOpts.detached && !spawnOpts.signal;
+    let verifierStatus: number | null | undefined;
     try {
-      child = ms > 0 ? spawnRuntime(command, args, options, 'after-close') : spawn(command, args, options);
+      child = supervised ? spawnVerifier(command, args, spawnOpts, ms - (performance.now() - started), (status, err) => {
+        verifierStatus = status;
+        error ??= err;
+      }) : spawn(command, args, options);
     } catch (e) {
       resolve({ status: null, stdout, stderr, error: e instanceof Error ? e : new Error(String(e)) }); return;
     }
@@ -51,7 +60,11 @@ export function spawnAsync(command: string, args: readonly string[], opts: Spawn
       done = true;
       if (timer) clearTimeout(timer);
       if (drainTimer) clearTimeout(drainTimer);
-      resolve({ status: error ? null : code, stdout, stderr, error });
+      // A busy event loop can dispatch close before the overdue timeout callback.
+      if (ms > 0 && performance.now() - started >= ms) error ??= new Error(`spawnAsync ${command} ETIMEDOUT`);
+      if (supervised && verifierStatus === undefined) error ??= new Error('Verifier supervisor exited without a result');
+      const exitStatus = supervised ? verifierStatus ?? null : code;
+      resolve({ status: error ? null : exitStatus, stdout, stderr, error });
     };
     child.once('error', (e) => { error ??= e; if (child.pid === undefined) finish(null); }); // not started (ENOENT): no 'close' guaranteed
     child.once('close', (code) => finish(code));

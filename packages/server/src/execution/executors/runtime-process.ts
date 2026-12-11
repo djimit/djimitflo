@@ -46,7 +46,7 @@ function installExitHook(): void {
 export const RUNTIME_GROUP_EXIT_GRACE_MS = 2_000;
 
 /** Drop-in for `spawn` at every runtime call site. Flag off: identical options, identical behaviour. */
-export function spawnRuntime(command: string, args: readonly string[], options: SpawnOptions, exitGraceMs: number | 'after-close' = RUNTIME_GROUP_EXIT_GRACE_MS): ChildProcess {
+export function spawnRuntime(command: string, args: readonly string[], options: SpawnOptions, exitGraceMs: number | 'supervised' = RUNTIME_GROUP_EXIT_GRACE_MS): ChildProcess {
   const grouped = runtimeProcessGroupKillEnabled();
   const child = spawn(command, args, grouped ? { ...options, detached: true } : options);
   if (grouped && child.pid) {
@@ -56,28 +56,20 @@ export function spawnRuntime(command: string, args: readonly string[], options: 
     installExitHook();
     // The group's lifetime is bound to its root: whatever the runtime left behind is reaped, so `close` can fire.
     // Safe against PID reuse: the kernel does not hand out a PID while it is still in use as a process-group id.
-    // A verifier has its own wall-clock deadline. When its wrapper exits early, let its
-    // inherited output drain normally until that deadline rather than killing live test workers.
-    const closed = runtimeProcessClosed(child);
-    if (exitGraceMs === 'after-close') {
-      child.once('exit', () => {
-        // An escaped descendant can hold a pipe without belonging to this group. Once the group
-        // is known to be empty, discard its numeric id before the later timeout or stream closure.
-        if (!processGroupExists(pgid)) {
-          groupLeaders.delete(child);
-          liveGroups.delete(pgid);
-        }
-      });
+    if (exitGraceMs === 'supervised') {
+      // The verifier's dedicated leader stays alive until result and output have arrived.
+      // An unexpected leader exit forfeits group ownership immediately.
+      child.once('exit', () => { groupLeaders.delete(child); liveGroups.delete(pgid); });
+      return child;
     }
-    child.once(exitGraceMs === 'after-close' ? 'close' : 'exit', () => {
-      if (!groupLeaders.has(child)) return;
+    child.once('exit', () => {
       const reap = setTimeout(() => {
         if (processGroupExists(pgid)) { try { process.kill(-pgid, 'SIGKILL'); } catch { /* raced */ } }
         liveGroups.delete(pgid);
-      }, exitGraceMs === 'after-close' ? RUNTIME_GROUP_EXIT_GRACE_MS : exitGraceMs);
+      }, exitGraceMs);
       reap.unref();
       // A member that closed its stdio can outlive `close`; only an empty group cancels the reap.
-      void closed.then(() => {
+      void runtimeProcessClosed(child).then(() => {
         if (!processGroupExists(pgid)) { clearTimeout(reap); liveGroups.delete(pgid); }
       });
     });

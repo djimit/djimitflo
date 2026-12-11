@@ -12,6 +12,14 @@ describe('spawnAsync (event-loop-freeze plan)', () => {
     expect(r.status).toBeNull();
     expect(r.error?.message).toContain('ETIMEDOUT');
   });
+  it('refuses success observed after the monotonic deadline even when the timer has not run', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(1100);
+    try {
+      const r = await spawnAsync(process.execPath, ['-e', 'process.exit(0)'], { timeout: 1000 });
+      expect(r.status).toBeNull();
+      expect(r.error?.message).toContain('ETIMEDOUT');
+    } finally { clock.mockRestore(); }
+  });
   it('a missing binary resolves (status null + error) instead of throwing', async () => {
     const r = await spawnAsync('definitely-not-a-binary-xyz', []);
     expect(r.status).toBeNull();
@@ -48,6 +56,18 @@ describe.skipIf(process.platform === 'win32')('bounded verifier process group', 
     expect(result.error?.message).toContain('ETIMEDOUT');
     expect(result.status).toBeNull();
     expect(result.stdout.trim().split(/\r?\n/)).toEqual(['started', 'terminated']);
+  });
+
+  it('retains a separate owner after the command exits and only a detached descendant holds a pipe', async () => {
+    vi.stubEnv('RUNTIME_PROCESS_GROUP_KILL', 'on');
+    const code = [
+      "const owner = process.ppid;",
+      `if (owner === ${process.pid}) process.exit(8);`,
+      "const probe = 'setTimeout(() => { process.kill(' + owner + ', 0); console.log(\"owner alive\") }, 200)';",
+      "require('node:child_process').spawn(process.execPath, ['-e', probe], {detached:true,stdio:['ignore','inherit','inherit']}).unref();",
+    ].join(' ');
+    const result = await spawnAsync(process.execPath, ['-e', code], { timeout: 2000 });
+    expect(result).toMatchObject({ status: 0, stdout: 'owner alive\n' });
   });
 
   it('lets naturally draining output finish within the verifier deadline after its parent exits', async () => {
