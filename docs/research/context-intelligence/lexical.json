@@ -1,0 +1,85 @@
+{
+  "snapshot": "53c844c48fd508433a1377e86e2c41c03c098e80",
+  "scope": "packages/server/src/services",
+  "strategy": "literal",
+  "status": "development_probe",
+  "median_ms": 15.505,
+  "rows": [
+    {
+      "query": "rankContextResults",
+      "matches": [
+        {
+          "path": "packages/server/src/services/context-injection-service.ts",
+          "line": 67,
+          "line_sha256": "d113d70502eece3220f192bea88f3e99b95d119a656c38b43f06ad575cacf808"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        16.295,
+        16.113,
+        15.505
+      ]
+    },
+    {
+      "query": "evaluateRetrieval",
+      "matches": [],
+      "expected_path_found": false,
+      "elapsed_ms": [
+        14.814,
+        14.638,
+        14.803
+      ]
+    },
+    {
+      "query": "reciprocalRankFusion",
+      "matches": [
+        {
+          "path": "packages/server/src/services/retrieval-eval.ts",
+          "line": 50,
+          "line_sha256": "7e7ee971375f8fd2ea0c79cac9c1c965ad7d83e405dce3c00f7331c826a66090"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        14.512,
+        15.111,
+        14.894
+      ]
+    },
+    {
+      "query": "scoreE1",
+      "matches": [
+        {
+          "path": "packages/server/src/services/retrieval-eval.ts",
+          "line": 100,
+          "line_sha256": "2446e7eb41c92e0523c295ecfebddb4395ebae9a19b3c7a7669b22afa593ddc8"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        16.203,
+        15.978,
+        15.528
+      ]
+    },
+    {
+      "query": "pairedBootstrapCI",
+      "matches": [
+        {
+          "path": "packages/server/src/services/retrieval-eval.ts",
+          "line": 78,
+          "line_sha256": "c6e19b42fe41001983682b282e6992704978a9166fe56c037614f432ff74ee72"
+        }
+      ],
+      "expected_path_found": true,
+      "elapsed_ms": [
+        15.019,
+        15.985,
+        15.782
+      ]
+    }
+  ],
+  "verified_task_success": null,
+  "cost_per_verified_task": null
+}

@@ -18,7 +18,7 @@ export function evaluateRetrieval<Q extends LabelledQuery>(queries: Q[], retriev
     let mrr = 0;
     for (const q of qs) {
       const ranked = retrieve(q); const relevant = new Set(q.relevant);
-      for (const k of KS) recall[String(k) as keyof SourceMetrics['recall']] += relevant.size ? ranked.slice(0, k).filter((id) => relevant.has(id)).length / relevant.size : 0;
+      for (const k of KS) recall[String(k) as keyof SourceMetrics['recall']] += relevant.size ? recallAt(ranked, relevant, k) : 0;
       const first = ranked.findIndex((id) => relevant.has(id));
       mrr += first >= 0 ? 1 / (first + 1) : 0;
     }
@@ -52,8 +52,13 @@ export function reciprocalRankFusion(candidates: E1Candidate[], k = 60): Map<str
   for (const c of candidates) bySource.set(c.source, [...(bySource.get(c.source) ?? []), c]);
   const fused = new Map<string, number>();
   for (const list of bySource.values()) {
-    [...list].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-      .forEach((c, i) => fused.set(c.id, (fused.get(c.id) ?? 0) + 1 / (k + i + 1)));
+    const ranked = list.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    const ids = new Set(ranked.map((candidate) => candidate.id));
+    let rank = 0;
+    for (const id of ids) {
+      rank += 1;
+      fused.set(id, (fused.get(id) ?? 0) + 1 / (k + rank));
+    }
   }
   return fused;
 }
@@ -64,7 +69,7 @@ export function rankE1Arm(candidates: E1Candidate[], arm: E1Arm, k = 60): string
     const fused = reciprocalRankFusion(candidates, k);
     const tier = new Map<string, number>();
     for (const c of candidates) tier.set(c.id, Math.min(tier.get(c.id) ?? Infinity, tierOf(c.trust_level)));
-    return [...fused.keys()].sort((a, b) => tier.get(a)! - tier.get(b)! || fused.get(b)! - fused.get(a)!);
+    return [...tier.keys()].sort((a, b) => tier.get(a)! - tier.get(b)! || fused.get(b)! - fused.get(a)!);
   }
   const asContext = candidates.map((c) => ({ source: c.source as ContextResult['source'], concept_id: c.id, score: c.score, trust_level: c.trust_level, excerpt: '' }));
   const ranked = rankContextResults(asContext, arm === 'minmax' ? { RETRIEVAL_NORMALISE_SCORES: 'true' } : {});
@@ -72,7 +77,7 @@ export function rankE1Arm(candidates: E1Candidate[], arm: E1Arm, k = 60): string
 }
 
 const reciprocalRank = (ranked: string[], relevant: Set<string>) => { const i = ranked.findIndex((id) => relevant.has(id)); return i >= 0 ? 1 / (i + 1) : 0; };
-const recallAt = (ranked: string[], relevant: Set<string>, k: number) => ranked.slice(0, k).filter((id) => relevant.has(id)).length / relevant.size;
+const recallAt = (ranked: string[], relevant: Set<string>, k: number) => new Set(ranked.slice(0, k).filter((id) => relevant.has(id))).size / relevant.size;
 
 /** Paired bootstrap over queries (percentile 95 % CI) of the mean of per-query differences; seeded mulberry32, deterministic. */
 export function pairedBootstrapCI(diffs: number[], resamples = 10_000, seed = 20261020): { mean: number; lo: number; hi: number } {
@@ -98,6 +103,7 @@ export interface E1Report {
  * queries the verdict is INSUFFICIENT and no metric is returned (null, never 0).
  */
 export function scoreE1(queries: E1Query[], k = 60): E1Report {
+  if (new Set(queries.map((q) => q.id)).size !== queries.length) throw new Error('E1: duplicate query id');
   const eligible = queries.filter((q) => q.relevant.length > 0 && new Set(q.candidates.map((c) => c.source)).size >= 2);
   const base = { n_eligible: eligible.length, n_excluded: queries.length - eligible.length };
   if (eligible.length < E1_MIN_QUERIES) return { ...base, verdict: 'INSUFFICIENT', primary: null, arms: null, secondary: null };
