@@ -95,6 +95,11 @@ def run(args):
     parent = output.parent.resolve(strict=True)
     owner = parent.stat()
     require(owner.st_uid == os.getuid() and not owner.st_mode & 0o022, 'output parent must be user-owned and private to writes')
+    for directory in (parent, *parent.parents):
+        checkout_marker = os.path.lexists(directory / '.git')
+        bare_store = ((directory / 'HEAD').exists() and (directory / 'objects').is_dir()
+                      and (directory / 'refs').is_dir())
+        require(not checkout_marker and not bare_store, 'output must be outside all Git checkouts and stores')
     require(not parent.is_relative_to(repo) and not parent.is_relative_to(common), 'output must be outside source checkout and Git store')
     output = parent / output.name
     require(not os.path.lexists(output), 'output already exists')
@@ -191,8 +196,9 @@ def run(args):
             missing_links = 0
             for link in links:
                 dest = link.resolve()
-                require(dest.is_relative_to(output) and not dest.is_relative_to(checkout / '.git'),
-                        'symlink leaves private capsule or enters Git metadata')
+                git_dir = checkout / '.git'
+                enters_git = any(p.exists() and p.samefile(git_dir) for p in (dest, *dest.parents))
+                require(dest.is_relative_to(output) and not enters_git, 'symlink leaves private capsule or enters Git metadata')
                 missing_links += not dest.exists()
             for name in names:
                 actual, mode = bounded_file(checkout, name, MAX_FILE)

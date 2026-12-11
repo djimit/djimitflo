@@ -116,6 +116,32 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(json.loads(restored.stdout)['unavailable_links'], 1)
         self.assertFalse((self.output / 'checkout/sibling').exists())
 
+    def test_output_is_refused_in_an_unrelated_repo_linked_worktree_and_bare_store(self):
+        other = self.root / 'other'
+        sibling = self.root / 'sibling'
+        bare = self.root / 'bare'
+        self.git('init', '-q', str(other), cwd=self.root)
+        self.git('worktree', 'add', '-q', '--detach', str(sibling), 'HEAD')
+        self.git('init', '--bare', '-q', str(bare), cwd=self.root)
+        for directory in (other, sibling, bare):
+            with self.subTest(path=directory.name):
+                nested = directory / 'existing'
+                nested.mkdir()
+                self.artifact = nested / 'private-source.json'
+                self.assertNotEqual(self.capture().returncode, 0)
+                self.assertFalse(self.artifact.exists())
+
+    def test_link_entering_git_metadata_refuses_restore(self):
+        target = '.Git/objects' if (self.repo / '.Git').exists() else '.git/objects'
+        (self.repo / 'objects-link').symlink_to(target)
+        self.git('add', '--', 'objects-link')
+        self.git('commit', '-qm', 'Fixture link')
+        self.base = self.git('rev-parse', 'HEAD').decode().strip()
+        result = self.capture()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.restore(json.loads(result.stdout)['manifest_sha256']).returncode, 0)
+        self.assertFalse(self.output.exists())
+
     def test_wrong_repository_and_forged_tree_refused(self):
         result = self.capture()
         self.assertEqual(result.returncode, 0, result.stderr)
