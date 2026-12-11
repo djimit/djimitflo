@@ -408,20 +408,21 @@ function directTestEvidence(stdout: string) {
   const lines = stdout.trimEnd().split(/\r?\n/);
   const reports = lines.filter((line) => line.startsWith('direct-evidence '));
   const match = reports.length === 1 && reports[0] === lines.at(-1)
-    ? /^direct-evidence selected=(\d{1,8}) discovered=(\d{1,8}) executed=(\d{1,8}) without_assertion=(\d{1,8}) expected_failures=(\d{1,8})$/.exec(reports[0])
+    ? /^direct-evidence selected=(\d{1,8}) discovered=(\d{1,8}) executed=(\d{1,8}) without_assertion=(\d{1,8}) expected_failures=(\d{1,8})(?: uncovered_sources=(\d{1,8}))?$/.exec(reports[0])
     : null;
-  const counts = match?.slice(1).map(Number);
+  const counts = match?.slice(1, 6).map(Number);
   const valid = counts && counts[2] <= counts[1] && counts[3] <= counts[2] && counts[4] <= counts[2];
   return {
     selected_files: valid ? counts[0] : null, discovered_tests: valid ? counts[1] : null,
     executed_tests: valid ? counts[2] : null, tests_without_vitest_assertion: valid ? counts[3] : null,
     expected_failure_tests: valid ? counts[4] : null,
+    uncovered_sources: valid && match?.[6] !== undefined ? Number(match[6]) : null,
     fallback: reports.includes('direct-evidence fallback=outside_workspace_source') ? 'outside_workspace_source' : null,
   };
 }
 function measuredDirectPass(report: ReturnType<typeof directTestEvidence>) {
   return report.selected_files !== null && report.selected_files > 0 && report.executed_tests !== null
-    && report.executed_tests >= report.selected_files && report.tests_without_vitest_assertion === 0 && report.expected_failure_tests === 0;
+    && report.executed_tests >= report.selected_files && report.tests_without_vitest_assertion === 0 && report.expected_failure_tests === 0 && report.uncovered_sources === 0;
 }
 /** LOOP_CHECK_DIRECT_TESTS_MODE = off | shadow | on (default off) */
 export const directTestsMode = (env: NodeJS.ProcessEnv = process.env): 'off' | 'shadow' | 'on' =>

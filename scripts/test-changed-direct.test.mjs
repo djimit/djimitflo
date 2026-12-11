@@ -14,14 +14,16 @@ const read = (f) => files[f];
 
 // a changed source file selects only the tests that import it directly (import, vi.mock), not its transitive users
 assert.deepEqual(select(['packages/server/src/services/a.ts'], tests, read),
-  { byWorkspace: { server: ['packages/server/src/__tests__/a.test.ts', 'packages/server/src/__tests__/b.test.ts'] } });
+  { uncoveredSources: 0, byWorkspace: { server: ['packages/server/src/__tests__/a.test.ts', 'packages/server/src/__tests__/b.test.ts'] } });
 // a changed test file is always selected; a directory import resolves to its index
 assert.deepEqual(select(['packages/server/src/__tests__/far.test.ts', 'packages/server/src/services/dir/index.ts'], tests, read),
-  { byWorkspace: { server: ['packages/server/src/__tests__/far.test.ts', 'packages/server/src/__tests__/dyn.test.ts'] } });
+  { uncoveredSources: 0, byWorkspace: { server: ['packages/server/src/__tests__/far.test.ts', 'packages/server/src/__tests__/dyn.test.ts'] } });
 // workspaces are kept apart
-assert.deepEqual(select(['packages/dashboard/src/pages/P.tsx'], tests, read), { byWorkspace: { dashboard: ['packages/dashboard/src/pages/P.test.tsx'] } });
+assert.deepEqual(select(['packages/dashboard/src/pages/P.tsx'], tests, read), { uncoveredSources: 0, byWorkspace: { dashboard: ['packages/dashboard/src/pages/P.test.tsx'] } });
 // nothing imports it: an empty selection, not a fallback
-assert.deepEqual(select(['packages/server/src/services/lonely.ts'], tests, read), { byWorkspace: {} });
+assert.deepEqual(select(['packages/server/src/services/lonely.ts'], tests, read), { uncoveredSources: 1, byWorkspace: {} });
+// An extensionless import cannot identify which changed sibling it resolves to.
+assert.equal(select(['packages/server/src/services/b.ts', 'packages/server/src/services/b.tsx'], tests, read).uncoveredSources, 2);
 // anything that is not a workspace source file is not narrowed
 for (const f of ['package.json', 'packages/server/package.json', 'packages/server/vitest.config.ts', 'scripts/x.mjs'])
   assert.match(select(['packages/server/src/services/a.ts', f], tests, read).fallback, /not a workspace source file/);
@@ -61,6 +63,16 @@ try {
   write('packages/server/src/b.test.js', "import {it} from 'vitest'; it.fails('expected failure', () => {});");
   assert.equal(check().status, 2, 'expected failure can invert the missing-assertion error');
   rmSync(join(root, 'packages/server/src/b.test.js'));
+  // The passing changed test imports one of two changed sources.
+  write('packages/server/src/handled.ts', 'export const handled = 2;');
+  write('packages/server/src/a.test.js', "import {it, expect} from 'vitest'; import {handled} from './handled.ts'; it('handles', () => expect(handled).toBe(2));");
+  const mixed = check();
+  assert.equal(mixed.status, 2, 'one passing direct test leaves another changed source uncovered');
+  assert.match(mixed.stdout, /uncovered_sources=1/);
+  write('packages/server/src/handled.ts', 'export const handled = 1;');
+  assert.equal(check().status, 1, 'a real failure takes precedence over uncovered sources');
+  write('packages/server/src/handled.ts', 'export const handled = 2;');
+  write('packages/server/src/a.test.js', "import {it, expect} from 'vitest'; import {handled} from './handled.ts'; import {value} from './lonely.ts'; it('handles both', () => expect(handled + value).toBe(4));");
   const positive = check();
   assert.equal(positive.status, 0, positive.stderr);
   assert.match(positive.stdout, /direct-evidence selected=1 discovered=1 executed=1/);

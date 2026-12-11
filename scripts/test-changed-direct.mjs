@@ -22,22 +22,32 @@ const SRC_RE = /^packages\/([^/]+)\/src\/.+\.[cm]?[jt]sx?$/;
 const SPEC_RE = /(?:from\s*|import\s*\(\s*|require\s*\(\s*|vi\.(?:do)?[mM]ock\s*\(\s*|importActual\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
 const noExt = (p) => p.replace(/\.[cm]?[jt]sx?$/, '');
 
-/** select(changed, testFiles, read) → { fallback: reason } | { byWorkspace: { <ws>: [test paths relative to the repo] } } */
+/** select(changed, testFiles, read) → { fallback: reason } | { byWorkspace: { <ws>: [test paths relative to the repo] }, uncoveredSources } */
 export function select(changed, testFiles, read) {
   const odd = changed.find((f) => !SRC_RE.test(f));
   if (odd) return { fallback: `not a workspace source file: ${odd}` };
-  const targets = new Set(changed.filter((f) => !TEST_RE.test(f)).map(noExt));
+  const sources = [...new Set(changed.filter((f) => !TEST_RE.test(f)))];
+  const targets = new Map();
+  for (const source of sources) {
+    const stem = noExt(source);
+    // Two changed files with the same extensionless name need module resolution.
+    targets.set(stem, targets.has(stem) ? null : source);
+  }
+  const matched = new Set();
   const picked = new Set(changed.filter((f) => TEST_RE.test(f)));
   if (targets.size) for (const t of testFiles) {
-    if (picked.has(t)) continue;
     for (const m of read(t).matchAll(SPEC_RE)) {
       const hit = noExt(path.posix.normalize(path.posix.join(path.posix.dirname(t), m[1])));
-      if (targets.has(hit) || targets.has(`${hit}/index`)) { picked.add(t); break; }
+      const candidates = [hit, `${hit}/index`].filter((stem) => targets.has(stem));
+      if (!candidates.length) continue;
+      picked.add(t);
+      const source = targets.get(candidates[0]);
+      if (candidates.length === 1 && source) matched.add(source);
     }
   }
   const byWorkspace = {};
   for (const t of picked) (byWorkspace[t.split('/')[1]] ??= []).push(t);
-  return { byWorkspace };
+  return { byWorkspace, uncoveredSources: sources.length - matched.size };
 }
 
 // Vitest reporter. The parent creates a private directory for this one workspace.
@@ -82,7 +92,7 @@ function main() {
   let executed = 0;
   let withoutAssertion = 0;
   let expectedFailures = 0;
-  const reportCounts = () => console.log(`direct-evidence selected=${n} discovered=${discovered} executed=${executed} without_assertion=${withoutAssertion} expected_failures=${expectedFailures}`);
+  const reportCounts = () => console.log(`direct-evidence selected=${n} discovered=${discovered} executed=${executed} without_assertion=${withoutAssertion} expected_failures=${expectedFailures} uncovered_sources=${sel.uncoveredSources}`);
   if (!n) {
     reportCounts();
     process.exitCode = 2;
@@ -91,7 +101,7 @@ function main() {
   for (const ws of ['shared', 'agent-catalog']) if (npm('run', 'build', '-w', `packages/${ws}`)) process.exit(1);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'direct-vitest-'));
   try {
-    let incomplete = false;
+    let incomplete = sel.uncoveredSources > 0;
     for (const [ws, files] of Object.entries(sel.byWorkspace)) {
       const report = path.join(temporary, ws + '.json');
       const args = ['run', 'test', '-w', `packages/${ws}`, '--', ...files.map((f) => f.slice(`packages/${ws}/`.length)),
