@@ -404,11 +404,12 @@ function recordedAttestation(input: CheckerVerdictInput, actor?: VerdictActor): 
 const DIRECT_TESTS_SCRIPT = 'test:changed:direct';
 /** Descriptive worker output, never an input to admission or verification. Older runners have no count report. */
 function directTestEvidence(stdout: string) {
-  const match = /^direct-evidence selected=(\d{1,8}) discovered=(\d{1,8}) executed=(\d{1,8})$/m.exec(stdout);
+  const match = /^direct-evidence selected=(\d{1,8}) discovered=(\d{1,8}) executed=(\d{1,8})(?: without_assertion=(\d{1,8}))?$/m.exec(stdout);
   return {
     selected_files: match ? Number(match[1]) : null,
     discovered_tests: match ? Number(match[2]) : null,
     executed_tests: match ? Number(match[3]) : null,
+    tests_without_vitest_assertion: match?.[4] === undefined ? null : Number(match[4]),
     fallback: /^direct-evidence fallback=outside_workspace_source$/m.test(stdout) ? 'outside_workspace_source' : null,
   };
 }

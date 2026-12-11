@@ -54,9 +54,26 @@ try {
   write('packages/server/src/a.test.js', "import { it } from 'vitest'; it.skip('unused', () => {});");
   assert.equal(check().status, 2, 'skipped tests cannot verify a change');
   write('packages/server/src/a.test.js', "import { it, expect } from 'vitest'; it('checks', () => expect(2).toBe(2));");
+  write('packages/server/src/b.test.js', "import { it } from 'vitest'; it('empty body', () => {});");
+  assert.equal(check().status, 2, 'a discovered test without an observed Vitest assertion is inconclusive');
+  write('packages/server/src/b.test.js', "import { it, expect } from 'vitest'; it('fails', () => expect(1).toBe(2));");
+  assert.equal(check().status, 1, 'a genuine failure keeps its failed outcome');
+  rmSync(join(root, 'packages/server/src/b.test.js'));
   const positive = check();
   assert.equal(positive.status, 0, positive.stderr);
   assert.match(positive.stdout, /direct-evidence selected=1 discovered=1 executed=1/);
+  // Negative control: direct coverage alone can miss a regression reached through a wrapper.
+  write('packages/server/src/wrapper.js', "export { value } from './lonely.ts';");
+  write('packages/server/src/a.test.js', "import {it, expect} from 'vitest'; import {value} from './lonely.ts'; it('positive', () => expect(value).toBeGreaterThan(0));");
+  write('packages/server/src/contract.test.js', "import {it, expect} from 'vitest'; import {value} from './wrapper.js'; it('exact', () => expect(value).toBe(2));");
+  assert.equal(run('git', 'add', '.').status, 0);
+  assert.equal(run('git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'control').status, 0);
+  const full = () => run('npm', 'run', 'test', '-w', 'packages/server');
+  assert.equal(full().status, 0);
+  write('packages/server/src/lonely.ts', 'export const value = 3;');
+  assert.equal(check().status, 0);
+  assert.equal(full().status, 1, 'full suite detects the transitive regression');
+
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

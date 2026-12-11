@@ -56,7 +56,8 @@ function main() {
   console.log(`direct-tests: ${n} test file(s) for ${changed.length} changed file(s)`);
   let discovered = 0;
   let executed = 0;
-  const reportCounts = () => console.log(`direct-evidence selected=${n} discovered=${discovered} executed=${executed}`);
+  let withoutAssertion = 0;
+  const reportCounts = () => console.log(`direct-evidence selected=${n} discovered=${discovered} executed=${executed} without_assertion=${withoutAssertion}`);
   if (!n) {
     reportCounts();
     process.exitCode = 2;
@@ -69,13 +70,15 @@ function main() {
     for (const [ws, files] of Object.entries(sel.byWorkspace)) {
       const report = path.join(temporary, ws + '.json');
       const status = npm('run', 'test', '-w', `packages/${ws}`, '--', ...files.map((f) => f.slice(`packages/${ws}/`.length)),
-        '--reporter=default', '--reporter=json', '--outputFile.json', report);
+        '--expect.requireAssertions', '--reporter=default', '--reporter=json', '--outputFile.json', report);
       if (!fs.existsSync(report)) {
         console.error('direct-tests: workspace report missing');
         process.exitCode = status || 2;
         return;
       }
       const suites = JSON.parse(fs.readFileSync(report, 'utf8')).testResults;
+      let onlyMissingAssertions = status === 1;
+      let missingHere = 0;
       for (const file of files) {
         const matching = suites.filter((suite) => suite.name === path.resolve(file));
         const cases = matching.length === 1 ? matching[0].assertionResults : [];
@@ -83,6 +86,19 @@ function main() {
         discovered += cases.length;
         executed += ran;
         if (!ran) incomplete = true;
+        for (const test of cases.filter((entry) => entry.status === 'failed')) {
+          const messages = test.failureMessages ?? [];
+          if (messages.length && messages.every((message) => message.includes('expected any number of assertion, but got none'))) missingHere++;
+          else onlyMissingAssertions = false;
+        }
+        if (matching.length !== 1 || (matching[0].status === 'failed' && !cases.some((test) => test.status === 'failed'))) {
+          onlyMissingAssertions = false;
+        }
+      }
+      withoutAssertion += missingHere;
+      if (status && onlyMissingAssertions && missingHere) {
+        incomplete = true;
+        continue;
       }
       if (status) {
         reportCounts();
