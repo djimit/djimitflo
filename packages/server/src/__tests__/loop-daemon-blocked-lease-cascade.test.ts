@@ -91,6 +91,32 @@ describe('LoopDaemon: a blocked run with a failed goal cancels its still-prepare
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('binds an execution exception to the dispatched lease rather than a sibling', async () => {
+    vi.stubEnv('COMMONS_SIGNAL_BRIDGE_MODE', 'shadow');
+    try {
+      db.prepare("UPDATE goals SET metadata=? WHERE id=?").run(JSON.stringify({ commons_signal: { signature: 's1' } }), goalId);
+      stubLoops.executeWorker.mockImplementation(async () => {
+        db.prepare("UPDATE worker_leases SET status='failed' WHERE id='maker-1'").run();
+        throw new Error('injected runtime fault');
+      });
+      await runOneTick();
+      expect(db.prepare(`SELECT decision,json_extract(answers_json,'$.receipt.lease_id') AS maker FROM judgments
+        WHERE judgment='commons_signal_outcome' AND subject_id=?`).get(goalId)).toEqual({ decision: 'failed', maker: 'maker-1' });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('records an empty discovery pass as unknown even when older leases exist', async () => {
+    vi.stubEnv('COMMONS_SIGNAL_BRIDGE_MODE', 'on');
+    try {
+      db.prepare("UPDATE goals SET metadata=? WHERE id=?").run(JSON.stringify({ commons_signal: { signature: 's1' } }), goalId);
+      stubLoops.startDocDriftAndSmallFixLoop.mockReturnValue({ id: 'run-1', findings: [] });
+      await runOneTick();
+      expect(db.prepare(`SELECT decision FROM judgments WHERE judgment='commons_signal_outcome' AND subject_id=?`).get(goalId))
+        .toEqual({ decision: 'unknown' });
+      expect(db.prepare("SELECT count(*) n FROM memory_candidates").get()).toEqual({ n: 0 });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('never touches a run that still waits on a pending approval', async () => {
     db.prepare("INSERT INTO tasks (id, title, description, status, priority, risk_level, execution_mode, metadata) VALUES ('task-sec', 't', 'd', 'awaiting_approval', 'medium', 'low', 'local', '{}')").run();
     db.prepare(`INSERT INTO approvals (id, task_id, status, risk_level, request_type, request_message, request_data)

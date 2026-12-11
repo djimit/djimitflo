@@ -477,6 +477,25 @@ describe('outcome → memory / skill candidate', () => {
       .toMatchObject({ decision: 'unknown', receipt: null });
     expect(candidates()).toEqual([]);
   });
+  it('records an ambiguous run without attributing either sibling or creating a candidate', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('on');
+    lease('other', 'r', { status: 'failed' });
+    expect(recordSignalOutcome(db, 'g', 'r', 'failed')).toMatchObject({ decision: 'unknown', receipt: null });
+    expect(judgments('commons_signal_outcome')[0].reason).toContain('ambiguous maker lease');
+    expect(candidates()).toEqual([]);
+  });
+  it('rolls back a candidate if recording the outcome fails, and a retry writes exactly one of each', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('on');
+    db.exec(`CREATE TRIGGER reject_outcome BEFORE INSERT ON judgments WHEN NEW.judgment='commons_signal_outcome'
+      BEGIN SELECT RAISE(ABORT, 'outcome writer unavailable'); END`);
+    expect(() => recordSignalOutcome(db, 'g', 'r', 'completed')).toThrow('outcome writer unavailable');
+    expect(candidates()).toEqual([]);
+    db.exec('DROP TRIGGER reject_outcome');
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toMatchObject({ decision: 'verified' });
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toBeNull();
+    expect(candidates()).toHaveLength(1);
+    expect(judgments('commons_signal_outcome')).toHaveLength(1);
+  });
   it('negative: a "completed" claim without independent verification is refused and teaches nothing', () => {
     signalGoal('g2'); settledRun('rn', { goalId: 'g2', checker: null }); mode('on');
     expect(recordSignalOutcome(db, 'g2', 'rn', 'completed')).toMatchObject({ decision: 'unknown', candidate_id: null });
