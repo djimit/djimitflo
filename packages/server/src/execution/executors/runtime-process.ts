@@ -46,7 +46,7 @@ function installExitHook(): void {
 export const RUNTIME_GROUP_EXIT_GRACE_MS = 2_000;
 
 /** Drop-in for `spawn` at every runtime call site. Flag off: identical options, identical behaviour. */
-export function spawnRuntime(command: string, args: readonly string[], options: SpawnOptions, exitGraceMs = RUNTIME_GROUP_EXIT_GRACE_MS): ChildProcess {
+export function spawnRuntime(command: string, args: readonly string[], options: SpawnOptions, exitGraceMs: number | 'supervised' = RUNTIME_GROUP_EXIT_GRACE_MS): ChildProcess {
   const grouped = runtimeProcessGroupKillEnabled();
   const child = spawn(command, args, grouped ? { ...options, detached: true } : options);
   if (grouped && child.pid) {
@@ -56,6 +56,12 @@ export function spawnRuntime(command: string, args: readonly string[], options: 
     installExitHook();
     // The group's lifetime is bound to its root: whatever the runtime left behind is reaped, so `close` can fire.
     // Safe against PID reuse: the kernel does not hand out a PID while it is still in use as a process-group id.
+    if (exitGraceMs === 'supervised') {
+      // The verifier's dedicated leader stays alive until result and output have arrived.
+      // An unexpected leader exit forfeits group ownership immediately.
+      child.once('exit', () => { groupLeaders.delete(child); liveGroups.delete(pgid); });
+      return child;
+    }
     child.once('exit', () => {
       const reap = setTimeout(() => {
         if (processGroupExists(pgid)) { try { process.kill(-pgid, 'SIGKILL'); } catch { /* raced */ } }
