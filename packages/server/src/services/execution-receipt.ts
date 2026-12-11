@@ -89,7 +89,10 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
   } catch { return null; }
   const meta = json(lease.metadata);
   const selected = latestSkillRoute(db, lease.loop_run_id, lease.id);
-  const skill = selected?.delivered === false || selected?.mode === 'shadow' ? null : selected;
+  const skill = selected?.mode === 'on' && selected.arm === 'treatment'
+    && selected.delivered === true && selected.would_deliver === true && selected.reason === undefined
+    && typeof selected.artifact_digest === 'string' && /^(?:sha256:)?[0-9a-f]{64}$/i.test(selected.artifact_digest)
+    ? selected : null;
   const trace = taskTrace(db, str(meta.execution_task_id), now);
   const rawChecks = Array.isArray(meta.deterministic_checks) ? meta.deterministic_checks : null;
   const checks = rawChecks?.map((c) => { const o = json(JSON.stringify(c)); return { name: typeof o.name === 'string' ? o.name : null, status: typeof o.status === 'string' ? o.status : null, exit_status: typeof o.exit_status === 'number' ? o.exit_status : null }; }) ?? null;

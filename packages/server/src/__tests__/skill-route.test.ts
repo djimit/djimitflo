@@ -1,3 +1,4 @@
+import { executionReceipt } from '../services/execution-receipt';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -265,6 +266,12 @@ describe('M4: delivery receipt + per-goal holdout', () => {
     const hold = writeAssignment(h, 'opencode', 'run-h');
     expect(hold.text).not.toContain(SCRIPT);
     expect(hold.event?.skill_route).toMatchObject({ mode: 'on', arm: 'holdout', delivered: false, would_deliver: false, lane: 'test-gap-exports' });
+    for (const [runId, assignment, expected] of [['run-t', treat, digest], ['run-h', hold, null]] as const) {
+      db.prepare(`INSERT INTO worker_leases (id,loop_run_id,role,runtime,status,metadata,created_at,updated_at)
+        VALUES (?,?,'maker','opencode','prepared',?,datetime('now'),datetime('now'))`)
+        .run(runId + '-maker', runId, JSON.stringify({ assignment_receipt: { assignment_sha256: sha(assignment.text) } }));
+      expect(executionReceipt(db, runId + '-maker')?.skill_hash).toBe(expected);
+    }
   });
 
   it('the arm is a deterministic hash of the goal id with its own salt, about half each', () => {

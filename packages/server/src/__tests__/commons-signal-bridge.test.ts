@@ -20,6 +20,7 @@ const TEST = 'packages/server/src/__tests__/queue-hygiene-service.test.ts';
 let db: Database.Database;
 const iso = (agoMs = 0) => new Date(Date.now() - agoMs).toISOString();
 const H = 3_600_000;
+const skillDigest = 'sha256:' + 'c'.repeat(64);
 const judgments = (kind: string) => db.prepare('SELECT * FROM judgments WHERE judgment = ? ORDER BY created_at, rowid').all(kind) as Array<Record<string, any>>;
 const goals = () => (db.prepare('SELECT id, metadata, improvement_id FROM goals').all() as Array<{ id: string; metadata: string; improvement_id: string | null }>).map((g) => ({ ...g, metadata: JSON.parse(g.metadata) }));
 const mode = (m: string | undefined) => { if (m) process.env.COMMONS_SIGNAL_BRIDGE_MODE = m; else delete process.env.COMMONS_SIGNAL_BRIDGE_MODE; };
@@ -401,7 +402,7 @@ describe('stale running traces', () => {
 function settledRun(id: string, o: { runStatus?: string; required?: unknown; checks?: unknown; checker?: null | { verdict?: string; maker?: string | null; status?: string }; taskStatus?: string; admit?: boolean; goalId?: string } = {}) {
   run(id, o.runStatus ?? 'completed', o.goalId ?? null);
   db.prepare("INSERT INTO loop_events (id, loop_run_id, event_type, level, message, metadata, created_at) VALUES (?, ?, 'assignment_context', 'info', 'm', ?, ?)")
-    .run(`ev-${id}`, id, JSON.stringify({ skill_route: { capability_id: 'cap-oracle-gate', version: '1.0.0', artifact_digest: 'sha256:abc', script_path: 'scripts/skills/oracle-gate.mjs' } }), iso());
+    .run(`ev-${id}`, id, JSON.stringify({ skill_route: { mode: 'on', arm: 'treatment', would_deliver: true, delivered: true, capability_id: 'cap-oracle-gate', version: '1.0.0', artifact_digest: skillDigest, script_path: 'scripts/skills/oracle-gate.mjs' } }), iso());
   task(`t-${id}`, o.taskStatus ?? 'completed');
   if (o.admit !== false) { event(`t-${id}`, 'log', iso(1000), admitted('opencode')); event(`t-${id}`, 'task.completed', iso()); }
   lease(`mk-${id}`, id, { status: 'completed', metadata: { execution_task_id: `t-${id}`, model: 'glm-5.2:cloud', evidence_read_set: { base: 'a'.repeat(40) },
@@ -413,7 +414,7 @@ function settledRun(id: string, o: { runStatus?: string; required?: unknown; che
 describe('execution receipt', () => {
   it('a verified receipt names capability, source revision, skill hash, lease, runtime, model, trace and verification', () => {
     expect(executionReceipt(db, settledRun('ok'))).toEqual({
-      lease_id: 'mk-ok', run_id: 'ok', role: 'maker', lease_status: 'completed', capability_id: 'cap-oracle-gate', source_revision: 'a'.repeat(40), skill_hash: 'sha256:abc',
+      lease_id: 'mk-ok', run_id: 'ok', role: 'maker', lease_status: 'completed', capability_id: 'cap-oracle-gate', source_revision: 'a'.repeat(40), skill_hash: skillDigest,
       runtime_requested: 'opencode', runtime_observed: 'opencode', model: 'glm-5.2:cloud',
       trace: expect.objectContaining({ task_id: 't-ok', state: 'completed', attempts: 1 }),
       verification: { run_status: 'completed', checks: [{ name: 'test', status: 'pass', exit_status: 0 }, { name: 'lint', status: 'pass', exit_status: 0 }], checker_lease_id: 'ck-ok', checker_verdict: 'accepted', independent: true },
@@ -453,7 +454,7 @@ describe('outcome → memory / skill candidate', () => {
     expect(rest).toEqual([]);
     expect(c).toMatchObject({ memory_type: 'engineering_rule', store: 'procedural', status: 'review_required', source_ref: 'signal:sig-1' });
     expect(c.promotion_status).not.toBe('promoted');
-    expect(JSON.parse(c.metadata)).toMatchObject({ skill_candidate: true, origin: 'commons-signal-bridge', goal_id: 'g1', receipt: { verdict: 'verified', capability_id: 'cap-oracle-gate', skill_hash: 'sha256:abc' } });
+    expect(JSON.parse(c.metadata)).toMatchObject({ skill_candidate: true, origin: 'commons-signal-bridge', goal_id: 'g1', receipt: { verdict: 'verified', capability_id: 'cap-oracle-gate', skill_hash: skillDigest } });
   });
   it('binds route provenance to the exact maker assignment and refuses sibling and shadow route credit', () => {
     signalGoal('g'); const maker = settledRun('r', { goalId: 'g' });
@@ -465,12 +466,22 @@ describe('outcome → memory / skill candidate', () => {
       VALUES ('new-route','r','assignment_context','info','route',?)`).run(JSON.stringify({
       skill_route: { capability_id: 'other', script_path: 'other.sh', artifact_digest: 'other-hash', assignment_sha256: 'b'.repeat(64) },
     }));
-    expect(executionReceipt(db, maker)).toMatchObject({ capability_id: 'cap-oracle-gate', skill_hash: 'sha256:abc' });
+    expect(executionReceipt(db, maker)).toMatchObject({ capability_id: 'cap-oracle-gate', skill_hash: skillDigest });
     expect(executionReceipt(db, 'sibling')).toMatchObject({ capability_id: null, skill_hash: null });
     db.exec("UPDATE loop_events SET metadata=json_set(metadata,'$.skill_route.mode','shadow') WHERE id='ev-r'");
     expect(executionReceipt(db, maker)).toMatchObject({ capability_id: null, skill_hash: null });
     db.exec("UPDATE worker_leases SET capability_id='registered' WHERE id='sibling'");
     expect(executionReceipt(db, 'sibling')).toMatchObject({ capability_id: 'registered', skill_hash: null });
+  });
+  it.each([
+    ['missing delivery', { delivered: null }], ['text delivery', { delivered: 'true' }],
+    ['missing mode', { mode: null }], ['holdout', { arm: 'holdout' }], ['conflicting delivery', { would_deliver: false }],
+    ['missing script', { reason: 'script_missing_in_checkout' }], ['invalid digest', { artifact_digest: 'sha256:abc' }],
+  ])('keeps task verification independent of an unproven skill receipt: %s', (_label, patch) => {
+    const maker = settledRun('r');
+    db.prepare("UPDATE loop_events SET metadata=json_patch(metadata, ?) WHERE id='ev-r'")
+      .run(JSON.stringify({ skill_route: patch }));
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'verified', capability_id: null, skill_hash: null });
   });
   it('produces the same verified outcome and review candidate with a shadow suggestion as with no route', () => {
     signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('on');
