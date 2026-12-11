@@ -257,7 +257,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `EGRESS_CLASS_MODE` | yes | yes | `services/egress-classification.ts` |
 | `EMBEDDING_API_KEY` | no | no | `services/embedding-provider.ts` |
 | `EMBEDDING_BASE_URL` | no | no | `services/embedding-provider.ts` |
-| `EMBEDDING_MODEL` | no | no | `scripts/cluster-proposals.ts`, `services/embedding-provider.ts` +2 |
+| `EMBEDDING_MODEL` | no | no | `scripts/cluster-proposals.ts`, `services/embedding-provider.ts` +1 |
 | `EMBEDDING_OLLAMA_URL` | no | no | `services/embedding-provider.ts` |
 | `EMBEDDING_PROVIDER` | no | no | `services/embedding-provider.ts` |
 | `EMBEDDING_TIMEOUT_MS` | no | no | `services/embedding-provider.ts`, `services/memory-sync-service.ts` +2 |
