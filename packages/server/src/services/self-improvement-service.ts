@@ -378,26 +378,28 @@ export class SelfImprovementService {
   }
 
   private authorizeGoal(id: string, approvedBy: string, oracleLane = false): ImprovementProposal {
-    const proposal = this.getImprovement(id);
-    if (proposal.status !== 'proposed') throw new Error('SELF_IMPROVEMENT_NOT_PROPOSED');
-    if (!proposal.panelId) throw new Error('SELF_IMPROVEMENT_PANEL_REQUIRED');
-    const panel = this.panels.getPanel(proposal.panelId);
-    // Z1: an oracle lane's review is its one-command oracle + the deterministic checks + the human merge; a panel that
-    // already reached 'blocked' still stops it
-    const consensusOk = oracleLane
-      ? !(panel.status === 'consensus_ready' && panel.consensus.decision === 'blocked')
-      : panel.status === 'consensus_ready' && panel.consensus.decision === 'goal';
-    if (!consensusOk) throw new Error('SELF_IMPROVEMENT_CONSENSUS_REQUIRED');
-    const reviewerActors = (this.db.prepare('SELECT reviewer_actor FROM specialist_reviews WHERE panel_id = ?').all(panel.id) as Array<{ reviewer_actor?: string }>)
-      .map((review) => review.reviewer_actor)
-      .filter(Boolean);
-    if (reviewerActors.includes(approvedBy)) throw new Error('SELF_IMPROVEMENT_OPERATOR_SEPARATION_REQUIRED');
-    const now = new Date().toISOString();
-    this.db.prepare("UPDATE self_improvements SET status = 'scheduled', approved_by = ?, updated_at = ? WHERE id = ?")
-      .run(approvedBy, now, id);
-    this.db.prepare("UPDATE specialist_panels SET status = 'goal_created', updated_at = ? WHERE id = ?")
-      .run(now, panel.id);
-    return this.getImprovement(id);
+    return this.db.transaction(() => {
+      const proposal = this.getImprovement(id);
+      if (proposal.status !== 'proposed') throw new Error('SELF_IMPROVEMENT_NOT_PROPOSED');
+      if (!proposal.panelId) throw new Error('SELF_IMPROVEMENT_PANEL_REQUIRED');
+      const panel = this.panels.getPanel(proposal.panelId);
+      // Z1: an oracle lane's review is its one-command oracle + the deterministic checks + the human merge; a panel that
+      // already reached 'blocked' still stops it
+      const consensusOk = oracleLane
+        ? !(panel.status === 'consensus_ready' && panel.consensus.decision === 'blocked')
+        : panel.status === 'consensus_ready' && panel.consensus.decision === 'goal';
+      if (!consensusOk) throw new Error('SELF_IMPROVEMENT_CONSENSUS_REQUIRED');
+      const reviewerActors = (this.db.prepare('SELECT reviewer_actor FROM specialist_reviews WHERE panel_id = ?').all(panel.id) as Array<{ reviewer_actor?: string }>)
+        .map((review) => review.reviewer_actor)
+        .filter(Boolean);
+      if (reviewerActors.includes(approvedBy)) throw new Error('SELF_IMPROVEMENT_OPERATOR_SEPARATION_REQUIRED');
+      const now = new Date().toISOString();
+      this.db.prepare("UPDATE self_improvements SET status = 'scheduled', approved_by = ?, updated_at = ? WHERE id = ?")
+        .run(approvedBy, now, id);
+      this.db.prepare("UPDATE specialist_panels SET status = 'goal_created', updated_at = ? WHERE id = ?")
+        .run(now, panel.id);
+      return this.getImprovement(id);
+    }).immediate();
   }
 
   completeImprovement(id: string): void {

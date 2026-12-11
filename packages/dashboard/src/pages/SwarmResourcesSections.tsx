@@ -541,7 +541,7 @@ function SpecialistPanelCard({
           <div className="text-sm font-semibold text-foreground">{panel.topic}</div>
           <div className="mt-1 text-xs text-foreground-secondary line-clamp-2">{panel.question}</div>
         </div>
-        <StatusBadge status={panel.status} />
+        <StatusBadge status={panel.status === 'goal_created' ? 'Goal authorized' : panel.status} />
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">

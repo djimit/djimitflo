@@ -338,7 +338,6 @@ export function SwarmMissionControlPage() {
 
       <IntegrationSpinePanel spine={mission?.integration_spine} />
       <ProductionPilotPanel pilot={mission?.production_pilot} />
-
       <section className="rounded-lg border border-border bg-background-secondary p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -369,6 +368,7 @@ export function SwarmMissionControlPage() {
             `blocked/evidence ${mission?.specialist_panels.blocked_or_needs_evidence ?? 'unknown'}`,
           ]} />
         </div>
+        <a className="mt-3 inline-block text-sm text-accent hover:underline" href="/agent-commons?tab=timeline">Follow proposals, goals and execution receipts</a>
         <CurrentExecutions executions={asArray<SwarmCurrentExecution>(mission?.swarm_truth.current_executions)} />
       </section>
 
