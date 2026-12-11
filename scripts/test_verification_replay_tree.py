@@ -84,6 +84,11 @@ class ProjectionTest(unittest.TestCase):
         self.assertNotEqual(self.capture().returncode, 0)
         self.assertFalse(self.artifact.exists())
         self.source.unlink()
+        other = self.root / 'outside'
+        other.write_text('not a permitted tracked source')
+        os.link(other, self.source)
+        self.assertNotEqual(self.capture().returncode, 0)
+        self.source.unlink()
         self.source.write_text('-----BEGIN PRIVATE KEY-----')
         self.assertNotEqual(self.capture().returncode, 0)
 

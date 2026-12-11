@@ -61,7 +61,8 @@ def bounded_file(root, name, maximum):
             directory = opened(part, os.O_RDONLY | os.O_DIRECTORY, directory)
         fd = opened(parts[-1], os.O_RDONLY | os.O_NONBLOCK, directory)
         before = os.fstat(fd)
-        require(stat.S_ISREG(before.st_mode) and before.st_size <= maximum, 'file unavailable or too large')
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size <= maximum,
+                'source must be an unaliased bounded regular file')
         with os.fdopen(os.dup(fd), 'rb') as f:
             data = f.read(maximum + 1)
         after = os.fstat(fd)
@@ -92,6 +93,8 @@ def run(args):
     scope = digest(os.fsencode(common))
     output = args.output.absolute()
     parent = output.parent.resolve(strict=True)
+    owner = parent.stat()
+    require(owner.st_uid == os.getuid() and not owner.st_mode & 0o022, 'output parent must be user-owned and private to writes')
     require(not parent.is_relative_to(repo) and not parent.is_relative_to(common), 'output must be outside source checkout and Git store')
     output = parent / output.name
     require(not os.path.lexists(output), 'output already exists')
