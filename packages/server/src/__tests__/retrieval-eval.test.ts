@@ -273,3 +273,18 @@ it('scoreE1 returns FALSIFIED when rrf does not beat raw (CI lower bound not abo
     rrf: { mrr: 1, recall5: 1 },
   });
 });
+it('counts distinct relevant ids within the original top-k window', () => {
+  const [metrics] = evaluateRetrieval([{ id: 'q', source: 's', relevant: ['a', 'b'] }], () => ['a', 'a', 'a', 'b']);
+  expect(metrics.recall).toEqual({ 1: 0.5, 3: 0.5, 5: 1, 10: 1 });
+  expect(metrics.mrr).toBe(1);
+});
+
+it('counts an id returned by two sources once in E1 recall', () => {
+  const queries = Array.from({ length: E1_MIN_QUERIES }, (_, i) => ({
+    id: String(i), relevant: ['a'], candidates: [
+      { id: 'a', source: 's1', score: 1 }, { id: 'a', source: 's2', score: 1 },
+    ],
+  }));
+  const { arms } = scoreE1(queries);
+  for (const arm of ['raw', 'minmax', 'rrf'] as const) expect(arms?.[arm].recall5).toBe(1);
+});
