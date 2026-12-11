@@ -57,6 +57,9 @@ it('shows actual approved task progress through its owned lease, including chang
   db.prepare("UPDATE worker_leases SET metadata=? WHERE id='mk'").run(JSON.stringify({ execution_task_id: 'task' }));
   const progress = () => roomTimeline(db, { since: at(9), ref: 'p1' }).events.filter(e => e.title === 'Goal continuation');
   expect(progress()).toMatchObject([{ at: at(10), state: 'approval approved · task running', refs: { goal_id: 'g1', run_id: 'r1' } }]);
+  for (const ref of ['task', 'mk']) {
+    expect(roomTimeline(db, { since: at(9), ref }).events).toEqual(progress());
+  }
   db.prepare("UPDATE worker_leases SET metadata=? WHERE id='mk'").run(JSON.stringify({ execution_task_id: 'other', approval_id: 'a' }));
   expect(progress()).toEqual([]);
 });
@@ -77,6 +80,21 @@ it('separates a completed maker task with a timed-out check from technical maker
   }));
   db.exec("UPDATE tasks SET status='failed' WHERE id='task'");
   expect(roomTimeline(db, { ref: 'p1', since: at(11) }).events).toEqual([]);
+});
+
+it('follows exactly one completed task or maker lease among sibling verifier timeouts', () => {
+  for (const suffix of ['a', 'b']) {
+    const task = 'task-' + suffix;
+    db.prepare(`INSERT INTO tasks (id,title,description,status,priority,risk_level,execution_mode)
+      VALUES (?,'t','t','completed','low','low','local')`).run(task);
+    db.prepare(`INSERT INTO worker_leases (id,loop_run_id,role,runtime,status,metadata,updated_at)
+      VALUES (?,'r1','maker','opencode','failed',?,?)`).run('lease-' + suffix, JSON.stringify({
+        execution_task_id: task, deterministic_checks: [{ name: 'lint', status: 'fail', timed_out: true }]
+      }), at(12));
+  }
+  for (const ref of ['task-b', 'lease-b']) {
+    expect(roomTimeline(db, { ref }).events.map(e => e.id)).toEqual(['verification_timeout:lease-b']);
+  }
 });
 
 it('agent text is one redacted line', () => {

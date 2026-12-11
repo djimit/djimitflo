@@ -1997,7 +1997,7 @@ async function apiError(response: Response, prefix: string): Promise<ApiError> {
 export interface RoomTimelineEvent {
   id: string; at: string; kind: 'message' | 'signal_card' | 'grounding' | 'proposal' | 'panel' | 'goal' | 'run';
   actor: string | null; title: string; detail: string | null; state: string | null;
-  refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; signature?: string };
+  refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; task_id?: string; lease_id?: string; signature?: string };
 }
 export interface RoomTimeline { events: RoomTimelineEvent[]; since: string | null; latest: string | null; unavailable: string[]; window: number }
 

@@ -32,7 +32,7 @@ export interface TimelineEvent {
   detail: string | null;
   /** what happened to it, in the source's own vocabulary; null when the source has no such notion */
   state: string | null;
-  refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; signature?: string };
+  refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; task_id?: string; lease_id?: string; signature?: string };
 }
 export interface Timeline { events: TimelineEvent[]; since: string | null; latest: string | null; unavailable: string[];
   /** newest rows read per source: an event older than these rows is outside the stream */
@@ -122,12 +122,12 @@ export function roomTimeline(db: Database, opts: { since?: string | null; limit?
 
   // A blocked goal can own an already approved, running task. Only follow links that agree with the
   // lease and its run; goal metadata alone is not evidence that a different task belongs to this goal.
-  read<{ goal_id: string; improvement_id: string | null; run_id: string; task_id: string; approval: string; task: string;
+  read<{ goal_id: string; improvement_id: string | null; run_id: string; task_id: string; lease_id: string; approval: string; task: string;
     updated_at: string; decided_at: string | null; task_updated_at: string }>('goal_continuations',
     `WITH recent AS (
        SELECT id, improvement_id, status, metadata, updated_at FROM goals ORDER BY rowid DESC LIMIT ?
      )
-     SELECT g.id AS goal_id, g.improvement_id, r.id AS run_id, t.id AS task_id,
+     SELECT g.id AS goal_id, g.improvement_id, r.id AS run_id, t.id AS task_id, l.id AS lease_id,
             a.status AS approval, t.status AS task, g.updated_at, a.decided_at, t.updated_at AS task_updated_at
      FROM recent g
      JOIN approvals a ON a.id = ${field('g.metadata', '$.awaiting_approval.approval_id')}
@@ -142,16 +142,16 @@ export function roomTimeline(db: Database, opts: { since?: string | null; limit?
       const at = [r.updated_at, r.decided_at, r.task_updated_at].map(iso).filter((v): v is string => !!v).sort().at(-1);
       return at ? { id: `continuation:${r.goal_id}:${r.task_id}:${r.approval}:${r.task}`, at, kind: 'goal',
         actor: null, title: 'Goal continuation', detail: null, state: `approval ${r.approval} · task ${r.task}`,
-        refs: refs({ goal_id: r.goal_id, run_id: r.run_id, improvement_id: r.improvement_id }) } : null;
+        refs: refs({ goal_id: r.goal_id, run_id: r.run_id, task_id: r.task_id, lease_id: r.lease_id, improvement_id: r.improvement_id }) } : null;
     });
 
   // A maker task may complete before its verifier times out. This is separate from the run verdict.
-  read<{ id: string; loop_run_id: string; goal_id: string | null; improvement_id: string | null; updated_at: string;
+  read<{ id: string; loop_run_id: string; task_id: string; goal_id: string | null; improvement_id: string | null; updated_at: string;
     checks: string | null }>('maker_verification',
     `WITH recent AS (
        SELECT rowid AS lease_row FROM worker_leases ORDER BY rowid DESC LIMIT ?
      )
-     SELECT l.id, l.loop_run_id, r.goal_id, g.improvement_id, l.updated_at,
+     SELECT l.id, l.loop_run_id, t.id AS task_id, r.goal_id, g.improvement_id, l.updated_at,
         CASE WHEN json_valid(l.metadata) THEN CASE WHEN json_type(l.metadata, '$.deterministic_checks') = 'array'
           THEN json_extract(l.metadata, '$.deterministic_checks') END END AS checks
      FROM recent CROSS JOIN worker_leases l ON l.rowid = recent.lease_row AND l.role = 'maker' AND l.status = 'failed'
@@ -169,7 +169,7 @@ export function roomTimeline(db: Database, opts: { since?: string | null; limit?
       const at = iso(r.updated_at);
       return at && names.length ? { id: `verification_timeout:${r.id}`, at, kind: 'run', actor: null,
         title: 'Verification timed out after maker task completion', detail: line(names.join(', ')), state: 'verification_timeout',
-        refs: refs({ run_id: r.loop_run_id, goal_id: r.goal_id, improvement_id: r.improvement_id }) } : null;
+        refs: refs({ run_id: r.loop_run_id, goal_id: r.goal_id, task_id: r.task_id, lease_id: r.id, improvement_id: r.improvement_id }) } : null;
     });
 
   // ponytail: every repo-maintenance-loop run is left out (PR-review bookkeeping, synthetic-runs.ts); telling the few real
