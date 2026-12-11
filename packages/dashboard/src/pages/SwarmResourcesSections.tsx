@@ -532,6 +532,7 @@ function SpecialistPanelCard({
 }) {
   const reviewed = new Set((panel.reviews || []).map((review) => review.specialist_id));
   const canReview = !['backlog_created', 'goal_created', 'cancelled'].includes(panel.status);
+  const proposalId = panel.metadata?.self_improvement_id;
   const canBacklog = panel.status === 'consensus_ready' && panel.consensus.decision !== 'blocked';
 
   return (
@@ -540,6 +541,7 @@ function SpecialistPanelCard({
         <div className="min-w-0">
           <div className="text-sm font-semibold text-foreground">{panel.topic}</div>
           <div className="mt-1 text-xs text-foreground-secondary line-clamp-2">{panel.question}</div>
+          {typeof proposalId === 'string' && proposalId && <Link to={`/agent-commons?tab=timeline&ref=${encodeURIComponent(proposalId)}`} className="text-xs text-accent underline">Follow proposal</Link>}
         </div>
         <StatusBadge status={panel.status === 'goal_created' ? 'Goal authorized' : panel.status} />
       </div>

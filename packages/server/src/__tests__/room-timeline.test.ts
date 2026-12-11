@@ -70,6 +70,11 @@ it('separates a completed maker task with a timed-out check from technical maker
   expect(roomTimeline(db, { ref: 'p1', since: at(11) }).events).toMatchObject([
     { kind: 'run', state: 'verification_timeout', detail: 'test:changed', refs: { run_id: 'r1' } }
   ]);
+  db.exec("UPDATE worker_leases SET metadata=json_set(metadata,'$.deterministic_checks','[broken') WHERE id='mk'");
+  expect(roomTimeline(db, { ref: 'p1', since: at(11) }).events).toEqual([]);
+  db.prepare("UPDATE worker_leases SET metadata=? WHERE id='mk'").run(JSON.stringify({
+    execution_task_id: 'task', deterministic_checks: [null, 'legacy', { name: 'test:changed', status: 'fail', timed_out: true }]
+  }));
   db.exec("UPDATE tasks SET status='failed' WHERE id='task'");
   expect(roomTimeline(db, { ref: 'p1', since: at(11) }).events).toEqual([]);
 });
