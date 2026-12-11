@@ -402,16 +402,26 @@ function recordedAttestation(input: CheckerVerdictInput, actor?: VerdictActor): 
 }
 
 const DIRECT_TESTS_SCRIPT = 'test:changed:direct';
-/** Descriptive worker output, never an input to admission or verification. Older runners have no count report. */
+/** Treat worker-reported counts as supporting evidence only. A missing, ambiguous or
+ * inconsistent report can veto a claimed pass; it can never turn a failed check green. */
 function directTestEvidence(stdout: string) {
-  const match = /^direct-evidence selected=(\d{1,8}) discovered=(\d{1,8}) executed=(\d{1,8})(?: without_assertion=(\d{1,8}))?$/m.exec(stdout);
+  const lines = stdout.trimEnd().split(/\r?\n/);
+  const reports = lines.filter((line) => line.startsWith('direct-evidence '));
+  const match = reports.length === 1 && reports[0] === lines.at(-1)
+    ? /^direct-evidence selected=(\d{1,8}) discovered=(\d{1,8}) executed=(\d{1,8}) without_assertion=(\d{1,8}) expected_failures=(\d{1,8})$/.exec(reports[0])
+    : null;
+  const counts = match?.slice(1).map(Number);
+  const valid = counts && counts[2] <= counts[1] && counts[3] <= counts[2] && counts[4] <= counts[2];
   return {
-    selected_files: match ? Number(match[1]) : null,
-    discovered_tests: match ? Number(match[2]) : null,
-    executed_tests: match ? Number(match[3]) : null,
-    tests_without_vitest_assertion: match?.[4] === undefined ? null : Number(match[4]),
-    fallback: /^direct-evidence fallback=outside_workspace_source$/m.test(stdout) ? 'outside_workspace_source' : null,
+    selected_files: valid ? counts[0] : null, discovered_tests: valid ? counts[1] : null,
+    executed_tests: valid ? counts[2] : null, tests_without_vitest_assertion: valid ? counts[3] : null,
+    expected_failure_tests: valid ? counts[4] : null,
+    fallback: reports.includes('direct-evidence fallback=outside_workspace_source') ? 'outside_workspace_source' : null,
   };
+}
+function measuredDirectPass(report: ReturnType<typeof directTestEvidence>) {
+  return report.selected_files !== null && report.selected_files > 0 && report.executed_tests !== null
+    && report.executed_tests >= report.selected_files && report.tests_without_vitest_assertion === 0 && report.expected_failure_tests === 0;
 }
 /** LOOP_CHECK_DIRECT_TESTS_MODE = off | shadow | on (default off) */
 export const directTestsMode = (env: NodeJS.ProcessEnv = process.env): 'off' | 'shadow' | 'on' =>
@@ -1216,15 +1226,17 @@ export class LoopService {
       const timedOut = Boolean(result.error && result.error.message.includes('ETIMEDOUT'));
       fs.writeFileSync(stdoutPath, result.stdout || '', 'utf8');
       fs.writeFileSync(stderrPath, result.stderr || result.error?.message || '', 'utf8');
+      const directReport = direct === 'on' ? directTestEvidence(result.stdout ?? '') : null;
+      const unmeasured = directReport !== null && !measuredDirectPass(directReport);
       return {
         name: scriptName,
-        status: exitStatus === 0 && !timedOut ? 'pass' : 'fail',
+        status: exitStatus === 0 && !timedOut && !unmeasured ? 'pass' : 'fail',
         exit_status: exitStatus,
         timed_out: timedOut,
         duration_ms: Date.now() - startedAt, // prod 2026-11-21: 18 of 144 makers hit the test:changed cap and nothing said how close the others came
         stdout_path: stdoutPath,
         stderr_path: stderrPath,
-        ...(direct === 'on' ? { ran_script: ranScript, direct_evidence: directTestEvidence(result.stdout ?? '') } : {}),
+        ...(direct === 'on' ? { ran_script: ranScript, direct_evidence: directReport, ...(unmeasured && exitStatus === 0 ? { reason: 'insufficient_direct_test_evidence' } : {}) } : {}),
         // shadow: what the direct selection would have said, next to the unchanged verdict of test:changed
         ...(direct === 'shadow' ? { direct_shadow: await (async () => {
           const t = Date.now();
@@ -1232,7 +1244,7 @@ export class LoopService {
           const to = Boolean(r.error && r.error.message.includes('ETIMEDOUT'));
           const evidence = directTestEvidence(r.stdout ?? '');
           let status = 'fail';
-          if (!to && r.status === 0) status = evidence.executed_tests ? 'pass' : 'inconclusive';
+          if (!to && r.status === 0) status = measuredDirectPass(evidence) ? 'pass' : 'inconclusive';
           if (!to && r.status === 2 && evidence.executed_tests !== null) status = 'inconclusive';
           return { ...evidence, status, exit_status: typeof r.status === 'number' ? r.status : null, timed_out: to, duration_ms: Date.now() - t };
         })() } : {}),

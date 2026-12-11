@@ -40,6 +40,30 @@ export function select(changed, testFiles, read) {
   return { byWorkspace };
 }
 
+// Vitest reporter. The parent creates a private directory for this one workspace.
+// Counts are per file so a broad filter or a skipped module cannot mask a missing test.
+export default class DirectCaseReporter {
+  onTestRunEnd(modules, errors, reason) {
+    const files = modules.map((mod) => {
+      const row = { path: mod.moduleId, discovered: 0, executed: 0, withoutAssertion: 0, expectedFailures: 0,
+        failed: mod.errors().length > 0 || [...mod.children.allSuites()].some((suite) => suite.errors().length > 0) };
+      for (const test of mod.children.allTests()) {
+        row.discovered++;
+        const result = test.result();
+        if (!['passed', 'failed'].includes(result.state)) continue;
+        row.executed++;
+        if (test.options.fails) row.expectedFailures++;
+        if (result.state === 'failed') {
+          if (result.errors?.length && result.errors.every((error) => error.message === 'expected any number of assertion, but got none')) row.withoutAssertion++;
+          else row.failed = true;
+        }
+      }
+      return row;
+    });
+    fs.writeFileSync(process.env.DIRECT_CASE_REPORT, JSON.stringify({ files, failed: errors.length > 0 || reason === 'interrupted' }));
+  }
+}
+
 function main() {
   const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).split('\n').filter(Boolean);
   const npm = (...a) => spawnSync('npm', a, { stdio: 'inherit' }).status ?? 1;
@@ -57,7 +81,8 @@ function main() {
   let discovered = 0;
   let executed = 0;
   let withoutAssertion = 0;
-  const reportCounts = () => console.log(`direct-evidence selected=${n} discovered=${discovered} executed=${executed} without_assertion=${withoutAssertion}`);
+  let expectedFailures = 0;
+  const reportCounts = () => console.log(`direct-evidence selected=${n} discovered=${discovered} executed=${executed} without_assertion=${withoutAssertion} expected_failures=${expectedFailures}`);
   if (!n) {
     reportCounts();
     process.exitCode = 2;
@@ -69,37 +94,29 @@ function main() {
     let incomplete = false;
     for (const [ws, files] of Object.entries(sel.byWorkspace)) {
       const report = path.join(temporary, ws + '.json');
-      const status = npm('run', 'test', '-w', `packages/${ws}`, '--', ...files.map((f) => f.slice(`packages/${ws}/`.length)),
-        '--expect.requireAssertions', '--reporter=default', '--reporter=json', '--outputFile.json', report);
+      const args = ['run', 'test', '-w', `packages/${ws}`, '--', ...files.map((f) => f.slice(`packages/${ws}/`.length)),
+        '--expect.requireAssertions', '--reporter=default', '--reporter', fileURLToPath(import.meta.url)];
+      const child = spawnSync('npm', args, { stdio: 'inherit', env: { ...process.env, DIRECT_CASE_REPORT: report } });
+      const status = child.status ?? 1;
       if (!fs.existsSync(report)) {
         console.error('direct-tests: workspace report missing');
         process.exitCode = status || 2;
         return;
       }
-      const suites = JSON.parse(fs.readFileSync(report, 'utf8')).testResults;
-      let onlyMissingAssertions = status === 1;
+      const result = JSON.parse(fs.readFileSync(report, 'utf8'));
       let missingHere = 0;
       for (const file of files) {
-        const matching = suites.filter((suite) => suite.name === path.resolve(file));
-        const cases = matching.length === 1 ? matching[0].assertionResults : [];
-        const ran = cases.filter((test) => test.status === 'passed' || test.status === 'failed').length;
-        discovered += cases.length;
-        executed += ran;
-        if (!ran) incomplete = true;
-        for (const test of cases.filter((entry) => entry.status === 'failed')) {
-          const messages = test.failureMessages ?? [];
-          if (messages.length && messages.every((message) => message.includes('expected any number of assertion, but got none'))) missingHere++;
-          else onlyMissingAssertions = false;
-        }
-        if (matching.length !== 1 || (matching[0].status === 'failed' && !cases.some((test) => test.status === 'failed'))) {
-          onlyMissingAssertions = false;
-        }
+        const matching = result.files.filter((row) => row.path === path.resolve(file));
+        if (matching.length !== 1) { incomplete = true; continue; }
+        const row = matching[0];
+        discovered += row.discovered;
+        executed += row.executed;
+        expectedFailures += row.expectedFailures;
+        missingHere += row.withoutAssertion;
+        if (!row.executed || row.expectedFailures || row.withoutAssertion) incomplete = true;
       }
       withoutAssertion += missingHere;
-      if (status && onlyMissingAssertions && missingHere) {
-        incomplete = true;
-        continue;
-      }
+      if (status === 1 && missingHere && !result.failed && !result.files.some((row) => row.failed)) continue;
       if (status) {
         reportCounts();
         process.exitCode = status;

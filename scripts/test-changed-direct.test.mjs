@@ -58,6 +58,8 @@ try {
   assert.equal(check().status, 2, 'a discovered test without an observed Vitest assertion is inconclusive');
   write('packages/server/src/b.test.js', "import { it, expect } from 'vitest'; it('fails', () => expect(1).toBe(2));");
   assert.equal(check().status, 1, 'a genuine failure keeps its failed outcome');
+  write('packages/server/src/b.test.js', "import {it} from 'vitest'; it.fails('expected failure', () => {});");
+  assert.equal(check().status, 2, 'expected failure can invert the missing-assertion error');
   rmSync(join(root, 'packages/server/src/b.test.js'));
   const positive = check();
   assert.equal(positive.status, 0, positive.stderr);
