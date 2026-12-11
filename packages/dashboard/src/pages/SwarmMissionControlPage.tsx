@@ -338,7 +338,6 @@ export function SwarmMissionControlPage() {
 
       <IntegrationSpinePanel spine={mission?.integration_spine} />
       <ProductionPilotPanel pilot={mission?.production_pilot} />
-
       <section className="rounded-lg border border-border bg-background-secondary p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -369,6 +368,7 @@ export function SwarmMissionControlPage() {
             `blocked/evidence ${mission?.specialist_panels.blocked_or_needs_evidence ?? 'unknown'}`,
           ]} />
         </div>
+        <a className="mt-3 inline-block text-sm text-accent hover:underline" href="/agent-commons?tab=timeline">Follow proposals, goals and execution receipts</a>
         <CurrentExecutions executions={asArray<SwarmCurrentExecution>(mission?.swarm_truth.current_executions)} />
       </section>
 
@@ -1234,7 +1234,7 @@ export function MissionExecutionPanel({ data }: { data: MissionExecutions }) {
               <tr key={m.mission_id} data-testid={`mission-${m.mission_id}`} className="border-t border-border">
                 <td className="py-2 pr-4"><Link to={`/swarm-mission-control/missions/${encodeURIComponent(m.mission_id)}`} className="font-medium text-foreground underline">{m.title}</Link><div className="font-mono text-xs text-foreground-tertiary">{m.mission_id.slice(0, 12)}</div></td>
                 <td className="py-2 pr-4"><StatusBadge status={m.planning_status} /></td>
-                <td className="py-2 pr-4">{m.lineage === 'linked' ? `goal ${m.goal_status}` : `lineage unknown (${m.lineage === 'no_goal' ? 'no goal' : 'goal missing'})`}</td>
+                <td className="py-2 pr-4">{m.lineage === 'linked' && m.goal_id ? <Link to={`/agent-commons?tab=timeline&ref=${encodeURIComponent(m.goal_id)}`} className="underline">goal {m.goal_status}</Link> : `lineage unknown (${m.lineage === 'no_goal' ? 'no goal' : 'goal missing'})`}</td>
                 <td className="py-2 pr-4">{m.execution ? `${m.execution.loop_runs} runs (${counts(m.execution.by_status)}) · ${m.execution.closed_runs === null ? 'closures unknown' : `${m.execution.closed_runs} closed`}` : '—'}</td>
                 <td className="py-2 pr-4">{m.execution?.latest_run ? <Link to={`/goals-loops?run=${encodeURIComponent(m.execution.latest_run.id)}`} className="font-mono text-xs underline">{m.execution.latest_run.id} · {m.execution.latest_run.status}</Link> : '—'}</td>
               </tr>

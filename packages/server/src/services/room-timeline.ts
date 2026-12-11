@@ -32,7 +32,7 @@ export interface TimelineEvent {
   detail: string | null;
   /** what happened to it, in the source's own vocabulary; null when the source has no such notion */
   state: string | null;
-  refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; signature?: string };
+  refs: { thread_id?: string; topic_ref?: string; improvement_id?: string; goal_id?: string; run_id?: string; task_id?: string; lease_id?: string; signature?: string };
 }
 export interface Timeline { events: TimelineEvent[]; since: string | null; latest: string | null; unavailable: string[];
   /** newest rows read per source: an event older than these rows is outside the stream */
@@ -110,7 +110,7 @@ export function roomTimeline(db: Database, opts: { since?: string | null; limit?
       if (!at || !['consensus_ready', 'goal_created', 'backlog_created', 'cancelled'].includes(r.status)) return null;
       const decision = tok(r.decision);
       return { id: `panel:${r.id}:${r.status}`, at, kind: 'panel', actor: 'specialist-panel', title: 'Panel decision', detail: line(r.topic),
-        state: `${r.status}${decision ? `: ${decision}` : ''}`, refs: refs({ improvement_id: r.improvement_id }) };
+        state: `${r.status === 'goal_created' ? 'goal_authorized' : r.status}${decision ? `: ${decision}` : ''}`, refs: refs({ improvement_id: r.improvement_id }) };
     });
 
   read<{ id: string; objective: string; status: string; improvement_id: string | null; metadata: string; created_at: string; updated_at: string | null }>('goals',
@@ -118,6 +118,58 @@ export function roomTimeline(db: Database, opts: { since?: string | null; limit?
       const at = iso(r.updated_at) ?? iso(r.created_at); const meta = json(r.metadata);
       return at ? { id: `goal:${r.id}:${r.status}`, at, kind: 'goal', actor: tok(meta.source), title: 'Goal', detail: line(r.objective), state: tok(r.status),
         refs: refs({ goal_id: r.id, improvement_id: r.improvement_id ?? meta.improvement_id, signature: json(JSON.stringify(meta.commons_signal ?? {})).signature }) } : null;
+    });
+
+  // A blocked goal can own an already approved, running task. Only follow links that agree with the
+  // lease and its run; goal metadata alone is not evidence that a different task belongs to this goal.
+  read<{ goal_id: string; improvement_id: string | null; run_id: string; task_id: string; lease_id: string; approval: string; task: string;
+    updated_at: string; decided_at: string | null; task_updated_at: string }>('goal_continuations',
+    `WITH recent AS (
+       SELECT id, improvement_id, status, metadata, updated_at FROM goals ORDER BY rowid DESC LIMIT ?
+     )
+     SELECT g.id AS goal_id, g.improvement_id, r.id AS run_id, t.id AS task_id, l.id AS lease_id,
+            a.status AS approval, t.status AS task, g.updated_at, a.decided_at, t.updated_at AS task_updated_at
+     FROM recent g
+     JOIN approvals a ON a.id = ${field('g.metadata', '$.awaiting_approval.approval_id')}
+     JOIN tasks t ON t.id = a.task_id
+     JOIN loop_runs r ON r.id = ${field('g.metadata', '$.awaiting_approval.run_id')} AND r.goal_id = g.id
+     JOIN worker_leases l ON l.id = ${field('g.metadata', '$.awaiting_approval.lease_id')} AND l.loop_run_id = r.id
+     WHERE g.status = 'blocked' AND r.loop_name <> 'repo-maintenance-loop'
+       AND COALESCE(${field('r.metadata', '$.synthetic')}, 0) <> 1 AND
+       CASE WHEN ${field('l.metadata', '$.execution_task_id')} IS NOT NULL
+            THEN ${field('l.metadata', '$.execution_task_id')} = t.id
+            ELSE ${field('l.metadata', '$.approval_id')} = a.id END`, (r) => {
+      const at = [r.updated_at, r.decided_at, r.task_updated_at].map(iso).filter((v): v is string => !!v).sort().at(-1);
+      return at ? { id: `continuation:${r.goal_id}:${r.task_id}:${r.approval}:${r.task}`, at, kind: 'goal',
+        actor: null, title: 'Goal continuation', detail: null, state: `approval ${r.approval} · task ${r.task}`,
+        refs: refs({ goal_id: r.goal_id, run_id: r.run_id, task_id: r.task_id, lease_id: r.lease_id, improvement_id: r.improvement_id }) } : null;
+    });
+
+  // A maker task may complete before its verifier times out. This is separate from the run verdict.
+  read<{ id: string; loop_run_id: string; task_id: string; goal_id: string | null; improvement_id: string | null; updated_at: string;
+    checks: string | null }>('maker_verification',
+    `WITH recent AS (
+       SELECT rowid AS lease_row FROM worker_leases ORDER BY rowid DESC LIMIT ?
+     )
+     SELECT l.id, l.loop_run_id, t.id AS task_id, r.goal_id, g.improvement_id, l.updated_at,
+        CASE WHEN json_valid(l.metadata) THEN CASE WHEN json_type(l.metadata, '$.deterministic_checks') = 'array'
+          THEN json_extract(l.metadata, '$.deterministic_checks') END END AS checks
+     FROM recent CROSS JOIN worker_leases l ON l.rowid = recent.lease_row AND l.role = 'maker' AND l.status = 'failed'
+     CROSS JOIN tasks t ON t.id = ${field('l.metadata', '$.execution_task_id')} AND t.status = 'completed'
+     JOIN loop_runs r ON r.id = l.loop_run_id
+     LEFT JOIN goals g ON g.id = r.goal_id
+     WHERE r.loop_name <> 'repo-maintenance-loop'
+       AND COALESCE(${field('r.metadata', '$.synthetic')}, 0) <> 1`, (r) => {
+      const checks: unknown[] = JSON.parse(r.checks ?? '[]');
+      const names = checks.flatMap(check => {
+        if (!check || typeof check !== 'object') return [];
+        const c = check as Json;
+        return c.status === 'fail' && c.timed_out === true ? [tok(c.name) ?? 'unnamed check'] : [];
+      });
+      const at = iso(r.updated_at);
+      return at && names.length ? { id: `verification_timeout:${r.id}`, at, kind: 'run', actor: null,
+        title: 'Verification timed out after maker task completion', detail: line(names.join(', ')), state: 'verification_timeout',
+        refs: refs({ run_id: r.loop_run_id, goal_id: r.goal_id, task_id: r.task_id, lease_id: r.id, improvement_id: r.improvement_id }) } : null;
     });
 
   // ponytail: every repo-maintenance-loop run is left out (PR-review bookkeeping, synthetic-runs.ts); telling the few real

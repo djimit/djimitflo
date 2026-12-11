@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, type RoomTimeline, type RoomTimelineEvent } from '../../lib/api';
 
 /**
@@ -47,7 +48,14 @@ export function CommonsTimeline() {
   const [events, setEvents] = useState<RoomTimelineEvent[]>([]);
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [ref, setRef] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const ref = params.get('ref') || null;
+  const followRef = (value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set('ref', value);
+    else next.delete('ref');
+    setParams(next);
+  };
   const [window, setWindow] = useState<number | null>(null);
   const latest = useRef<string | null>(null);
   const scope = useRef(0);
@@ -78,7 +86,7 @@ export function CommonsTimeline() {
   return (
     <>
       {error && <p role="alert" className="px-8 pt-8 text-sm text-status-error">Timeline unavailable: {error} (showing what was loaded)</p>}
-      <TimelineBody events={events} unavailable={unavailable} onRef={setRef} activeRef={ref} window={window} />
+      <TimelineBody events={events} unavailable={unavailable} onRef={followRef} activeRef={ref} window={window} />
     </>
   );
 }

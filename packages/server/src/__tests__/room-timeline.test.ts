@@ -29,7 +29,7 @@ afterEach(() => db.close());
 it('is one time-ordered stream from message to run, newest first, with stable ids and the chain refs', () => {
   const t = roomTimeline(db);
   expect(t.events.map((e) => [e.kind, e.state])).toEqual([
-    ['run', 'completed'], ['goal', 'completed'], ['panel', 'goal_created: goal'], ['proposal', 'executing'], ['message', 'learning'], ['message', 'question'], ['signal_card', 'card (shadow)'],
+    ['run', 'completed'], ['goal', 'completed'], ['panel', 'goal_authorized: goal'], ['proposal', 'executing'], ['message', 'learning'], ['message', 'question'], ['signal_card', 'card (shadow)'],
   ]);
   expect(t.latest).toBe(at(6));
   expect(t.unavailable).toEqual([]);
@@ -44,6 +44,57 @@ it('a run that only says completed is shown as unknown by its receipt, never as 
   const run = roomTimeline(db).events.find((e) => e.id === 'run:r1:completed')!;
   expect(run.detail).toMatch(/^receipt: unknown \(/);
   expect(run.actor).toBeNull(); // no observed runtime
+});
+
+it('shows actual approved task progress through its owned lease, including changes after the goal cursor', () => {
+  db.exec(`INSERT INTO tasks (id,title,description,status,priority,risk_level,execution_mode)
+    VALUES ('task','t','t','running','low','low','local');
+    INSERT INTO approvals (id,task_id,status,risk_level,request_type,request_message,request_data)
+    VALUES ('a','task','approved','low','tool_call','m','{}');`);
+  db.prepare("UPDATE tasks SET updated_at=? WHERE id='task'").run(at(10));
+  db.prepare("UPDATE goals SET status='blocked',metadata=? WHERE id='g1'")
+    .run(JSON.stringify({ awaiting_approval: { approval_id: 'a', lease_id: 'mk', run_id: 'r1' } }));
+  db.prepare("UPDATE worker_leases SET metadata=? WHERE id='mk'").run(JSON.stringify({ execution_task_id: 'task' }));
+  const progress = () => roomTimeline(db, { since: at(9), ref: 'p1' }).events.filter(e => e.title === 'Goal continuation');
+  expect(progress()).toMatchObject([{ at: at(10), state: 'approval approved · task running', refs: { goal_id: 'g1', run_id: 'r1' } }]);
+  for (const ref of ['task', 'mk']) {
+    expect(roomTimeline(db, { since: at(9), ref }).events).toEqual(progress());
+  }
+  db.prepare("UPDATE worker_leases SET metadata=? WHERE id='mk'").run(JSON.stringify({ execution_task_id: 'other', approval_id: 'a' }));
+  expect(progress()).toEqual([]);
+});
+
+it('separates a completed maker task with a timed-out check from technical maker failure', () => {
+  db.exec(`INSERT INTO tasks (id,title,description,status,priority,risk_level,execution_mode)
+    VALUES ('task','t','t','completed','low','low','local')`);
+  db.prepare("UPDATE worker_leases SET status='failed',metadata=?,updated_at=? WHERE id='mk'").run(JSON.stringify({
+    execution_task_id: 'task', deterministic_checks: [{ name: 'test:changed', status: 'fail', timed_out: true }]
+  }), at(12));
+  expect(roomTimeline(db, { ref: 'p1', since: at(11) }).events).toMatchObject([
+    { kind: 'run', state: 'verification_timeout', detail: 'test:changed', refs: { run_id: 'r1' } }
+  ]);
+  db.exec("UPDATE worker_leases SET metadata=json_set(metadata,'$.deterministic_checks','[broken') WHERE id='mk'");
+  expect(roomTimeline(db, { ref: 'p1', since: at(11) }).events).toEqual([]);
+  db.prepare("UPDATE worker_leases SET metadata=? WHERE id='mk'").run(JSON.stringify({
+    execution_task_id: 'task', deterministic_checks: [null, 'legacy', { name: 'test:changed', status: 'fail', timed_out: true }]
+  }));
+  db.exec("UPDATE tasks SET status='failed' WHERE id='task'");
+  expect(roomTimeline(db, { ref: 'p1', since: at(11) }).events).toEqual([]);
+});
+
+it('follows exactly one completed task or maker lease among sibling verifier timeouts', () => {
+  for (const suffix of ['a', 'b']) {
+    const task = 'task-' + suffix;
+    db.prepare(`INSERT INTO tasks (id,title,description,status,priority,risk_level,execution_mode)
+      VALUES (?,'t','t','completed','low','low','local')`).run(task);
+    db.prepare(`INSERT INTO worker_leases (id,loop_run_id,role,runtime,status,metadata,updated_at)
+      VALUES (?,'r1','maker','opencode','failed',?,?)`).run('lease-' + suffix, JSON.stringify({
+        execution_task_id: task, deterministic_checks: [{ name: 'lint', status: 'fail', timed_out: true }]
+      }), at(12));
+  }
+  for (const ref of ['task-b', 'lease-b']) {
+    expect(roomTimeline(db, { ref }).events.map(e => e.id)).toEqual(['verification_timeout:lease-b']);
+  }
 });
 
 it('agent text is one redacted line', () => {

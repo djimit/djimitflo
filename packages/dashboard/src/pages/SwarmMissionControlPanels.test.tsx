@@ -62,7 +62,7 @@ it('SW-02: an observed mission shows its completed goal and loop execution side 
   }} /></MemoryRouter>);
   const linked = screen.getByTestId('mission-m-linked');
   expect(linked.textContent).toContain('observed');
-  expect(linked.textContent).toContain('goal completed');
+  expect(screen.getByRole('link', { name: 'goal completed' }).getAttribute('href')).toBe('/agent-commons?tab=timeline&ref=g-done');
   expect(linked.textContent).toContain('2 runs');
   expect(linked.textContent).toContain('1 closed');
   expect(screen.getByRole('link', { name: /run-2/ }).getAttribute('href')).toBe('/goals-loops?run=run-2');

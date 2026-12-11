@@ -301,6 +301,16 @@ describe('G71: Self Improvement', () => {
       expect(result).toMatchObject({ status: 'scheduled', approvedBy: 'agent:approver:run-1' });
     });
 
+    it('rolls back scheduling if the panel cannot record authorization', () => {
+      const proposal = highRiskConsensusReadyProposal();
+      db.exec(`CREATE TRIGGER abort_panel_update BEFORE UPDATE OF status ON specialist_panels
+        WHEN NEW.status = 'goal_created' BEGIN SELECT RAISE(ABORT, 'panel unavailable'); END`);
+      expect(() => improvement.approveImprovement(proposal.id, 'operator')).toThrow('panel unavailable');
+      expect(improvement.getImprovement(proposal.id).status).toBe('proposed');
+      expect(new SpecialistPanelService(db).getPanel(proposal.panelId!).status).toBe('consensus_ready');
+      expect(new AutonomousGoalGenerator(db).generateImprovement(proposal.id)).toBe(0);
+    });
+
     it('does not double-approve an already-scheduled proposal', () => {
       const proposal = highRiskConsensusReadyProposal();
       improvement.agentApproveIfReady(proposal.id, 'run-1');

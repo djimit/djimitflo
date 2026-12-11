@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api, type RoomTimelineEvent } from '../../lib/api';
@@ -26,7 +27,7 @@ it('follows along: polls with the newest event as cursor and appends what is new
   const get = vi.spyOn(api, 'getRoomTimeline')
     .mockResolvedValueOnce({ events: [event('a', 1)], since: null, latest: event('a', 1).at, unavailable: [], window: 400 })
     .mockResolvedValue({ events: [event('b', 2)], since: event('a', 1).at, latest: event('b', 2).at, unavailable: [], window: 400 });
-  render(<CommonsTimeline />);
+  render(<MemoryRouter><CommonsTimeline /></MemoryRouter>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText('detail a')).toBeTruthy();
   await act(async () => { await vi.advanceTimersByTimeAsync(TIMELINE_POLL_MS); });
@@ -40,7 +41,7 @@ it('a failing poll keeps what was loaded; following a reference restarts the str
     .mockResolvedValueOnce({ events: [event('a', 1)], since: null, latest: event('a', 1).at, unavailable: [], window: 400 })
     .mockRejectedValueOnce(new Error('HTTP 503'))
     .mockResolvedValue({ events: [event('t', 3)], since: null, latest: event('t', 3).at, unavailable: [], window: 400 });
-  render(<CommonsTimeline />);
+  render(<MemoryRouter><CommonsTimeline /></MemoryRouter>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   await act(async () => { await vi.advanceTimersByTimeAsync(TIMELINE_POLL_MS); });
   expect(screen.getByRole('alert').textContent).toContain('HTTP 503');
@@ -51,6 +52,16 @@ it('a failing poll keeps what was loaded; following a reference restarts the str
   expect(screen.getByText('detail t')).toBeTruthy();
   expect(screen.getByText('show everything')).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull(); // the old stream's error does not hang over the new one
+});
+
+it('loads the linked goal on first render and can clear the filter', async () => {
+  const get = vi.spyOn(api, 'getRoomTimeline').mockResolvedValue({ events: [], since: null, latest: null, unavailable: [], window: 1000 });
+  render(<MemoryRouter initialEntries={['/agent-commons?tab=timeline&ref=goal-123']}><CommonsTimeline /></MemoryRouter>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(get).toHaveBeenLastCalledWith({ since: null, ref: 'goal-123' });
+  expect(screen.getByText('goal-123')).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByText('show everything')); await vi.advanceTimersByTimeAsync(0); });
+  expect(get).toHaveBeenLastCalledWith({ since: null, ref: null });
 });
 
 it('an empty result names the window it searched instead of claiming there is nothing', () => {
