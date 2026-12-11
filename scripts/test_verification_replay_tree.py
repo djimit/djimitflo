@@ -73,6 +73,28 @@ class ProjectionTest(unittest.TestCase):
         self.assertNotEqual(self.restore(receipt['manifest_sha256']).returncode, 0)
         self.assertEqual(self.git('status', '--porcelain'), before)
 
+    def test_raw_tree_survives_when_git_normalizes_the_only_change(self):
+        (self.repo / '.gitattributes').write_text('*.ts text eol=lf\n')
+        self.git('add', '--', '.gitattributes')
+        self.git('commit', '-qm', 'Normalize TypeScript line endings')
+        self.base = self.git('rev-parse', 'HEAD').decode().strip()
+        self.source.write_bytes(b'old\r\n')
+        captured = self.capture()
+        self.assertEqual(captured.returncode, 0, captured.stderr)
+        receipt = json.loads(captured.stdout)
+        restored = self.restore(receipt['manifest_sha256'])
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        report = json.loads(restored.stdout)
+        checkout = self.output / 'checkout'
+        self.assertEqual((checkout / 'code.ts').read_bytes(), self.source.read_bytes())
+        self.assertEqual(report['projected_tree'], receipt['projected_tree'])
+        self.git('-c', 'core.safecrlf=false', 'add', '--', 'code.ts', cwd=checkout)
+        self.assertEqual(self.git('diff', '--cached', '--name-only', cwd=checkout), b'')
+        normalized_tree = self.git('write-tree', cwd=checkout).decode().strip()
+        self.assertNotEqual(normalized_tree, report['projected_tree'])
+        for record in (receipt, report):
+            self.assertEqual(record['projected_tree_basis'], 'raw_source_bytes')
+
     def test_scope_and_nonregular_sources_refused(self):
         for bad in ('missing.ts', '../code.ts', '.env', 'auth/token.ts', 'node_modules/item.ts'):
             with self.subTest(path=bad):

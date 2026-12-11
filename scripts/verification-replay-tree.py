@@ -148,6 +148,7 @@ def run(args):
             if args.action == 'capture':
                 sources[name] = dict(mode=mode, data=base64.b64encode(content).decode())
         tree = git(db, 'write-tree', env=env).decode().strip()
+        receipt = dict(base=base, projected_tree=tree, projected_tree_basis='raw_source_bytes', paths=len(names))
         if args.action == 'capture':
             raw = json.dumps(dict(format=1, scope=scope, base=base, tree=tree, sources=sources),
                              sort_keys=True, separators=(',', ':')).encode()
@@ -155,7 +156,7 @@ def run(args):
             artifact.write_bytes(raw)
             artifact.chmod(0o600)
             os.link(artifact, output)
-            print(json.dumps(dict(manifest_sha256=digest(raw), base=base, projected_tree=tree, paths=len(names))))
+            print(json.dumps(dict(receipt, manifest_sha256=digest(raw))))
             return
         require(tree == manifest['tree'], 'projected Git tree mismatch')
         listing = git(db, 'ls-tree', '-r', '-l', '-z', tree, env=env).split(b'\x00')[:-1]
@@ -206,7 +207,7 @@ def run(args):
                         and mode == manifest['sources'][name]['mode'], 'checkout conversion changed selected source bytes')
             # Leave HEAD and the index at the original base for changed-test discovery.
             git(checkout, 'read-tree', base)
-            print(json.dumps(dict(base=base, projected_tree=tree, checkout=str(checkout), paths=len(names), unavailable_links=missing_links)))
+            print(json.dumps(dict(receipt, checkout=str(checkout), unavailable_links=missing_links)))
         except BaseException:
             shutil.rmtree(output)
             raise
