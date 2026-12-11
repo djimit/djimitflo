@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnAsync } from '../services/spawn-async';
 
 describe('spawnAsync (event-loop-freeze plan)', () => {
@@ -26,5 +26,36 @@ describe('spawnAsync (event-loop-freeze plan)', () => {
   it('caps output at maxBuffer', async () => {
     const r = await spawnAsync(process.execPath, ['-e', 'process.stdout.write("x".repeat(5000))'], { maxBuffer: 100 });
     expect(r.stdout.length).toBe(100);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('bounded verifier process group', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([false, true])('stops the inherited-pipe child at timeout (parent exited: %s)', async (earlyExit) => {
+    vi.stubEnv('RUNTIME_PROCESS_GROUP_KILL', 'on');
+    const worker = [
+      "process.on('SIGTERM', () => { console.log('terminated'); process.exit(0); });",
+      "console.log('started');",
+      "setTimeout(() => console.log('natural finish'), 2500);",
+    ].join(' ');
+    const code = [
+      "const { spawn } = require('node:child_process');",
+      `const child = spawn(process.execPath, ['-e', ${JSON.stringify(worker)}], {stdio:['ignore','inherit','inherit']});`,
+      earlyExit ? "child.unref();" : "setInterval(() => {}, 1000);",
+    ].join(' ');
+    const result = await spawnAsync(process.execPath, ['-e', code], { timeout: 1000 });
+    expect(result.error?.message).toContain('ETIMEDOUT');
+    expect(result.status).toBeNull();
+    expect(result.stdout.trim().split(/\r?\n/)).toEqual(['started', 'terminated']);
+  });
+
+  it('lets naturally draining output finish within the verifier deadline after its parent exits', async () => {
+    vi.stubEnv('RUNTIME_PROCESS_GROUP_KILL', 'on');
+    const code = "require('node:child_process').spawn(process.execPath,['-e','setTimeout(() => console.log(\"verified\"), 2400)'], {stdio:['ignore','inherit','inherit']}).unref();";
+    const result = await spawnAsync(process.execPath, ['-e', code], { timeout: 4500 });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe('verified');
   });
 });
