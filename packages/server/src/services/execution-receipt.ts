@@ -88,7 +88,8 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
     run = db.prepare('SELECT status FROM loop_runs WHERE id = ?').get(lease.loop_run_id) as { status: string } | undefined;
   } catch { return null; }
   const meta = json(lease.metadata);
-  const skill = latestSkillRoute(db, lease.loop_run_id);
+  const selected = latestSkillRoute(db, lease.loop_run_id, lease.id);
+  const skill = selected?.delivered === false || selected?.mode === 'shadow' ? null : selected;
   const trace = taskTrace(db, str(meta.execution_task_id), now);
   const checks = Array.isArray(meta.deterministic_checks)
     ? meta.deterministic_checks.map((c) => { const o = json(JSON.stringify(c)); return { name: str(o.name), status: str(o.status), exit_status: typeof o.exit_status === 'number' ? o.exit_status : null }; })
@@ -117,7 +118,7 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
     lease_id: lease.id, run_id: lease.loop_run_id, role: lease.role, lease_status: lease.status,
     capability_id: lease.capability_id ?? skill?.capability_id ?? null,
     source_revision: str(json(JSON.stringify(meta.evidence_read_set ?? {})).base),
-    skill_hash: skill?.artifact_digest ?? null,
+    skill_hash: (!lease.capability_id || lease.capability_id === skill?.capability_id ? skill?.artifact_digest : null) ?? null,
     runtime_requested: lease.runtime, runtime_observed: trace.admitted_event_runtime, model: str(meta.model),
     trace,
     verification: { run_status: run?.status ?? null, checks, checker_lease_id: checker?.id ?? null, checker_verdict: verdictOf, independent },

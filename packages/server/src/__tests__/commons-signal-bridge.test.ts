@@ -455,6 +455,32 @@ describe('outcome → memory / skill candidate', () => {
     expect(c.promotion_status).not.toBe('promoted');
     expect(JSON.parse(c.metadata)).toMatchObject({ skill_candidate: true, origin: 'commons-signal-bridge', goal_id: 'g1', receipt: { verdict: 'verified', capability_id: 'cap-oracle-gate', skill_hash: 'sha256:abc' } });
   });
+  it('binds route provenance to the exact maker assignment and refuses sibling and shadow route credit', () => {
+    signalGoal('g'); const maker = settledRun('r', { goalId: 'g' });
+    const sha = 'a'.repeat(64);
+    db.prepare("UPDATE worker_leases SET metadata=json_set(metadata,'$.assignment_receipt.assignment_sha256',?) WHERE id=?").run(sha, maker);
+    db.prepare("UPDATE loop_events SET metadata=json_set(metadata,'$.skill_route.assignment_sha256',?) WHERE id='ev-r'").run(sha);
+    lease('sibling', 'r', { status: 'failed' });
+    db.prepare(`INSERT INTO loop_events (id,loop_run_id,event_type,level,message,metadata)
+      VALUES ('new-route','r','assignment_context','info','route',?)`).run(JSON.stringify({
+      skill_route: { capability_id: 'other', script_path: 'other.sh', artifact_digest: 'other-hash', assignment_sha256: 'b'.repeat(64) },
+    }));
+    expect(executionReceipt(db, maker)).toMatchObject({ capability_id: 'cap-oracle-gate', skill_hash: 'sha256:abc' });
+    expect(executionReceipt(db, 'sibling')).toMatchObject({ capability_id: null, skill_hash: null });
+    db.exec("UPDATE loop_events SET metadata=json_set(metadata,'$.skill_route.mode','shadow') WHERE id='ev-r'");
+    expect(executionReceipt(db, maker)).toMatchObject({ capability_id: null, skill_hash: null });
+    db.exec("UPDATE worker_leases SET capability_id='registered' WHERE id='sibling'");
+    expect(executionReceipt(db, 'sibling')).toMatchObject({ capability_id: 'registered', skill_hash: null });
+  });
+  it('keeps shadow bookkeeping independent of an explicit settlement with the bridge on', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('shadow');
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toMatchObject({ decision: 'verified', candidate_id: null });
+    mode('on');
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')?.candidate_id).toEqual(expect.any(String));
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toBeNull();
+    expect(candidates()).toHaveLength(1);
+    expect(judgments('commons_signal_outcome').map((j) => j.mode)).toEqual(['shadow', 'on']);
+  });
   it('keeps trial readiness tied to the reviewed candidate of the original verified goal', () => {
     const query = readFileSync(new URL('../../../../docs/research/procedure-loop/commons-outcome-prescreen.sql', import.meta.url), 'utf8');
     const read = () => db.prepare(query).get();

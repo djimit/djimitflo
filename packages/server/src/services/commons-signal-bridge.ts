@@ -293,7 +293,7 @@ export function recordSignalOutcome(db: Database, goalId: string, run: string | 
   const signature = str(origin.signature);
   if (!goal || !signature) return null;
   return db.transaction((): SignalOutcome | null => {
-    if (judged(db, 'commons_signal_outcome', goalId)) return null;
+    if (judged(db, 'commons_signal_outcome', goalId, undefined, mode)) return null;
     const runId = typeof run === 'string' ? run : run?.id;
     const pinned = run && typeof run === 'object' ? run.makerLeaseId : null;
     const makers = runId ? db.prepare(`SELECT w.id FROM worker_leases w JOIN loop_runs r ON r.id = w.loop_run_id
