@@ -175,6 +175,17 @@ describe('LoopDaemon waits for worker approval', () => {
     const ev = db.prepare("SELECT message FROM loop_events WHERE event_type = 'goal_failed'").get() as { message: string };
     expect(ev.message).toBe('approval expired');
   });
+  it('attributes approval expiry only to its waiting lease, even with a newer failed maker in the run', async () => {
+    vi.stubEnv('COMMONS_SIGNAL_BRIDGE_MODE', 'shadow');
+    try {
+      seedRunWithApprovalLease(); seedApproval('expired', 'cancelled'); blockGoal();
+      db.prepare("UPDATE goals SET metadata=json_set(metadata,'$.commons_signal.signature','s1') WHERE id=?").run(goalId);
+      db.exec(`INSERT INTO worker_leases (id,loop_run_id,role,runtime,status) VALUES ('sibling','run-a','maker','opencode','failed')`);
+      await runTick(daemonWith({ startObjectiveLoop: vi.fn() }));
+      expect(db.prepare(`SELECT decision,json_extract(answers_json,'$.receipt.lease_id') AS maker FROM judgments
+        WHERE judgment='commons_signal_outcome' AND subject_id=?`).get(goalId)).toEqual({ decision: 'unknown', maker: 'lease-a' });
+    } finally { vi.unstubAllEnvs(); }
+  });
   it('never dispatches a goal again while its first execution is still running (prod 2026-10-01: resumed goal failed IN_PROGRESS)', async () => {
     seedRunWithApprovalLease();
     let release: () => void = () => {};

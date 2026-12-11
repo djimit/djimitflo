@@ -522,7 +522,7 @@ export class LoopDaemon {
       const reason = `approval ${approval.status}`;
       try { new LoopEventService(this.db).recordEvent(waiting.run_id, 'goal_failed', 'error', reason, { goal_id: row.id, approval_id: waiting.approval_id }); } catch { /* best-effort */ }
       try { new CommonsProposalReviewService(this.db).recordGoalOutcome(row.id, 'failed', reason); } catch { /* best-effort learning */ }
-      try { recordSignalOutcome(this.db, row.id, waiting.run_id, 'failed'); } catch { /* best-effort learning */ }
+      try { recordSignalOutcome(this.db, row.id, { id: waiting.run_id, makerLeaseId: waiting.lease_id }, 'failed'); } catch { /* best-effort learning */ }
       swarmEventBus.emit('loop_completed', { loopRunId: waiting.run_id, goalId: row.id, goalType: 'doc-drift-and-small-fix-loop', mode: 'closed', status: 'failed', durationMs: 0, strategy: 'objective', startedAt: now, completedAt: now });
     }
   }
@@ -570,6 +570,7 @@ export class LoopDaemon {
    */
   private async executeGoal(goal: QueueEntry, opts: { allowObjectiveMode: boolean; tickId?: string } = { allowObjectiveMode: false }): Promise<void> {
     let runId: string | null = null;
+    let receiptMakerId: string | null = null;
     const startedAtMs = Date.now();
     // The cognitive/meta layer keys tuning by the run's loop name (loop-service getActiveLoopTuning), not by execution mode.
     let loopName = 'doc-drift-and-small-fix-loop';
@@ -635,6 +636,7 @@ export class LoopDaemon {
       if (run.findings.length === 0) {
         this.db.prepare('UPDATE goals SET status = ?, updated_at = ? WHERE id = ?')
           .run('completed', new Date().toISOString(), goal.id);
+        try { recordSignalOutcome(this.db, goal.id, null, 'completed'); } catch { /* no work was executed */ }
         swarmEventBus.emit('convergence', {
           daemon: 'goal_completed',
           goal_id: goal.id,
@@ -688,6 +690,8 @@ export class LoopDaemon {
       if (!makerLease) {
         throw new Error('No prepared maker lease found after continueLoopRun');
       }
+
+      receiptMakerId = makerLease.id;
 
       // 5b. E12 (LOOP_BANDIT_ENABLED): the maker species is chosen by outcome — Thompson over skill_outcomes, challengers
       // capped until they have enough runs. Y1 (operator 2026-10-01): with the bandit on it also chooses over
@@ -791,6 +795,7 @@ export class LoopDaemon {
               ...daemonCheckOptions(process.env, goalRepo),
             });
             activeMakerLease = retryMaker;
+            receiptMakerId = retryMaker.id;
           } catch { /* best-effort retry */ }
         }
       } catch { /* best-effort: checks are not fatal for the daemon */ }
@@ -814,6 +819,7 @@ export class LoopDaemon {
       // EVC effort controller (EFFORT_CONTROLLER_MODE=shadow): records what it would pick; changes nothing
       recordEffortSibling(this.db, run.id, loopName, candidates, species);
       if (species.length) {
+        receiptMakerId = null; // No actor can be credited before sibling selection settles.
         const contenders = [activeMakerLease.id];
         for (const sp of species) {
           try {
@@ -863,6 +869,8 @@ export class LoopDaemon {
         const winner = winnerId ? this.db.prepare('SELECT * FROM worker_leases WHERE id = ?').get(winnerId) as typeof activeMakerLease | undefined : undefined;
         if (winner) activeMakerLease = { ...activeMakerLease, id: winner.id, runtime: winner.runtime };
       }
+
+      receiptMakerId = activeMakerLease.id;
 
       // 8b. Dispatch the checker — gated, off by default. Checker leases are
       // always created with runtime:'manual' (loop-lifecycle-service.ts),
@@ -1084,8 +1092,6 @@ export class LoopDaemon {
       // 9b. Record the certified outcome; hand verified work to a human.
       if (allGatesPass) {
         try { new CommonsProposalReviewService(this.db).recordGoalOutcome(goal.id, 'completed', `run ${run.id} certified`); } catch { /* best-effort learning */ }
-        // COMMONS_SIGNAL_BRIDGE_MODE: the claim is 'completed'; what is learned follows the execution receipt (no-op off / non-signal goals)
-        try { recordSignalOutcome(this.db, goal.id, run.id, 'completed'); } catch { /* best-effort learning */ }
         // G4: hand verified work to a human as a draft PR (default off; records draft_pr_failed on any problem).
         try { await new LoopDraftPrService(this.db).openForRun(run.id); } catch { /* never fail the daemon over a PR */ }
         // M1 (29-10): the loop-learning closure (vacuous eval + unconsumed work items) is retired; stored closures stay readable.
@@ -1098,6 +1104,8 @@ export class LoopDaemon {
         .run(goalStatus, new Date().toISOString(), goal.id);
       this.db.prepare('UPDATE loop_runs SET status = ?, updated_at = ? WHERE id = ?')
         .run(runStatus, new Date().toISOString(), run.id);
+      // A failed verdict is a normal end to verification. Bind the receipt to the maker that settled this run.
+      try { recordSignalOutcome(this.db, goal.id, { id: run.id, makerLeaseId: activeMakerLease.id }, goalStatus); } catch { /* best-effort learning */ }
       // PRC-3 (WORK_ITEM_OUTCOME_SYNC): the source work item learns the outcome (done / blocked + pr_url, run_id); never throws
       syncWorkItemOutcome(this.db, goal.id, allGatesPass ? 'completed' : 'failed', run.id);
       // project room: candidate knowledge only after an independently certified outcome (candidates, never promoted here)
@@ -1140,7 +1148,7 @@ export class LoopDaemon {
         } catch { /* best-effort: never mask the original failure */ }
       }
       try { new CommonsProposalReviewService(this.db).recordGoalOutcome(goal.id, 'failed', failureMessage); } catch { /* best-effort learning */ }
-      try { recordSignalOutcome(this.db, goal.id, runId ?? null, 'failed'); } catch { /* best-effort learning */ }
+      try { recordSignalOutcome(this.db, goal.id, runId && receiptMakerId ? { id: runId, makerLeaseId: receiptMakerId } : runId, 'failed'); } catch { /* best-effort learning */ }
       if (runId) {
         swarmEventBus.emit('loop_completed', {
           loopRunId: runId, goalId: goal.id, goalType: loopName, mode: 'closed', status: 'failed',

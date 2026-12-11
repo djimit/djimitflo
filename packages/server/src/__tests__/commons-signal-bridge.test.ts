@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
+import { readFileSync } from 'node:fs';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { AgentCommunicationService } from '../services/agent-communication-service';
@@ -19,6 +20,7 @@ const TEST = 'packages/server/src/__tests__/queue-hygiene-service.test.ts';
 let db: Database.Database;
 const iso = (agoMs = 0) => new Date(Date.now() - agoMs).toISOString();
 const H = 3_600_000;
+const skillDigest = 'sha256:' + 'c'.repeat(64);
 const judgments = (kind: string) => db.prepare('SELECT * FROM judgments WHERE judgment = ? ORDER BY created_at, rowid').all(kind) as Array<Record<string, any>>;
 const goals = () => (db.prepare('SELECT id, metadata, improvement_id FROM goals').all() as Array<{ id: string; metadata: string; improvement_id: string | null }>).map((g) => ({ ...g, metadata: JSON.parse(g.metadata) }));
 const mode = (m: string | undefined) => { if (m) process.env.COMMONS_SIGNAL_BRIDGE_MODE = m; else delete process.env.COMMONS_SIGNAL_BRIDGE_MODE; };
@@ -400,7 +402,7 @@ describe('stale running traces', () => {
 function settledRun(id: string, o: { runStatus?: string; required?: unknown; checks?: unknown; checker?: null | { verdict?: string; maker?: string | null; status?: string }; taskStatus?: string; admit?: boolean; goalId?: string } = {}) {
   run(id, o.runStatus ?? 'completed', o.goalId ?? null);
   db.prepare("INSERT INTO loop_events (id, loop_run_id, event_type, level, message, metadata, created_at) VALUES (?, ?, 'assignment_context', 'info', 'm', ?, ?)")
-    .run(`ev-${id}`, id, JSON.stringify({ skill_route: { capability_id: 'cap-oracle-gate', version: '1.0.0', artifact_digest: 'sha256:abc', script_path: 'scripts/skills/oracle-gate.mjs' } }), iso());
+    .run(`ev-${id}`, id, JSON.stringify({ skill_route: { mode: 'on', arm: 'treatment', would_deliver: true, delivered: true, capability_id: 'cap-oracle-gate', version: '1.0.0', artifact_digest: skillDigest, script_path: 'scripts/skills/oracle-gate.mjs' } }), iso());
   task(`t-${id}`, o.taskStatus ?? 'completed');
   if (o.admit !== false) { event(`t-${id}`, 'log', iso(1000), admitted('opencode')); event(`t-${id}`, 'task.completed', iso()); }
   lease(`mk-${id}`, id, { status: 'completed', metadata: { execution_task_id: `t-${id}`, model: 'glm-5.2:cloud', evidence_read_set: { base: 'a'.repeat(40) },
@@ -412,7 +414,7 @@ function settledRun(id: string, o: { runStatus?: string; required?: unknown; che
 describe('execution receipt', () => {
   it('a verified receipt names capability, source revision, skill hash, lease, runtime, model, trace and verification', () => {
     expect(executionReceipt(db, settledRun('ok'))).toEqual({
-      lease_id: 'mk-ok', run_id: 'ok', role: 'maker', lease_status: 'completed', capability_id: 'cap-oracle-gate', source_revision: 'a'.repeat(40), skill_hash: 'sha256:abc',
+      lease_id: 'mk-ok', run_id: 'ok', role: 'maker', lease_status: 'completed', capability_id: 'cap-oracle-gate', source_revision: 'a'.repeat(40), skill_hash: skillDigest,
       runtime_requested: 'opencode', runtime_observed: 'opencode', model: 'glm-5.2:cloud',
       trace: expect.objectContaining({ task_id: 't-ok', state: 'completed', attempts: 1 }),
       verification: { run_status: 'completed', checks: [{ name: 'test', status: 'pass', exit_status: 0 }, { name: 'lint', status: 'pass', exit_status: 0 }], checker_lease_id: 'ck-ok', checker_verdict: 'accepted', independent: true },
@@ -430,6 +432,24 @@ describe('execution receipt', () => {
     expect(executionReceipt(db, settledRun('nomodel', { admit: false }))).toMatchObject({ verdict: 'unknown', runtime_observed: null, reasons: expect.arrayContaining(['no observed runtime: the engine recorded no admission for this lease']) });
     expect(executionReceipt(db, settledRun('insufficient', { checker: { verdict: 'insufficient_evidence' } }))!.verdict).toBe('unknown');
     expect(executionReceipt(db, settledRun('blocked', { runStatus: 'blocked' }))!.verdict).toBe('unknown');
+  });
+  it('uses the maker’s own most recent review when another maker was reviewed later', () => {
+    const maker = settledRun('r');
+    lease('sibling', 'r');
+    lease('sibling-check', 'r', { role: 'checker', status: 'completed', metadata: { maker_lease_id: 'sibling', verdict: 'rejected' } });
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'verified', verification: { checker_lease_id: 'ck-r' } });
+    lease('retry-check', 'r', { role: 'checker', status: 'cancelled', metadata: { maker_lease_id: maker } });
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'unknown', verification: { checker_lease_id: 'retry-check' } });
+  });
+  it('keeps an unresolved checker ambiguous even after a previous acceptance', () => {
+    const maker = settledRun('r');
+    lease('ambiguous', 'r', { role: 'checker', status: 'completed', metadata: { verdict: 'accepted' } });
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'unknown', verification: { independent: false } });
+  });
+  it('does not verify a superseded maker from its older accepted review', () => {
+    const maker = settledRun('r');
+    db.prepare("UPDATE worker_leases SET metadata=json_set(metadata,'$.superseded_by_maker_lease_id','replacement') WHERE id=?").run(maker);
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'unknown' });
   });
   it('an observed failure is failed', () => {
     expect(executionReceipt(db, settledRun('red', { checks: [{ name: 'test', status: 'fail', exit_status: 1 }] }))).toMatchObject({ verdict: 'failed', reasons: expect.arrayContaining(['a deterministic check failed']) });
@@ -452,7 +472,101 @@ describe('outcome → memory / skill candidate', () => {
     expect(rest).toEqual([]);
     expect(c).toMatchObject({ memory_type: 'engineering_rule', store: 'procedural', status: 'review_required', source_ref: 'signal:sig-1' });
     expect(c.promotion_status).not.toBe('promoted');
-    expect(JSON.parse(c.metadata)).toMatchObject({ skill_candidate: true, origin: 'commons-signal-bridge', goal_id: 'g1', receipt: { verdict: 'verified', capability_id: 'cap-oracle-gate', skill_hash: 'sha256:abc' } });
+    expect(JSON.parse(c.metadata)).toMatchObject({ skill_candidate: true, origin: 'commons-signal-bridge', goal_id: 'g1', receipt: { verdict: 'verified', capability_id: 'cap-oracle-gate', skill_hash: skillDigest } });
+  });
+  it('binds route provenance to the exact maker assignment and refuses sibling and shadow route credit', () => {
+    signalGoal('g'); const maker = settledRun('r', { goalId: 'g' });
+    const sha = 'a'.repeat(64);
+    db.prepare("UPDATE worker_leases SET metadata=json_set(metadata,'$.assignment_receipt.assignment_sha256',?) WHERE id=?").run(sha, maker);
+    db.prepare("UPDATE loop_events SET metadata=json_set(metadata,'$.skill_route.assignment_sha256',?) WHERE id='ev-r'").run(sha);
+    lease('sibling', 'r', { status: 'failed' });
+    db.prepare(`INSERT INTO loop_events (id,loop_run_id,event_type,level,message,metadata)
+      VALUES ('new-route','r','assignment_context','info','route',?)`).run(JSON.stringify({
+      skill_route: { capability_id: 'other', script_path: 'other.sh', artifact_digest: 'other-hash', assignment_sha256: 'b'.repeat(64) },
+    }));
+    expect(executionReceipt(db, maker)).toMatchObject({ capability_id: 'cap-oracle-gate', skill_hash: skillDigest });
+    expect(executionReceipt(db, 'sibling')).toMatchObject({ capability_id: null, skill_hash: null });
+    db.exec("UPDATE loop_events SET metadata=json_set(metadata,'$.skill_route.mode','shadow') WHERE id='ev-r'");
+    expect(executionReceipt(db, maker)).toMatchObject({ capability_id: null, skill_hash: null });
+    db.exec("UPDATE worker_leases SET capability_id='registered' WHERE id='sibling'");
+    expect(executionReceipt(db, 'sibling')).toMatchObject({ capability_id: 'registered', skill_hash: null });
+  });
+  it.each([
+    ['missing delivery', { delivered: null }], ['text delivery', { delivered: 'true' }],
+    ['missing mode', { mode: null }], ['holdout', { arm: 'holdout' }], ['conflicting delivery', { would_deliver: false }],
+    ['missing script', { reason: 'script_missing_in_checkout' }], ['invalid digest', { artifact_digest: 'sha256:abc' }],
+  ])('keeps task verification independent of an unproven skill receipt: %s', (_label, patch) => {
+    const maker = settledRun('r');
+    db.prepare("UPDATE loop_events SET metadata=json_patch(metadata, ?) WHERE id='ev-r'")
+      .run(JSON.stringify({ skill_route: patch }));
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'verified', capability_id: null, skill_hash: null });
+  });
+  it('produces the same verified outcome and review candidate with a shadow suggestion as with no route', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('on');
+    const observe = () => {
+      const outcome = recordSignalOutcome(db, 'g', 'r', 'completed');
+      const candidate = db.prepare(`SELECT content, memory_type, store, status, promotion_status FROM memory_candidates
+        WHERE id=?`).get(outcome?.candidate_id);
+      return { verdict: outcome?.decision, receipt: outcome?.receipt, candidate };
+    };
+    db.exec('SAVEPOINT baseline');
+    db.exec("DELETE FROM loop_events WHERE id='ev-r'");
+    const baseline = observe();
+    expect(baseline).toMatchObject({ verdict: 'verified', receipt: { capability_id: null, skill_hash: null },
+      candidate: { memory_type: 'engineering_rule', status: 'review_required' } });
+    db.exec('ROLLBACK TO baseline; RELEASE baseline');
+    db.exec("UPDATE loop_events SET metadata=json_set(metadata,'$.skill_route.mode','shadow','$.skill_route.would_deliver',1) WHERE id='ev-r'");
+    expect(observe()).toEqual(baseline);
+  });
+  it('keeps shadow bookkeeping independent of an explicit settlement with the bridge on', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('shadow');
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toMatchObject({ decision: 'verified', candidate_id: null });
+    mode('on');
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')?.candidate_id).toEqual(expect.any(String));
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toBeNull();
+    expect(candidates()).toHaveLength(1);
+    expect(judgments('commons_signal_outcome').map((j) => j.mode)).toEqual(['shadow', 'on']);
+  });
+  it('keeps trial readiness tied to the reviewed candidate of the original verified goal', () => {
+    const query = readFileSync(new URL('../../../../docs/research/procedure-loop/commons-outcome-prescreen.sql', import.meta.url), 'utf8');
+    const read = () => db.prepare(query).get();
+    signalGoal('g1'); settledRun('r1', { goalId: 'g1' }); mode('on');
+    expect(read()).toMatchObject({ tagged_goals: 1, terminal_without_outcome: 1 });
+    recordSignalOutcome(db, 'g1', 'r1', 'completed');
+    expect(read()).toMatchObject({ terminal_without_outcome: 0, promoted_candidates_for_review: 0 });
+    db.exec(`UPDATE memory_candidates SET status='promoted', promotion_status='promoted',
+      metadata=json_set(metadata,'$.promoted_by','operator','$.approver_type','human','$.approver_user_id','operator','$.trust_level','validated')`);
+    expect(read()).toMatchObject({ promoted_candidates_for_review: 1, human_approved_subset: 1 });
+    db.exec("UPDATE memory_candidates SET status='rejected'");
+    expect(read()).toMatchObject({ promoted_candidates_for_review: 0, human_approved_subset: 0 });
+  });
+  it('cannot attribute a foreign run or a foreign maker to a settled goal', () => {
+    signalGoal('a'); signalGoal('b'); signalGoal('c'); mode('on');
+    const foreign = settledRun('rc', { goalId: 'c' });
+    settledRun('rb', { goalId: 'b' });
+    expect(recordSignalOutcome(db, 'a', 'rc', 'completed')).toMatchObject({ decision: 'unknown', receipt: null });
+    expect(recordSignalOutcome(db, 'b', { id: 'rb', makerLeaseId: foreign }, 'completed'))
+      .toMatchObject({ decision: 'unknown', receipt: null });
+    expect(candidates()).toEqual([]);
+  });
+  it('records an ambiguous run without attributing either sibling or creating a candidate', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('on');
+    lease('other', 'r', { status: 'failed' });
+    expect(recordSignalOutcome(db, 'g', 'r', 'failed')).toMatchObject({ decision: 'unknown', receipt: null });
+    expect(judgments('commons_signal_outcome')[0].reason).toContain('ambiguous maker lease');
+    expect(candidates()).toEqual([]);
+  });
+  it('rolls back a candidate if recording the outcome fails, and a retry writes exactly one of each', () => {
+    signalGoal('g'); settledRun('r', { goalId: 'g' }); mode('on');
+    db.exec(`CREATE TRIGGER reject_outcome BEFORE INSERT ON judgments WHEN NEW.judgment='commons_signal_outcome'
+      BEGIN SELECT RAISE(ABORT, 'outcome writer unavailable'); END`);
+    expect(() => recordSignalOutcome(db, 'g', 'r', 'completed')).toThrow('outcome writer unavailable');
+    expect(candidates()).toEqual([]);
+    db.exec('DROP TRIGGER reject_outcome');
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toMatchObject({ decision: 'verified' });
+    expect(recordSignalOutcome(db, 'g', 'r', 'completed')).toBeNull();
+    expect(candidates()).toHaveLength(1);
+    expect(judgments('commons_signal_outcome')).toHaveLength(1);
   });
   it('creates a reviewable candidate when the required script passed and an optional check explicitly skipped', () => {
     signalGoal('optional');

@@ -1,4 +1,5 @@
 import type { Database } from 'better-sqlite3';
+import { isSupersededMaker } from './loop-types';
 import { latestSkillRoute } from './skill-route';
 
 /**
@@ -84,11 +85,23 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
   try {
     lease = db.prepare('SELECT id, loop_run_id, role, runtime, status, capability_id, metadata FROM worker_leases WHERE id = ?').get(leaseId) as Lease | undefined;
     if (!lease) return null;
-    checker = db.prepare("SELECT id, loop_run_id, role, runtime, status, capability_id, metadata FROM worker_leases WHERE loop_run_id = ? AND role = 'checker' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(lease.loop_run_id) as Lease | undefined;
+    // A sibling's checker cannot replace this maker's review. A newer checker with no resolvable owner
+    // remains ambiguous and must still block a previously accepted receipt.
+    checker = db.prepare(`SELECT c.id, c.loop_run_id, c.role, c.runtime, c.status, c.capability_id, c.metadata
+      FROM worker_leases c LEFT JOIN worker_leases owner
+        ON owner.id = json_extract(CASE WHEN json_valid(c.metadata) THEN c.metadata END, '$.maker_lease_id')
+        AND owner.loop_run_id = c.loop_run_id AND owner.role = 'maker'
+      WHERE c.loop_run_id = ? AND c.role = 'checker'
+      ORDER BY (owner.id IS NULL OR owner.id = ?) DESC, c.created_at DESC, c.rowid DESC LIMIT 1`)
+      .get(lease.loop_run_id, lease.id) as Lease | undefined;
     run = db.prepare('SELECT status FROM loop_runs WHERE id = ?').get(lease.loop_run_id) as { status: string } | undefined;
   } catch { return null; }
   const meta = json(lease.metadata);
-  const skill = latestSkillRoute(db, lease.loop_run_id);
+  const selected = latestSkillRoute(db, lease.loop_run_id, lease.id);
+  const skill = selected?.mode === 'on' && selected.arm === 'treatment'
+    && selected.delivered === true && selected.would_deliver === true && selected.reason === undefined
+    && typeof selected.artifact_digest === 'string' && /^(?:sha256:)?[0-9a-f]{64}$/i.test(selected.artifact_digest)
+    ? selected : null;
   const trace = taskTrace(db, str(meta.execution_task_id), now);
   const rawChecks = Array.isArray(meta.deterministic_checks) ? meta.deterministic_checks : null;
   const checks = rawChecks?.map((c) => { const o = json(JSON.stringify(c)); return { name: typeof o.name === 'string' ? o.name : null, status: typeof o.status === 'string' ? o.status : null, exit_status: typeof o.exit_status === 'number' ? o.exit_status : null }; }) ?? null;
@@ -98,6 +111,7 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
   const verdictOf = str(checkerMeta.verdict);
 
   const failed: string[] = []; const missing: string[] = [];
+  if (isSupersededMaker({ role: lease.role, metadata: meta })) missing.push('maker lease was superseded');
   if (lease.status === 'failed' || lease.status === 'cancelled') failed.push(`lease ${lease.status}`);
   else if (lease.status !== 'completed') missing.push(`lease is ${lease.status}`);
   if (trace.state === 'failed' || trace.state === 'cancelled') failed.push(`trace ${trace.state}`);
@@ -130,7 +144,7 @@ export function executionReceipt(db: Database, leaseId: string, now = Date.now()
     lease_id: lease.id, run_id: lease.loop_run_id, role: lease.role, lease_status: lease.status,
     capability_id: lease.capability_id ?? skill?.capability_id ?? null,
     source_revision: str(json(JSON.stringify(meta.evidence_read_set ?? {})).base),
-    skill_hash: skill?.artifact_digest ?? null,
+    skill_hash: (!lease.capability_id || lease.capability_id === skill?.capability_id ? skill?.artifact_digest : null) ?? null,
     runtime_requested: lease.runtime, runtime_observed: trace.admitted_event_runtime, model: str(meta.model),
     trace,
     verification: { run_status: run?.status ?? null, checks, checker_lease_id: checker?.id ?? null, checker_verdict: verdictOf, independent },

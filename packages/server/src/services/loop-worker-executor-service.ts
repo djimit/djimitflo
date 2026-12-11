@@ -433,7 +433,7 @@ export class LoopWorkerExecutorService {
     // L1 skill route (SKILL_ROUTE_MODE shadow|on; off = null): did this maker run the skill its assignment selected? The opencode
     // transcript decides (a bash run of the script), the script in this worktree must still hash to the registered digest.
     try {
-      const skillRoute = observeSkillInvocation(this.db, run.id, result.stdout || '', makerLease.worktree_path!);
+      const skillRoute = observeSkillInvocation(this.db, run.id, result.stdout || '', makerLease.worktree_path!, process.env, makerLease.id);
       if (skillRoute) {
         metadataPatch.skill_route = skillRoute;
         this.loopService.recordLoopEvent(run.id, 'skill_invocation', 'info', `Skill ${skillRoute.capability_id}@${skillRoute.version} (${skillRoute.arm}): ${skillRoute.state}${skillRoute.invoked ? `, exit ${skillRoute.exit_code ?? 'unknown'}, digest ${skillRoute.digest_ok ? 'ok' : 'MISMATCH'}` : ''}.`,

@@ -270,11 +270,28 @@ export function skillRouteEventMeta(ctx: SkillRouteContext, assignmentText: stri
   return { ...rest, assignment_sha256: sha256(assignmentText) };
 }
 
-/** The latest assignment_context receipt of a run (null when the route recorded none). */
-export function latestSkillRoute(db: Database, runId: string): (Omit<SkillRouteContext, 'lines'> & { assignment_sha256?: string }) | null {
+/** Resolve a maker's assignment to its route. Older unsealed records need a single maker and a single assignment. */
+export function latestSkillRoute(db: Database, runId: string, makerLeaseId?: string): (Omit<SkillRouteContext, 'lines'> & { assignment_sha256?: string }) | null {
   try {
-    const ev = db.prepare("SELECT metadata FROM loop_events WHERE loop_run_id = ? AND event_type = 'assignment_context' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(runId) as { metadata: string } | undefined;
-    const sr = obj(parse(ev?.metadata).skill_route);
+    let events: Array<{ metadata: string }>;
+    const query = "SELECT metadata FROM loop_events WHERE loop_run_id = ? AND event_type = 'assignment_context'";
+    if (makerLeaseId === undefined) {
+      events = db.prepare(query + ' ORDER BY created_at DESC, rowid DESC LIMIT 1').all(runId) as typeof events;
+    } else {
+      const lease = db.prepare("SELECT metadata FROM worker_leases WHERE id=? AND loop_run_id=? AND role='maker'").get(makerLeaseId, runId) as { metadata: string } | undefined;
+      if (!lease) return null;
+      const hash = obj(parse(lease.metadata).assignment_receipt).assignment_sha256;
+      if (hash === undefined) {
+        const sibling = db.prepare("SELECT 1 FROM worker_leases WHERE loop_run_id=? AND role='maker' AND id<>? LIMIT 1").get(runId, makerLeaseId);
+        if (sibling) return null;
+        events = db.prepare(query + ' LIMIT 2').all(runId) as typeof events;
+      } else {
+        if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) return null;
+        events = db.prepare(query + " AND json_extract(metadata,'$.skill_route.assignment_sha256')=? LIMIT 2").all(runId, hash) as typeof events;
+      }
+    }
+    if (events.length !== 1) return null;
+    const sr = obj(parse(events[0].metadata).skill_route);
     return typeof sr.capability_id === 'string' && typeof sr.script_path === 'string' ? sr as unknown as Omit<SkillRouteContext, 'lines'> : null;
   } catch { return null; }
 }
@@ -332,9 +349,9 @@ export interface SkillRouteRecord extends InvocationScan { mode: 'shadow' | 'on'
  * After the maker: scan its transcript for the run's selected skill and verify the script in its worktree (and the digest on
  * the ORACLE_GATE line, when it prints one) against the registered digest. Null when off or nothing was selected.
  */
-export function observeSkillInvocation(db: Database, runId: string, stdout: string, worktreePath: string, env: NodeJS.ProcessEnv = process.env): SkillRouteRecord | null {
+export function observeSkillInvocation(db: Database, runId: string, stdout: string, worktreePath: string, env: NodeJS.ProcessEnv = process.env, makerLeaseId?: string): SkillRouteRecord | null {
   if (skillRouteMode(env) === 'off') return null;
-  const route = latestSkillRoute(db, runId);
+  const route = latestSkillRoute(db, runId, makerLeaseId);
   if (!route) return null;
   const scan = scanSkillInvocations(stdout, route.script_path);
   const worktree = fileDigest(worktreePath, route.script_path);

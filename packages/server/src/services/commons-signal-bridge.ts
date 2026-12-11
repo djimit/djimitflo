@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import { failureSignature } from './commons-failure-recurrence';
 import { SENSITIVE } from './commons-grounding';
-import { runReceipt, staleRunningMs, type ExecutionReceipt } from './execution-receipt';
+import { executionReceipt, staleRunningMs, type ExecutionReceipt } from './execution-receipt';
 import { MemoryCandidateService } from './memory-candidate-service';
 import { guardTick, markRun, noteScheduler } from './scheduler-registry';
 import { redactSecrets } from './secret-patterns';
@@ -285,31 +285,40 @@ export interface SignalOutcome { goal_id: string; signature: string; decision: '
  *              `failed` claim without an observed failure (expired approval, no run) is not a lesson about the change.
  * Once per goal. shadow records the decision and creates no candidate.
  */
-export function recordSignalOutcome(db: Database, goalId: string, runId: string | null, claimed: 'completed' | 'failed', env: NodeJS.ProcessEnv = process.env, now = Date.now(), memory: Pick<MemoryCandidateService, 'create'> = new MemoryCandidateService(db)): SignalOutcome | null {
+export function recordSignalOutcome(db: Database, goalId: string, run: string | { id: string; makerLeaseId: string } | null, claimed: 'completed' | 'failed', env: NodeJS.ProcessEnv = process.env, now = Date.now(), memory: Pick<MemoryCandidateService, 'create'> = new MemoryCandidateService(db)): SignalOutcome | null {
   const mode = signalBridgeMode(env);
   if (mode === 'off') return null;
   const [goal] = rows<{ objective: string; metadata: string }>(db, 'SELECT objective, metadata FROM goals WHERE id = ?', goalId);
   const origin = json(JSON.stringify(json(goal?.metadata).commons_signal ?? {})) as unknown as Partial<SignalOrigin>;
-  if (!goal || !origin.signature || judged(db, 'commons_signal_outcome', goalId)) return null;
-  const receipt = runId ? runReceipt(db, runId, now) : null;
-  // `failed` is an observed failure on the receipt. A goal that ended without one (an expired approval, a crash before any run)
-  // says nothing about the change: unknown, and nothing is learned from it.
-  const decision: SignalOutcome['decision'] = receipt?.verdict === 'verified' && claimed === 'completed' ? 'verified' : receipt?.verdict === 'failed' ? 'failed' : 'unknown';
-  const why = decision === 'verified' ? 'independent checker and deterministic checks passed' : (receipt?.reasons.join('; ') || 'no execution receipt for this goal');
-  const facts = receipt ? `capability=${receipt.capability_id ?? 'unknown'} revision=${receipt.source_revision ?? 'unknown'} skill_hash=${receipt.skill_hash ?? 'unknown'} lease=${receipt.lease_id} runtime=${receipt.runtime_observed ?? 'unknown'} model=${receipt.model ?? 'unknown'} trace=${receipt.trace.state}` : 'no receipt';
-  let candidateId: string | null = null;
-  if (mode === 'on' && decision !== 'unknown') {
-    const common = { source_ref: `signal:${origin.signature}`, metadata: { origin: 'commons-signal-bridge', signal_signature: origin.signature, goal_id: goalId, improvement_id: origin.improvement_id ?? null, receipt } };
-    try {
-      candidateId = (decision === 'verified'
-        ? memory.create({ ...common, title: `How-to (signal, verified): ${goal.objective}`.slice(0, 200), memory_type: 'engineering_rule', store: 'procedural', metadata: { ...common.metadata, skill_candidate: true },
-          content: `Goal "${goal.objective}" answered a recurring signal and was verified independently.\n${facts}` })
-        : memory.create({ ...common, title: `Failed signal goal: ${goal.objective}`.slice(0, 200), memory_type: 'operational_memory',
-          content: `Goal "${goal.objective}" for a recurring signal did not verify: ${why}\n${facts}` })).id;
-    } catch { candidateId = null; } // a refused candidate (e.g. a secret in the text) is not a reason to lose the outcome record
-  }
-  judge(db, 'commons_signal_outcome', 'goal', goalId, origin.signature, mode, decision, claimed === 'completed' && decision !== 'verified' ? `refused: claimed completed, ${why}` : why, { claimed, receipt, candidate_id: candidateId }, now);
-  return { goal_id: goalId, signature: origin.signature, decision, receipt, candidate_id: candidateId };
+  const signature = str(origin.signature);
+  if (!goal || !signature) return null;
+  return db.transaction((): SignalOutcome | null => {
+    if (judged(db, 'commons_signal_outcome', goalId, undefined, mode)) return null;
+    const runId = typeof run === 'string' ? run : run?.id;
+    const pinned = run && typeof run === 'object' ? run.makerLeaseId : null;
+    const makers = runId ? db.prepare(`SELECT w.id FROM worker_leases w JOIN loop_runs r ON r.id = w.loop_run_id
+      WHERE r.goal_id = ? AND r.id = ? AND w.role = 'maker' AND (? IS NULL OR w.id = ?) LIMIT 2`)
+      .all(goalId, runId, pinned, pinned) as Array<{ id: string }> : [];
+    const receipt = makers.length === 1 ? executionReceipt(db, makers[0].id, now) : null;
+    // `failed` is an observed failure on the receipt. A goal that ended without one (an expired approval, a crash before any run)
+    // says nothing about the change: unknown, and nothing is learned from it.
+    const decision: SignalOutcome['decision'] = receipt?.verdict === 'verified' && claimed === 'completed' ? 'verified' : receipt?.verdict === 'failed' ? 'failed' : 'unknown';
+    const why = decision === 'verified' ? 'independent checker and deterministic checks passed' : (receipt?.reasons.join('; ') || (makers.length > 1 ? 'ambiguous maker lease for this run' : 'no execution receipt for this goal'));
+    const facts = receipt ? `capability=${receipt.capability_id ?? 'unknown'} revision=${receipt.source_revision ?? 'unknown'} skill_hash=${receipt.skill_hash ?? 'unknown'} lease=${receipt.lease_id} runtime=${receipt.runtime_observed ?? 'unknown'} model=${receipt.model ?? 'unknown'} trace=${receipt.trace.state}` : 'no receipt';
+    let candidateId: string | null = null;
+    if (mode === 'on' && decision !== 'unknown') {
+      const common = { source_ref: `signal:${signature}`, metadata: { origin: 'commons-signal-bridge', signal_signature: signature, goal_id: goalId, improvement_id: origin.improvement_id ?? null, receipt } };
+      try {
+        candidateId = db.transaction(() => (decision === 'verified'
+          ? memory.create({ ...common, title: `How-to (signal, verified): ${goal.objective}`.slice(0, 200), memory_type: 'engineering_rule', store: 'procedural', metadata: { ...common.metadata, skill_candidate: true },
+            content: `Goal "${goal.objective}" answered a recurring signal and was verified independently.\n${facts}` })
+          : memory.create({ ...common, title: `Failed signal goal: ${goal.objective}`.slice(0, 200), memory_type: 'operational_memory',
+            content: `Goal "${goal.objective}" for a recurring signal did not verify: ${why}\n${facts}` })).id)();
+      } catch { candidateId = null; } // a refused candidate (e.g. a secret in the text) is not a reason to lose the outcome record
+    }
+    judge(db, 'commons_signal_outcome', 'goal', goalId, signature, mode, decision, claimed === 'completed' && decision !== 'verified' ? `refused: claimed completed, ${why}` : why, { claimed, receipt, candidate_id: candidateId }, now);
+    return { goal_id: goalId, signature, decision, receipt, candidate_id: candidateId };
+  }).immediate();
 }
 
 /**
