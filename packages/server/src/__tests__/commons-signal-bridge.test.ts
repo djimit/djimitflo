@@ -433,6 +433,24 @@ describe('execution receipt', () => {
     expect(executionReceipt(db, settledRun('insufficient', { checker: { verdict: 'insufficient_evidence' } }))!.verdict).toBe('unknown');
     expect(executionReceipt(db, settledRun('blocked', { runStatus: 'blocked' }))!.verdict).toBe('unknown');
   });
+  it('uses the maker’s own most recent review when another maker was reviewed later', () => {
+    const maker = settledRun('r');
+    lease('sibling', 'r');
+    lease('sibling-check', 'r', { role: 'checker', status: 'completed', metadata: { maker_lease_id: 'sibling', verdict: 'rejected' } });
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'verified', verification: { checker_lease_id: 'ck-r' } });
+    lease('retry-check', 'r', { role: 'checker', status: 'cancelled', metadata: { maker_lease_id: maker } });
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'unknown', verification: { checker_lease_id: 'retry-check' } });
+  });
+  it('keeps an unresolved checker ambiguous even after a previous acceptance', () => {
+    const maker = settledRun('r');
+    lease('ambiguous', 'r', { role: 'checker', status: 'completed', metadata: { verdict: 'accepted' } });
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'unknown', verification: { independent: false } });
+  });
+  it('does not verify a superseded maker from its older accepted review', () => {
+    const maker = settledRun('r');
+    db.prepare("UPDATE worker_leases SET metadata=json_set(metadata,'$.superseded_by_maker_lease_id','replacement') WHERE id=?").run(maker);
+    expect(executionReceipt(db, maker)).toMatchObject({ verdict: 'unknown' });
+  });
   it('an observed failure is failed', () => {
     expect(executionReceipt(db, settledRun('red', { checks: [{ name: 'test', status: 'fail', exit_status: 1 }] }))).toMatchObject({ verdict: 'failed', reasons: expect.arrayContaining(['a deterministic check failed']) });
     expect(executionReceipt(db, settledRun('rejected', { checker: { verdict: 'rejected' } }))!.verdict).toBe('failed');
