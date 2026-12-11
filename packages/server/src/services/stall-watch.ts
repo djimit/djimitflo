@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { gymInfraBreaker } from './evolution-gym-service';
 import { syntheticRunSql } from './synthetic-runs';
 import type { Database } from 'better-sqlite3';
 import { decide, expiringAdmissions } from '../execution/runtime-admission';
@@ -133,17 +134,19 @@ export function detectStallsWithHealth(db: Database, now = Date.now(), env: Node
       const host = one<{ loop: string; t: string }>("SELECT loop_name AS loop, created_at AS t FROM loop_runs WHERE loop_name IN ('pl-001', 'tg-001', 'cv-001') AND json_extract(metadata, '$.gym.remote_host') IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 1", ago(now, 6));
       if (host) return { capped: `gym host busy with ${host.loop} (last remote run ${host.t}); no gym outcome since ${last ?? 'never'}` };
       const infra = one<{ n: number }>("SELECT COUNT(*) AS n FROM loop_runs WHERE loop_name = 'evolution-gym' AND created_at >= ? AND json_extract(metadata, '$.gym_result.reason') LIKE 'infra:%'", ago(now, 24))?.n ?? 0;
-      out.push({ subsystem: 'gym', since: last, detail: `no gym outcome for > 6 h; ${infra} infra discard(s) in 24 h (circuit breaker benches a species at 3)` });
+      out.push({ subsystem: 'gym', since: last, detail: `no gym outcome for > 6 h; ${infra} infra discard(s) in 24 h` });
     }
     return undefined;
   });
-  // 1b. per species: its last three gym attempts were all infra discards → the circuit breaker is benching it (prod 2026-09-27:
-  // the workstation's only species sat out 9 h while VPS gym outcomes kept the global check quiet)
+  // The gym's selector permits another probe once its infra cooldown expires.
   run('gym_species', gymOn, () => {
-    const species = all<{ sp: string }>("SELECT DISTINCT json_extract(metadata, '$.gym.species') AS sp FROM loop_runs WHERE loop_name = 'evolution-gym' AND created_at >= ? AND json_extract(metadata, '$.gym.species') IS NOT NULL", ago(now, 48));
+    const since = ago(now, 24);
+    const species = all<{ sp: string }>("SELECT DISTINCT json_extract(metadata, '$.gym.species') AS sp FROM loop_runs WHERE loop_name = 'evolution-gym' AND created_at >= ? AND json_extract(metadata, '$.gym.species') IS NOT NULL", since);
     for (const { sp } of species) {
-      const last = all<{ reason: string | null; created_at: string }>("SELECT json_extract(metadata, '$.gym_result.reason') AS reason, created_at FROM loop_runs WHERE loop_name = 'evolution-gym' AND json_extract(metadata, '$.gym.species') = ? AND json_extract(metadata, '$.gym.canary') IS NULL ORDER BY created_at DESC LIMIT 3", sp);
-      if (last.length === 3 && last.every((r) => (r.reason ?? '').startsWith('infra:'))) out.push({ subsystem: `gym:${sp}`, since: last[2].created_at, detail: `last 3 attempts were infra discards (${(last[0].reason ?? '').slice(0, 80)}); the breaker benches this species` });
+      const breaker = gymInfraBreaker(db, sp, since, now, env);
+      // The most recent qualifying discard is the last confirmed trip or prolongation.
+      if (breaker.benched) out.push({ subsystem: `gym:${sp}`, since: breaker.lastDiscard,
+        detail: `gym breaker currently benches this species; ${breaker.discards} qualifying infra discards in the current 24 h window after any success` });
     }
   });
   // 2. a judgment failing more than 30 % of the time in the last 6 h (e.g. provider 429s). `<judgment>@local` (T1, the

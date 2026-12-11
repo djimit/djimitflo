@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { detectStalls, detectStallsWithHealth } from '../services/stall-watch';
+import { infraFailing } from '../services/evolution-gym-service';
 import { SkillEvolutionEngine } from '../services/skill-evolution-engine';
 /** capability chain (stall-watch): a configured environment, so these tests see only the legacy detectors they assert on */
 const C = { DJIMITFLO_SKILLS_DIR: __dirname, DJIMIT_SKILL_TRAINING_EVAL_RUNNER: __filename };
@@ -36,9 +37,46 @@ it('fires on the three silent failures of 2026-09-27', () => {
 it('names a benched species even while other species keep producing outcomes', () => {
   db.prepare("INSERT INTO skill_outcomes (id, skill_id, success, tokens_used, duration_ms, domain, created_at) VALUES ('o1', 'loop-maker:gym:opencode', 1, 0, 1, 'gym', ?)").run(at(1));
   const run = (id: string, sp: string, reason: string, h: number) => db.prepare("INSERT INTO loop_runs (id, loop_name, mode, status, metadata, created_at) VALUES (?, 'evolution-gym', 'closed', 'completed', ?, ?)").run(id, JSON.stringify({ gym: { species: sp }, gym_result: { reason } }), at(h));
-  run('a1', 'atomic@llama-router', 'infra: maker produced nothing (no change)', 9); run('a2', 'atomic@llama-router', 'infra: maker produced nothing (no change)', 8); run('a3', 'atomic@llama-router', 'infra: maker produced nothing (no change)', 7);
+  run('a1', 'atomic@llama-router', 'infra: maker produced nothing (no change)', 3); run('a2', 'atomic@llama-router', 'infra: maker produced nothing (no change)', 2); run('a3', 'atomic@llama-router', 'infra: maker produced nothing (no change)', 1);
   run('o1', 'opencode@kimi-k3', 'tests green, source only', 1);
-  expect(subsystems({ EVOLUTION_GYM_ENABLED: 'true' })).toEqual(['gym:atomic@llama-router']);
+  const stalls = detectStalls(db, NOW, { ...C, EVOLUTION_GYM_ENABLED: 'true' });
+  expect(stalls).toEqual([{ subsystem: 'gym:atomic@llama-router', since: at(1), detail: expect.stringContaining('3 qualifying infra discards') }]);
+});
+
+it('clears the per-species alert at the first probe boundary, then matches the selector after another discard or a success', () => {
+  const species = 'atomic@llama-router';
+  const env = { EVOLUTION_GYM_REMOTE_ENABLED: 'true', EVOLUTION_GYM_INFRA_TRIP: '2', EVOLUTION_GYM_BREAKER_RETRY_MS: '3600000' };
+  const write = (id: string, h: number, status: string, reason: string, gym = {}) =>
+    db.prepare(`INSERT INTO loop_runs (id,loop_name,mode,status,metadata,created_at)
+      VALUES (?,'evolution-gym','closed','completed',?,?)`).run(id, JSON.stringify({ gym: { species, ...gym }, gym_result: { status, reason } }), at(h));
+  const assertState = (time: number, expected: boolean) => {
+    vi.setSystemTime(time);
+    expect(infraFailing(db, species, new Date(time - 86_400_000).toISOString())).toBe(expected);
+    const alerts = detectStalls(db, time, { ...C, ...env }).filter(s => s.subsystem === 'gym:' + species);
+    expect(alerts).toHaveLength(Number(expected));
+  };
+  vi.useFakeTimers();
+  vi.stubEnv('EVOLUTION_GYM_INFRA_TRIP', env.EVOLUTION_GYM_INFRA_TRIP);
+  vi.stubEnv('EVOLUTION_GYM_BREAKER_RETRY_MS', env.EVOLUTION_GYM_BREAKER_RETRY_MS);
+  try {
+    write('one', 5, 'discarded', 'infra: crash');
+    write('canary', 4, 'discarded', 'infra: crash', { canary: true });
+    write('experiment', 3, 'discarded', 'infra: crash', { pl: {} });
+    assertState(NOW - 3 * 3_600_000, false);
+    write('two', 2, 'discarded', 'infra: crash');
+    write('noninfra', 1.5, 'failure', 'tests failed');
+    assertState(NOW - 3_600_001, true);
+    assertState(NOW - 3_600_000, false);
+    write('probe', 0.5, 'discarded', 'infra: crash');
+    assertState(NOW, true);
+    write('ok', 0, 'success', 'tests passed');
+    assertState(NOW, false);
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
+});
+it('does not report a species as benched after three historical infra discards and a quiet cooldown', () => {
+  for (const h of [9, 8, 7]) db.prepare(`INSERT INTO loop_runs (id, loop_name, mode, status, metadata, created_at)
+    VALUES (?, 'evolution-gym','closed','completed',?,?)`).run('g' + h, JSON.stringify({ gym: { species: 'atomic' }, gym_result: { reason: 'infra: timeout' } }), at(h));
+  expect(subsystems({ EVOLUTION_GYM_ENABLED: 'true' })).not.toContain('gym:atomic');
 });
 
 it('T1: errors of the local shadow (<judgment>@local) are not production stalls', () => {
