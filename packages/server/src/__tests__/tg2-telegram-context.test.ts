@@ -52,6 +52,16 @@ function seedChain() {
   };
 }
 
+it('distinguishes sibling approval requests for the same proposal and run', () => {
+  const first = seedChain();
+  db.exec("INSERT INTO worker_leases (id, loop_run_id, role, runtime, status) VALUES ('lease-2', 'run-1234abcd', 'maker', 'remote', 'prepared')");
+  const second = { ...first, id: 'ap-2', task_id: 'loop-worker-lease-2-deadbeef' };
+  const rendered = [first, second].map(a => approvalMessage(a, approvalContext(db, a)));
+  expect(rendered[0]).toContain('Lease: lease-1');
+  expect(rendered[1]).toContain('Lease: lease-2');
+  expect(approvalMessage(first, null)).not.toContain('Lease:');
+});
+
 it('TG-2: the push carries lane, proposal, file, run and why it is high risk — redacted, under 1 000 chars', () => {
   const a = seedChain();
   const ctx = approvalContext(db, a);
