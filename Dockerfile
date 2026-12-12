@@ -54,6 +54,11 @@ COPY packages/mcp-server/src packages/mcp-server/src
 # Build all workspaces
 RUN npm run build
 
+# run-as-maker (MAKER_UID_SEPARATION follow-up step 1): static, so the setuid binary loads no shared object. Last in the
+# stage: a change to it rebuilds nothing else. Test: scripts/run-as-maker-test.sh
+COPY tools/run-as-maker/run-as-maker.c /tmp/run-as-maker.c
+RUN gcc -static -O2 -Wall -Wextra -Werror -o /build/run-as-maker /tmp/run-as-maker.c
+
 # Stage 2: Production runtime
 FROM ${NODE_IMAGE} AS runner
 # apt downloads from the Debian mirror stalled forever three times (2026-09-25/26, apt http method at 0% CPU):
@@ -173,6 +178,10 @@ RUN mkdir -p /app/packages/knowledge/skills /app/packages/knowledge/context /app
 # layers so it invalidates no cached install step.
 RUN groupadd -g 1002 maker && \
     useradd -u 1002 -g maker -M -d /nonexistent -s /usr/sbin/nologin maker
+# The helper that starts a command as that uid: setuid root, executable by the server's group only, target uid fixed in
+# the binary. Nothing calls it yet (step 2 of the follow-up wires it into maker leases behind MAKER_UID_SEPARATION=on).
+COPY --from=builder /build/run-as-maker /usr/local/lib/djimitflo/run-as-maker
+RUN chown root:djimitflo /usr/local/lib/djimitflo/run-as-maker && chmod 4750 /usr/local/lib/djimitflo/run-as-maker
 
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
