@@ -1,0 +1,413 @@
+diff --git a/lib/commands/stage/download.js b/lib/commands/stage/download.js
+index e5b7711..47e0d8e 100644
+--- a/lib/commands/stage/download.js
++++ b/lib/commands/stage/download.js
+@@ -45,21 +45,11 @@ class StageDownload extends BaseCommand {
+ 
+   async #readManifestFromTarball (tarballData) {
+     let manifestJson
+-    const stream = tar.t({
+-      onentry (entry) {
+-        if (entry.path === 'package/package.json') {
+-          const chunks = []
+-          entry.on('data', c => chunks.push(c))
+-          entry.on('end', () => {
+-            manifestJson = JSON.parse(Buffer.concat(chunks).toString())
+-          })
+-        } else {
+-          entry.resume()
+-        }
+-      },
+-    })
+-    // node-tar uses Minipass which processes synchronously on .end()
+-    stream.end(tarballData)
++    for await (const entry of tar.entries(tarballData)) {
++      if (entry.path === 'package/package.json') {
++        manifestJson = JSON.parse(await entry.text())
++      }
++    }
+     if (!manifestJson) {
+       throw new Error('Could not read package.json from tarball')
+     }
+diff --git a/lib/utils/tar.js b/lib/utils/tar.js
+index 91e424c..0da13a7 100644
+--- a/lib/utils/tar.js
++++ b/lib/utils/tar.js
+@@ -54,7 +54,8 @@ const getContents = async (manifest, tarball) => {
+   let totalEntrySize = 0
+ 
+   // reads contents of tarball
+-  const stream = tar.t({
++  await tar.t({
++    input: tarball,
+     onentry (entry) {
+       totalEntries++
+       totalEntrySize += entry.size
+@@ -70,7 +71,6 @@ const getContents = async (manifest, tarball) => {
+       })
+     },
+   })
+-  stream.end(tarball)
+ 
+   const integrity = ssri.fromData(tarball, {
+     algorithms: ['sha1', 'sha512'],
+diff --git a/node_modules/libnpmdiff/lib/tarball.js b/node_modules/libnpmdiff/lib/tarball.js
+index a78b3e1..0bc62c2 100644
+--- a/node_modules/libnpmdiff/lib/tarball.js
++++ b/node_modules/libnpmdiff/lib/tarball.js
+@@ -15,7 +15,7 @@ const nodeModulesTarball = (manifest) =>
+       files.map(file => relative(manifest._resolved, file))
+     )
+     .then(files =>
+-      tar.c(tarCreateOptions(manifest), files).concat()
++      new Response(tar.c(tarCreateOptions(manifest), files)).arrayBuffer().then(bytes => Buffer.from(bytes))
+     )
+ 
+ const tarball = (manifest, opts) => {
+diff --git a/node_modules/libnpmdiff/lib/untar.js b/node_modules/libnpmdiff/lib/untar.js
+index 6bbecd8..0b7abb1 100644
+--- a/node_modules/libnpmdiff/lib/untar.js
++++ b/node_modules/libnpmdiff/lib/untar.js
+@@ -7,57 +7,51 @@ const normalizeMatch = str => str
+ 
+ // files and refs are mutating params
+ // filterFiles, item, prefix and opts are read-only options
+-const untar = ({ files, refs }, { filterFiles, item, prefix }) => {
+-  tar.list({
+-    filter: (path, entry) => {
+-      const fileMatch = () =>
+-        (!filterFiles.length ||
+-          filterFiles.some(f => {
+-            const pattern = normalizeMatch(f)
+-            return minimatch(
+-              normalizeMatch(path),
+-              `{package/,}${pattern}`,
+-              { matchBase: pattern.startsWith('*') }
+-            )
+-          }))
+-
+-      // expands usage of simple path filters, e.g: lib or src/
+-      const folderMatch = () =>
+-        filterFiles.some(f =>
+-          normalizeMatch(path).startsWith(normalizeMatch(f)) ||
+-          normalizeMatch(path).startsWith(`package/${normalizeMatch(f)}`))
++const untar = async ({ files, refs }, { filterFiles, item, prefix }) => {
++  for await (const entry of tar.entries(item)) {
++    const path = entry.path
++    const fileMatch = () =>
++      (!filterFiles.length ||
++        filterFiles.some(f => {
++          const pattern = normalizeMatch(f)
++          return minimatch(
++            normalizeMatch(path),
++            `{package/,}${pattern}`,
++            { matchBase: pattern.startsWith('*') }
++          )
++        }))
+ 
+-      if (
+-        entry.type === 'File' &&
+-        (fileMatch() || folderMatch())
+-      ) {
+-        const key = path.replace(/^[^/]+\/?/, '')
+-        files.add(key)
++    // expands usage of simple path filters, e.g: lib or src/
++    const folderMatch = () =>
++      filterFiles.some(f =>
++        normalizeMatch(path).startsWith(normalizeMatch(f)) ||
++        normalizeMatch(path).startsWith(`package/${normalizeMatch(f)}`))
+ 
+-        // should skip reading file when using --name-only option
+-        let content
+-        try {
+-          content = entry.concat()
+-        } catch (e) {
+-          /* istanbul ignore next */
+-          throw Object.assign(
+-            new Error('failed to read files'),
+-            { code: 'EDIFFUNTAR' }
+-          )
+-        }
++    if (
++      entry.type === 'File' &&
++      (fileMatch() || folderMatch())
++    ) {
++      const key = path.replace(/^[^/]+\/?/, '')
++      files.add(key)
+ 
+-        refs.set(`${prefix}${key}`, {
+-          content,
+-          mode: `100${entry.mode.toString(8)}`,
+-        })
+-        return true
++      // should skip reading file when using --name-only option
++      let content
++      try {
++        content = Buffer.from(await entry.bytes()).toString('utf8')
++      } catch (e) {
++        /* istanbul ignore next */
++        throw Object.assign(
++          new Error('failed to read files'),
++          { code: 'EDIFFUNTAR' }
++        )
+       }
+-    },
+-  })
+-    .on('error', /* istanbul ignore next */ e => {
+-      throw e
+-    })
+-    .end(item)
++
++      refs.set(`${prefix}${key}`, {
++        content,
++        mode: `100${entry.mode.toString(8)}`,
++      })
++    }
++  }
+ }
+ 
+ const readTarballs = async (tarballs, opts = {}) => {
+@@ -68,7 +62,7 @@ const readTarballs = async (tarballs, opts = {}) => {
+   const filterFiles = opts.diffFiles || []
+ 
+   for (const i of arr) {
+-    untar({
++    await untar({
+       files,
+       refs,
+     }, {
+@@ -78,15 +72,6 @@ const readTarballs = async (tarballs, opts = {}) => {
+     })
+   }
+ 
+-  // await to read all content from included files
+-  // TODO this feels like it could be one in one pass instead of three (values, map, forEach)
+-  const allRefs = [...refs.values()]
+-  const contents = await Promise.all(allRefs.map(async ref => ref.content))
+-
+-  contents.forEach((content, index) => {
+-    allRefs[index].content = content.toString('utf8')
+-  })
+-
+   return {
+     files,
+     refs,
+diff --git a/node_modules/node-gyp/lib/install.js b/node_modules/node-gyp/lib/install.js
+index 3580cdd..546f6cf 100644
+--- a/node_modules/node-gyp/lib/install.js
++++ b/node_modules/node-gyp/lib/install.js
+@@ -231,7 +231,8 @@ async function install (gyp, argv) {
+                 contentShasums[filename] = checksum
+                 log.verbose('content checksum', filename, checksum)
+               }),
+-              tar.extract({
++              async input => tar.extract({
++                input,
+                 strip: 1,
+                 cwd: tarExtractDir,
+                 filter: isValid,
+diff --git a/node_modules/pacote/lib/dir.js b/node_modules/pacote/lib/dir.js
+index f1d416f..896e7bf 100644
+--- a/node_modules/pacote/lib/dir.js
++++ b/node_modules/pacote/lib/dir.js
+@@ -1,6 +1,6 @@
+-const { resolve, join } = require('node:path')
+-const { mkdtemp, writeFile, rm } = require('node:fs/promises')
+-const { tmpdir } = require('node:os')
++const { resolve } = require('node:path')
++const { stat } = require('node:fs/promises')
++const { once } = require('node:events')
+ const packlist = require('npm-packlist')
+ const runScript = require('@npmcli/run-script')
+ const tar = require('tar')
+@@ -82,27 +82,33 @@ class DirFetcher extends Fetcher {
+         return packlist(this.tree, { path: this.resolved, prefix, workspaces, globalIgnoreFile })
+       })
+       .then(async files => {
+-        const { options, cleanup } = await this.#tarOptions()
+-        const source = tar.c(options, files)
+-        // the strip temp file must outlive content consumption, so clean up once the stream is done
+-        source.once('end', cleanup)
+-        source.once('error', cleanup)
+-        return source.on('error', er => stream.emit('error', er)).pipe(stream)
++        const options = tarCreateOptions(this.package)
++        // tar 8 gives a web ReadableStream. Copy it to the Minipass stream
++        // that callers of tarballStream expect, and respect its backpressure.
++        for await (const chunk of tar.create(options, await this.#tarFiles(files))) {
++          if (!stream.write(chunk)) {
++            try {
++              await once(stream, 'drain')
++            } catch {
++              // the stream already emitted this error; stop packing, and do not emit it again
++              return
++            }
++          }
++        }
++        return stream.end()
+       })
+       .catch(er => stream.emit('error', er))
+     return stream
+   }
+ 
+-  // Build the tar create options.
+-  // When the packed package.json declares patchedDependencies, redirect it to a stripped copy so project-local patches never ship.
+-  // Non-patched packs are unchanged.
+-  async #tarOptions () {
+-    const options = tarCreateOptions(this.package)
+-
++  // The list of files to pack.
++  // When the packed package.json declares patchedDependencies, pack a stripped copy of it from memory so
++  // project-local patches never ship. Non-patched packs are unchanged.
++  async #tarFiles (files) {
+     // read package.json from disk after prepare so the strip reflects the actually-packed manifest.
+     const pkgJson = await PackageJson.load(this.resolved)
+     if (!('patchedDependencies' in pkgJson.content)) {
+-      return { options, cleanup: () => {} }
++      return files
+     }
+ 
+     // serialize the package.json minus patchedDependencies, preserving its indent and newline.
+@@ -113,30 +119,12 @@ class DirFetcher extends Fetcher {
+     const newline = content[Symbol.for('newline')]
+     const stripped = `${JSON.stringify(content, null, indent)}\n`.replace(/\n/g, newline)
+ 
+-    // write the stripped copy to a temp dir, removing it if the write itself fails.
+-    const dir = await mkdtemp(join(tmpdir(), 'pacote-pack-'))
+-    const strippedPath = join(dir, 'package.json')
+-    try {
+-      await writeFile(strippedPath, stripped)
+-    } catch (er) {
+-      /* istanbul ignore next - writing to a freshly created temp dir is not deterministically failable */
+-      await rm(dir, { recursive: true, force: true })
+-      /* istanbul ignore next */
+-      throw er
+-    }
+-    const size = Buffer.byteLength(stripped)
+-
+-    // point only the top-level package.json entry at the stripped copy; every other file is untouched.
+-    // onWriteEntry runs before the tar header and the file's hardlink check, so size and nlink here are honored.
+-    options.onWriteEntry = (entry) => {
+-      if (entry.path === 'package.json') {
+-        entry.absolute = strippedPath
+-        entry.stat.size = size
+-        entry.stat.nlink = 1
+-      }
+-    }
+-
+-    return { options, cleanup: () => rm(dir, { recursive: true, force: true }) }
++    // replace only the top-level package.json with an entry of the stripped copy; every other file is untouched.
++    // tar applies `prefix`, `portable` and `mtime` to it as it does to a file on disk, and an entry from memory is
++    // never written as a hard link.
++    const { mode } = await stat(resolve(this.resolved, 'package.json'))
++    const entry = new tar.WriteEntry({ path: 'package.json', mode }, stripped)
++    return files.map(file => file === 'package.json' ? entry : file)
+   }
+ 
+   manifest () {
+diff --git a/node_modules/pacote/lib/fetcher.js b/node_modules/pacote/lib/fetcher.js
+index 20c0d67..4a09246 100644
+--- a/node_modules/pacote/lib/fetcher.js
++++ b/node_modules/pacote/lib/fetcher.js
+@@ -385,28 +385,49 @@ class FetcherBase {
+     return this.#toFile(dest)
+   }
+ 
+-  #extract (dest, tarball) {
+-    const extractor = tar.x(this.#tarxOptions({ cwd: dest }))
+-    const p = new Promise((resolve, reject) => {
+-      extractor.on('end', () => {
+-        resolve({
+-          resolved: this.resolved,
+-          integrity: this.integrity && String(this.integrity),
+-          from: this.from,
+-        })
++  async #extract (dest, tarball) {
++    // tar reads the tarball as an async iterable. Listen for its errors
++    // here too, so that an error between two reads is never unhandled,
++    // and so that only the errors of tar itself are logged as tar errors.
++    let tarballError
++    const failed = new Promise((_resolve, reject) => {
++      tarball.on('error', er => {
++        tarballError = er
++        reject(er)
+       })
+-
+-      extractor.on('error', er => {
++    })
++    const extracted = tar.extract({
++      ...this.#tarxOptions({ cwd: dest }),
++      input: tarball,
++    }).catch(er => {
++      // tar can reject with an error of its own for a failed read of the
++      // tarball, so check that the tarball failed, not only the same error
++      if (!tarballError) {
+         log.warn('tar', er.message)
+         log.silly('tar', er)
+-        reject(er)
+-      })
+-
+-      tarball.on('error', er => reject(er))
++      }
++      throw er
+     })
+ 
+-    tarball.pipe(extractor)
+-    return p
++    await Promise.race([extracted, failed])
++    // tar stops reading at the end of the archive, but the tarball can have
++    // more bytes after it, such as the end of the gzip data. Read it to the
++    // end, so that its integrity is checked and the cache gets all of it.
++    // Read it with an iterator of its own, not with resume(): when tar stops
++    // while one of its reads waits, that read keeps a 'data' listener that
++    // pauses the tarball at the next chunk, and then the tarball never ends.
++    const drained = (async () => {
++      const chunks = tarball[Symbol.asyncIterator]()
++      while (!(await chunks.next()).done) {
++        // nothing to do with the bytes: reading them is enough
++      }
++    })()
++    await Promise.race([drained, failed])
++    return {
++      resolved: this.resolved,
++      integrity: this.integrity && String(this.integrity),
++      from: this.from,
++    }
+   }
+ 
+   // always ensure that entries are at least as permissive as our configured
+@@ -426,7 +447,7 @@ class FetcherBase {
+     const sawIgnores = new Set()
+     return {
+       cwd,
+-      noChmod: true,
++      // tar 8 does not chmod unless `chmod` is set, as `noChmod: true` did
+       noMtime: true,
+       filter: (name, entry) => {
+         if (/Link$/.test(entry.type)) {
+diff --git a/node_modules/pacote/lib/util/tar-create-options.js b/node_modules/pacote/lib/util/tar-create-options.js
+index d070f0f..33f543d 100644
+--- a/node_modules/pacote/lib/util/tar-create-options.js
++++ b/node_modules/pacote/lib/util/tar-create-options.js
+@@ -16,12 +16,22 @@ const tarCreateOptions = manifest => ({
+   // Note that npm-packlist is already filtering out
+   // anything that is not a regular file, ignored by
+   // .npmignore or package.json "files", etc.
++  // These options are public (DirFetcher.tarCreateOptions), and callers
++  // can still pass them to tar 7, which only honors the mode of the stat
++  // in `filter`. tar 8.1 gives `filter` a copy of the stat on Windows, so
++  // the mode is also set on the entry in `onWriteEntry`. Setting it twice
++  // is harmless.
+   filter: (path, stat) => {
+     if (isPackageBin(manifest, path)) {
+       stat.mode |= 0o111
+     }
+     return true
+   },
++  onWriteEntry: (entry) => {
++    if (isPackageBin(manifest, entry.path)) {
++      entry.mode |= 0o111
++    }
++  },
+ 
+   // Provide a specific date in the 1980s for the benefit of zip,
+   // which is confounded by files dated at the Unix epoch 0.
