@@ -219,11 +219,11 @@ describe('LoopRunDetail', () => {
 it('separates the planning outcome from the later worker and verification records', () => {
   const r = run({ loop_name: 'doc-drift-and-small-fix-loop', metadata: { outcome: 'plan_ready', verified_head_sha: 'a'.repeat(40), pr_outcome: { survived: false } } });
   renderDetail({ selectedRun: r, selectedBundle: bundle({ run: r, leases: [
-    lease({ status: 'failed', metadata: { runtime_timed_out: true } }),
+    lease({ status: 'failed', metadata: { runtime_timed_out: true, failure_reason: 'maker_gate_failed:maker_runtime_exit_zero,diff_under_threshold,runtime_warning_gate;remote_maker_cancelled:detail' } }),
     lease({ id: 'check-2', role: 'checker', status: 'completed', metadata: { maker_lease_id: 'm2', verdict: 'accepted' } }),
   ] }) });
   for (const text of ['Plan outcome: plan_ready', 'Verified revision: ' + 'a'.repeat(40),
-    'Change survived: no', 'Maker runtime timed out', 'Reviewed maker: m2', 'Verdict: accepted']) {
+    'Recorded survival observation: no', 'Maker runtime timed out', 'Diff size gate failed', 'Runtime warning gate failed', 'Linked maker: m2', 'Verdict: accepted']) {
     expect(screen.getByText(text)).toBeTruthy();
   }
 });

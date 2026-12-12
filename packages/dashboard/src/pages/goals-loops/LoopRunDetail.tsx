@@ -13,9 +13,10 @@ export function LoopRunDetail({ selectedRun, selectedRunId, selectedBundle, runL
   completeLoop: () => Promise<void>; executeChecker: (lease: WorkerLeaseRecord) => Promise<void>; splitFinding: (findingId: string) => Promise<void>;
 }) {
   const activeWorkers = selectedBundle?.leases.filter((lease) => ['prepared', 'running'].includes(lease.status)).length ?? 0;
-  const record = selectedBundle?.run.id === selectedRun?.id ? selectedBundle?.run : selectedRun;
+  const record = selectedBundle?.run ?? selectedRun;
   const meta = record?.metadata;
   const settlement = meta?.pr_outcome;
+  const prState = settlement && typeof settlement === 'object' && 'state' in settlement ? settlement.state : null;
   const survived = settlement && typeof settlement === 'object' && 'survived' in settlement ? settlement.survived : null;
   return (
     <div className="space-y-4">
@@ -34,7 +35,8 @@ export function LoopRunDetail({ selectedRun, selectedRunId, selectedBundle, runL
                   <div className="mt-2 grid gap-1 text-xs text-foreground-secondary">
                     <span>Plan outcome: {typeof meta?.outcome === 'string' ? meta.outcome : 'unrecorded'}</span>
                     <span>Verified revision: {typeof meta?.verified_head_sha === 'string' && /^[a-f0-9]{40}$/i.test(meta.verified_head_sha) ? meta.verified_head_sha : 'unrecorded'}</span>
-                    <span>Change survived: {typeof survived === 'boolean' ? (survived ? 'yes' : 'no') : 'unrecorded'}</span>
+                    <span>Recorded PR state: {typeof prState === 'string' ? prState : 'unrecorded'}</span>
+                    <span>Recorded survival observation: {typeof survived === 'boolean' ? (survived ? 'yes' : 'no') : 'unrecorded'}</span>
                   </div>
                 )}
                 <div className="flex flex-wrap gap-2 mt-3 text-xs text-foreground-tertiary">
@@ -230,10 +232,14 @@ function LeaseRow({
   const reviewDisabled = busy || !makerCompleted || selectedRuntime === 'manual'
     || (!!lease.metadata.execution_task_id && selectedRuntime !== lease.runtime);
   const failure = lease.metadata.failure_reason;
-  const stop = failure === 'deterministic_checks_failed:test:changed(timed_out)' ? 'test:changed timed out'
-    : failure === 'maker_gate_failed:diff_under_threshold' ? 'Diff size gate failed'
-    : failure === 'maker_gate_failed:runtime_warning_gate' ? 'Runtime warning gate failed'
-    : null;
+  const reason = typeof failure === 'string' ? failure.split(';', 1)[0] : '';
+  const gates = reason.startsWith('maker_gate_failed:') ? reason.slice('maker_gate_failed:'.length).split(',') : [];
+  const checks = reason.startsWith('deterministic_checks_failed:') ? reason.slice('deterministic_checks_failed:'.length).split(',') : [];
+  const stops = [
+    checks.includes('test:changed(timed_out)') && 'test:changed timed out',
+    gates.includes('diff_under_threshold') && 'Diff size gate failed',
+    gates.includes('runtime_warning_gate') && 'Runtime warning gate failed',
+  ].filter((label): label is string => typeof label === 'string');
   const canRetry = lease.role === 'maker' && lease.status === 'failed';
   const runtimeUsage = lease.metadata.runtime_usage as { total_tokens?: number } | undefined;
   const efficiency = lease.metadata.token_efficiency as { tokens_per_diff_line?: number | null } | undefined;
@@ -254,13 +260,13 @@ function LeaseRow({
       <div className="text-xs text-foreground-secondary">
         <div>Lease: {lease.id}</div>
         {isReviewer && <>
-          <div>Reviewed maker: {typeof lease.metadata.maker_lease_id === 'string' ? lease.metadata.maker_lease_id : 'unrecorded'}</div>
+          <div>Linked maker: {typeof lease.metadata.maker_lease_id === 'string' ? lease.metadata.maker_lease_id : 'unrecorded'}</div>
           <div>Verdict: {typeof lease.metadata.verdict === 'string' ? lease.metadata.verdict : 'unrecorded'}</div>
         </>}
         {lease.role === 'maker' && lease.status === 'failed' && <>
           {lease.metadata.runtime_timed_out === true && <div>Maker runtime timed out</div>}
-          {stop && <div>{stop}</div>}
-          {!stop && lease.metadata.runtime_timed_out !== true && <div>Stop cause unclassified</div>}
+          {stops.map((stop) => <div key={stop}>{stop}</div>)}
+          {stops.length === 0 && lease.metadata.runtime_timed_out !== true && <div>Stop cause unclassified</div>}
           {typeof lease.metadata.superseded_by_maker_lease_id === 'string' && <div>Replaced by: {lease.metadata.superseded_by_maker_lease_id}</div>}
         </>}
       </div>
