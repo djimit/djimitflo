@@ -215,3 +215,22 @@ describe('LoopRunDetail', () => {
     }
   });
 });
+
+it('separates the planning outcome from the later worker and verification records', () => {
+  const r = run({ loop_name: 'doc-drift-and-small-fix-loop', metadata: { outcome: 'plan_ready', verified_head_sha: 'a'.repeat(40), pr_outcome: { survived: false } } });
+  renderDetail({ selectedRun: r, selectedBundle: bundle({ run: r, leases: [
+    lease({ status: 'failed', metadata: { runtime_timed_out: true } }),
+    lease({ id: 'check-2', role: 'checker', status: 'completed', metadata: { maker_lease_id: 'm2', verdict: 'accepted' } }),
+  ] }) });
+  for (const text of ['Plan outcome: plan_ready', 'Verified revision: ' + 'a'.repeat(40),
+    'Change survived: no', 'Maker runtime timed out', 'Reviewed maker: m2', 'Verdict: accepted']) {
+    expect(screen.getByText(text)).toBeTruthy();
+  }
+});
+
+it('explains a completed no-change plan without inventing verification', () => {
+  const r = run({ loop_name: 'doc-drift-and-small-fix-loop', status: 'completed', metadata: { outcome: 'no_change_required' } });
+  renderDetail({ selectedRun: r, selectedBundle: bundle({ run: r, leases: [] }) });
+  expect(screen.getByText('Plan outcome: no_change_required')).toBeTruthy();
+  expect(screen.getByText('Verified revision: unrecorded')).toBeTruthy();
+});
