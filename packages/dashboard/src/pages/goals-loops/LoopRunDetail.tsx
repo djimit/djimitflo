@@ -259,6 +259,7 @@ function LeaseRow({
       </div>
       <div className="text-xs text-foreground-secondary">
         <div>Lease: {lease.id}</div>
+        {lease.role === 'maker' && typeof lease.metadata.superseded_by_maker_lease_id === 'string' && <div>Replaced by: {lease.metadata.superseded_by_maker_lease_id}</div>}
         {isReviewer && <>
           <div>Linked maker: {typeof lease.metadata.maker_lease_id === 'string' ? lease.metadata.maker_lease_id : 'unrecorded'}</div>
           <div>Verdict: {typeof lease.metadata.verdict === 'string' ? lease.metadata.verdict : 'unrecorded'}</div>
@@ -267,7 +268,6 @@ function LeaseRow({
           {lease.metadata.runtime_timed_out === true && <div>Maker runtime timed out</div>}
           {stops.map((stop) => <div key={stop}>{stop}</div>)}
           {stops.length === 0 && lease.metadata.runtime_timed_out !== true && <div>Stop cause unclassified</div>}
-          {typeof lease.metadata.superseded_by_maker_lease_id === 'string' && <div>Replaced by: {lease.metadata.superseded_by_maker_lease_id}</div>}
         </>}
       </div>
       {hasExecutionMetrics && (
