@@ -58,6 +58,7 @@ const GATE_READS: Entry[] = [
   { file: 'services/test-assertion-strength.ts', pattern: 'assertionStrengthVerdict', count: 1, kind: 'infrastructure', why: 'the definition' },
   // ── not_a_judgment: another component's mode ──
   { file: 'services/loop-service.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: "display of a deterministic check's shadow status" },
+  { file: 'services/lease-failure.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: 'retry evidence leaves out a deterministic check that ran in shadow mode (it did not decide the attempt)' },
   { file: 'services/inference-budget.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: 'inference budget would_pause (its own shadow flag)' },
   { file: 'services/asg/oracle-lane.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: 'oracle lane shadow verification stop' },
 ];
