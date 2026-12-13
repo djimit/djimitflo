@@ -69,7 +69,7 @@ import type { LoopFinding } from './loop-discovery-service';
 import type { GoalRecord, GoalCreateInput, GoalUpdateInput, DecomposedLoopCandidate } from './goal-service';
 import { captureReadSet, freshnessMode, type ReadSet } from './evidence-freshness';
 import { provisionWarmDeps, type WarmDepsResult } from './maker-warm-deps';
-import { checksFailureHint } from './lease-failure';
+import { checksFailureHint, checkLogTail } from './lease-failure';
 import { pstackInterrogatePolicy } from './pstack-interrogate';
 
 export type {
@@ -326,7 +326,7 @@ export const makerTemplateRules = (ste?: { arm: 0 | 1 }, checkScripts?: string[]
  */
 export type AssignmentOmit = 'ids' | 'advisory' | 'policy';
 export function renderWorkAssignment(run: { id: string; loop_name: string }, finding: LoopFinding, runtime: string, advisoryText: string,
-  extra: AssignmentContext, options: { nestedSpawnControl?: string; omit?: AssignmentOmit[]; checkScripts?: string[] } = {}): string {
+  extra: AssignmentContext, options: { nestedSpawnControl?: string; omit?: AssignmentOmit[]; checkScripts?: string[]; retryEvidence?: string } = {}): string {
   const omit = new Set(options.omit ?? []);
   return [
     `# ${finding.metadata?.objective_mode ? 'Objective' : run.loop_name} Assignment`,
@@ -349,6 +349,8 @@ export function renderWorkAssignment(run: { id: string; loop_name: string }, fin
     '',
     ...(omit.has('advisory') ? [] : ['## Advisory Past Experience', '', advisoryText || 'No matching observed episodes were retrieved.', '']),
     ...assignmentContextMarkdown(extra),
+    // a retry maker used to get the same text as the failed attempt plus a retry number: it could not see what failed
+    ...(options.retryEvidence ? ['## Previous Attempt Failed', '', options.retryEvidence, ''] : []),
     ...(omit.has('policy') ? [] : makerTemplateRules(extra.ste, options.checkScripts)),
     '',
     // Nested-spawn control block (P1). Only injected when this lease is itself
@@ -2510,14 +2512,14 @@ export class LoopService {
     run: LoopRunRecord,
     finding: LoopFinding,
     runtime: string,
-    options: { nestedSpawnControl?: string } = {}
+    options: { nestedSpawnControl?: string; retryEvidence?: string } = {}
   ): void {
     this.ensureControlDir(worktreePath);
     const advisoryContext = this.advisoryAssignmentContext(worktreePath, run, finding);
     const extra = assignmentContext(this.db, run, worktreePath, `loop-maker:${run.id}`, process.env, runtime);
     // multi-repo: an extra repo's maker is told that repo's check scripts (EXTRA_REPOS_ENABLED=on); djimitflo's text is unchanged
     const repo = extraRepoByPath(run.repository_path);
-    const content = renderWorkAssignment(run, finding, runtime, advisoryContext.text, extra, { nestedSpawnControl: options.nestedSpawnControl, ...(repo ? { checkScripts: extraRepoChecks(repo.slug) } : {}) });
+    const content = renderWorkAssignment(run, finding, runtime, advisoryContext.text, extra, { nestedSpawnControl: options.nestedSpawnControl, ...(options.retryEvidence ? { retryEvidence: options.retryEvidence } : {}), ...(repo ? { checkScripts: extraRepoChecks(repo.slug) } : {}) });
     // project room: DELIVERED is the plan block in this file (its receipt goes on the lease); shadow records what would have been carried
     if (extra.plan) this.recordLoopEvent(run.id, 'project_room_plan_delivered', 'info', `Maker assignment carries plan ${extra.plan.ref.plan_id} version ${extra.plan.ref.version}`, { ...extra.plan.ref });
     if (extra.plan_shadow) this.recordLoopEvent(run.id, 'project_room_shadow', 'info', `Project room (shadow): ${extra.plan_shadow.would_deliver ? `would carry plan version ${extra.plan_shadow.would_deliver.version}` : `no plan would be carried (${extra.plan_shadow.reason})`}`, { ...extra.plan_shadow });
@@ -2669,13 +2671,7 @@ export class LoopService {
     // R2: a shadow-experiment check is never shown to a reviewer
     const checks = Array.isArray(raw) ? withoutHiddenChecks(raw as Array<Record<string, unknown>>) : [];
     if (!checks.length) return 'No deterministic checks recorded.';
-    const tail = (file: unknown, max: number): string => {
-      if (typeof file !== 'string' || !file) return '';
-      try {
-        const text = fs.readFileSync(file, 'utf8').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '').trim();
-        return text.length > max ? `…${text.slice(-max)}` : text;
-      } catch { return ''; }
-    };
+    const tail = checkLogTail;
     return checks.map((check) => {
       const failed = check.status !== 'pass' && check.status !== 'skipped';
       const out = tail(check.stdout_path, 1_200);
