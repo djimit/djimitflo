@@ -73,7 +73,7 @@ export function loggedQueries(db: Database): LoggedQuery[] {
 
 interface TaskRow { id: string; answers_json: string; created_at: string }
 function taskRows(db: Database): TaskRow[] {
-  return db.prepare(`SELECT id, answers_json, created_at FROM judgments WHERE judgment = 'e1_retrieval_task' AND subject_type = ? AND state_hash = 'e1_retrieval'
+  return db.prepare(`SELECT id, answers_json, created_at FROM judgments WHERE judgment = 'e1_retrieval_task' AND mode = 'frozen' AND subject_type = ? AND state_hash = 'e1_retrieval'
     ORDER BY created_at, rowid`).all(SUBJECT) as TaskRow[];
 }
 /** A task as frozen; refuses one whose candidates no longer hash to the pinned snapshot sha. */
@@ -85,9 +85,11 @@ function loadTask(row: TaskRow): E1Task {
 }
 interface LabelRow { task_id: string; decision: string; answers_json: string }
 function labelRows(db: Database): Map<string, LabelRow> {
-  const rows = db.prepare(`SELECT subject_id AS task_id, decision, answers_json FROM judgments WHERE judgment = 'operator_label' AND subject_type = ? AND state_hash = 'e1_retrieval'
+  const rows = db.prepare(`SELECT subject_id AS task_id, decision, answers_json FROM judgments WHERE judgment = 'operator_label' AND mode = 'operator_label' AND subject_type = ? AND state_hash = 'e1_retrieval'
     ORDER BY created_at, rowid`).all(SUBJECT) as LabelRow[];
-  return new Map(rows.map((r) => [r.task_id, r]));
+  const labels = new Map(rows.map((r) => [r.task_id, r]));
+  if (labels.size !== rows.length) throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
+  return labels;
 }
 
 /** An operator decision is meaningful only for the exact candidates shown to that operator. */

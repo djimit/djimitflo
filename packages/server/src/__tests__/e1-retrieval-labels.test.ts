@@ -165,6 +165,44 @@ describe('E1 blind query-level retrieval labels', () => {
     } finally { replica.close(); }
   });
 
+  it('refuses duplicate canonical operator rows even when the last decision is individually valid', async () => {
+    const replica = fresh();
+    try {
+      seedLogs(replica);
+      await generateE1Tasks(replica, { collect });
+      const task = e1LabelQueue(replica).task!;
+      recordE1Label(replica, { task_id: task.task_id, relevant: [task.candidates[0].handle] }, 'operator');
+      replica.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at)
+        SELECT 'conflicting-label', judgment, subject_type, subject_id, state_hash, mode, 'no', reason,
+          json_set(answers_json, '$.relevant', json('[]'), '$.none_relevant', json('true')), created_at
+        FROM judgments WHERE judgment='operator_label' AND subject_id=?`).run(task.task_id);
+      expect(() => e1LabelQueue(replica)).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+      expect(() => exportE1Labels(replica)).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+      expect(() => recordE1Label(replica, { task_id: task.task_id, relevant: [], none_relevant: true }, 'operator'))
+        .toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+    } finally { replica.close(); }
+  });
+
+  it('uses only frozen tasks and operator_label mode decisions', async () => {
+    const replica = fresh();
+    try {
+      seedLogs(replica);
+      await generateE1Tasks(replica, { collect });
+      const task = e1LabelQueue(replica).task!;
+      const input = { task_id: task.task_id, relevant: [], none_relevant: true };
+      recordE1Label(replica, input, 'operator');
+      replica.prepare("UPDATE judgments SET mode='shadow' WHERE judgment='operator_label' AND subject_id=?").run(task.task_id);
+      expect(e1LabelQueue(replica)).toMatchObject({ task: { task_id: task.task_id }, progress: { labelled: 0, tasks: 40 } });
+      expect(exportE1Labels(replica).queries).toHaveLength(0);
+      expect(recordE1Label(replica, input, 'operator').recorded).toBe(true);
+      replica.prepare("UPDATE judgments SET mode='shadow' WHERE id=?").run(task.task_id);
+      expect(e1LabelQueue(replica).progress).toMatchObject({ labelled: 0, tasks: 39 });
+      expect(exportE1Labels(replica)).toMatchObject({ tasks: 39, queries: [] });
+      expect(() => recordE1Label(replica, input, 'operator')).toThrow('E1_TASK_UNKNOWN');
+      expect(await generateE1Tasks(replica, { collect })).toMatchObject({ tasks: 40, created: 1 });
+    } finally { replica.close(); }
+  });
+
   it('the labelling payload is blind: query + handle/title/excerpt in hash order, never source, score, trust tier or id', async () => {
     const res = await call(UserRole.VIEWER, '/self-improve/e1-labels/next');
     expect(res.status).toBe(200);
