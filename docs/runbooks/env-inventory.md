@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 676
+- Read by the server: 678
 - In the registry: 190
-- In the runbook: 238
+- In the runbook: 240
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -414,6 +414,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `LOOP_PR_CI_WATCH_MINUTES` | yes | yes | `services/loop-pr-ci-watch.ts` |
 | `LOOP_REPOSITORY_PATH` | no | no | `services/capability-factory.ts`, `services/commons-grounding.ts` +2 |
 | `LOOP_RESUME_INTERRUPTED` | yes | yes | `services/loop-recovery-service.ts` |
+| `LOOP_RETRY_EVIDENCE` | no | yes | `services/lease-failure.ts` |
 | `LOOP_REVIEWER_APPROVAL_INHERIT` | yes | yes | `execution/execution-engine.ts` |
 | `LOOP_REVIEWER_RETRY_ENABLED` | no | yes | `services/loop-daemon.ts` |
 | `LOOP_REVIEWER_STRATEGY` | no | yes | `services/loop-daemon.ts` |
@@ -457,6 +458,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `NODE_ENV` | no | no | `config/env.ts`, `database/index.ts` +8 |
 | `NVIDIA_API_KEY` | no | no | `services/content-safety.ts`, `services/kb-corpus.ts` +1 |
 | `NVIDIA_BASE_URL` | no | no | `services/content-safety.ts`, `services/proposal-dedupe.ts` +1 |
+| `OBJECTIVE_LOOP_WORK_ITEM_SOURCES` | no | yes | `services/objective-loop-gate.ts` |
 | `OCR_SHADOW_REVIEW_MODE` | no | no | `services/ocr-review-adapter.ts` |
 | `OKF_ALLOWED_ROOTS` | no | no | `services/loop-service.ts` |
 | `OKF_BASE` | no | no | `services/knowledge-runtime-service.ts`, `services/swarm-intelligence-service.ts` |
