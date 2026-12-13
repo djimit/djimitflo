@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import Database from 'better-sqlite3';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,7 +18,7 @@ import { errorHandler } from '../middleware/error-handler';
 import { createSelfImprovementRoutes } from '../routes/self-improvement';
 import type { ContextResult } from '../services/context-injection-service';
 import { scoreE1 } from '../services/retrieval-eval';
-import { E1_LABEL_SOURCE, e1LabelQueue, exportE1Labels, generateE1Tasks, loggedQueries, recordE1Label, type E1LabelQueue } from '../services/e1-retrieval-labels';
+import { E1_LABEL_SOURCE, e1LabelQueue, exportE1Labels, generateE1Tasks, loggedQueries, recordE1Label, type E1LabelQueue, type E1Task } from '../services/e1-retrieval-labels';
 
 const SRC = join(__dirname, '..');
 const SCORER = join(__dirname, '..', '..', '..', '..', 'scripts', 'e1-rrf-score.mjs');
@@ -107,6 +108,41 @@ describe('E1 blind query-level retrieval labels', () => {
     expect(origins()).toEqual(first);
     // the export records the seed
     expect(exportE1Labels(db).seed).toBe(7);
+  });
+
+  it('keeps literal suffixes distinct from repeated source ids through blind labelling and export', async () => {
+    const replica = fresh();
+    try {
+      seedLogs(replica);
+      const candidates: ContextResult[] = ['x', 'x', 'x#2', 'x#3', 'x#2'].map((concept_id, i) =>
+        ({ source: 'okf_search', concept_id, title: `document ${i}`, excerpt: 'text', score: 1 }));
+      candidates.push({ source: 'qdrant_swarm', concept_id: 'x', title: 'other source', excerpt: 'text', score: 1 });
+      await generateE1Tasks(replica, { collect: async () => candidates });
+      const task = e1LabelQueue(replica).task!;
+      expect(new Set(task.candidates.map(c => c.handle)).size).toBe(candidates.length);
+      const chosen = task.candidates.filter(c => ['document 1', 'document 2'].includes(c.title));
+      recordE1Label(replica, { task_id: task.task_id, relevant: chosen.map(c => c.handle) }, 'operator');
+      const [query] = exportE1Labels(replica).queries;
+      expect(new Set(query.relevant).size).toBe(2);
+      expect(new Set(query.candidates.map(c => c.id)).size).toBe(candidates.length);
+    } finally { replica.close(); }
+  });
+
+  it('refuses ambiguous legacy candidates even when the stored snapshot checksum matches', async () => {
+    const replica = fresh();
+    try {
+      seedLogs(replica);
+      await generateE1Tasks(replica, { collect });
+      const row = replica.prepare("SELECT id,answers_json FROM judgments WHERE judgment='e1_retrieval_task' ORDER BY created_at,rowid LIMIT 1").get() as { id: string; answers_json: string };
+      const stored: E1Task = JSON.parse(row.answers_json);
+      stored.candidates[1].id = stored.candidates[0].id;
+      stored.snapshot_sha256 = createHash('sha256').update(JSON.stringify(stored.candidates.map(c =>
+        [c.id, c.source, c.score, c.trust_level ?? null, c.title, c.excerpt]))).digest('hex');
+      replica.prepare('UPDATE judgments SET answers_json=? WHERE id=?').run(JSON.stringify(stored), row.id);
+      expect(() => e1LabelQueue(replica)).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+      expect(() => recordE1Label(replica, { task_id: row.id, relevant: [], none_relevant: true }, 'operator')).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+      expect(() => exportE1Labels(replica)).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+    } finally { replica.close(); }
   });
 
   it('the labelling payload is blind: query + handle/title/excerpt in hash order, never source, score, trust tier or id', async () => {

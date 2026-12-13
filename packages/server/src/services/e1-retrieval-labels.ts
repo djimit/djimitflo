@@ -79,7 +79,8 @@ function taskRows(db: Database): TaskRow[] {
 /** A task as frozen; refuses one whose candidates no longer hash to the pinned snapshot sha. */
 function loadTask(row: TaskRow): E1Task {
   const task = JSON.parse(row.answers_json) as E1Task;
-  if (!Array.isArray(task.candidates) || snapshotSha(task.candidates) !== task.snapshot_sha256) throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
+  if (!Array.isArray(task.candidates) || new Set(task.candidates.map(c => c.id)).size !== task.candidates.length
+      || snapshotSha(task.candidates) !== task.snapshot_sha256) throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
   return task;
 }
 interface LabelRow { task_id: string; decision: string; answers_json: string }
@@ -90,11 +91,19 @@ function labelRows(db: Database): Map<string, LabelRow> {
 }
 
 function freeze(results: ContextResult[]): FrozenCandidate[] {
-  const ids = new Map<string, number>();
-  return results.map((r) => {
-    const key = r.concept_id || r.title || sha(r.excerpt ?? '').slice(0, 16);
-    const base = `${r.source}:${key}`; const n = (ids.get(base) ?? 0) + 1; ids.set(base, n);
-    const c: FrozenCandidate = { id: n > 1 ? `${base}#${n}` : base, source: r.source, score: typeof r.score === 'number' && Number.isFinite(r.score) ? r.score : 0,
+  const bases = results.map(r => `${r.source}:${r.concept_id || r.title || sha(r.excerpt ?? '').slice(0, 16)}`);
+  const reserved = new Set(bases);
+  const nextSuffix = new Map<string, number>();
+  return results.map((r, index) => {
+    const base = bases[index];
+    let id = base;
+    let suffix = nextSuffix.get(base) ?? 1;
+    if (suffix > 1) {
+      // A later hit may have a literal key ending in "#2". Keep its first occurrence intact.
+      do { id = `${base}#${suffix++}`; } while (reserved.has(id));
+    } else { suffix = 2; }
+    nextSuffix.set(base, suffix);
+    const c: FrozenCandidate = { id, source: r.source, score: typeof r.score === 'number' && Number.isFinite(r.score) ? r.score : 0,
       title: clip((r.title ?? '').replace(/ \(related\)$/, ''), 200), excerpt: clip((r.excerpt ?? '').replace(/^\s*#{1,6} [^\n]*\n+/, ''), 1_500) }; // a leading section heading names the source
     if (r.trust_level) c.trust_level = r.trust_level;
     return c;
