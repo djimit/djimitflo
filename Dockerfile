@@ -118,11 +118,17 @@ RUN apt-get update && \
     apt-get purge -y --auto-remove make g++ && \
     rm -rf /var/lib/apt/lists/*
 
-RUN npm install --global npm@12.0.2 && \
+# Remove the compatibility patch when npm ships native tar 8 support in every bundled caller.
+RUN --mount=type=bind,source=tools/npm-tar8,target=/tmp/npm-tar8 \
+    npm install --global npm@12.0.2 && \
     npm install --global --prefix /tmp/npm-patches \
-      brace-expansion@5.0.11 ip-address@10.3.1 tar@7.5.21 undici@7.30.1 && \
+      brace-expansion@5.0.11 ip-address@10.3.1 tar@8.1.2 undici@7.30.1 && \
+    cd /usr/local/lib/node_modules/npm && \
+    git apply --no-index /tmp/npm-tar8/npm-12.0.2.patch && \
+    rm -rf node_modules/tar && \
     cp -a /tmp/npm-patches/lib/node_modules/. /usr/local/lib/node_modules/npm/node_modules/ && \
-    rm -rf /tmp/npm-patches
+    rm -rf /tmp/npm-patches && \
+    sh /tmp/npm-tar8/smoke.sh
 
 # Copy built artifacts from builder stage
 COPY --from=builder /build/packages/shared/dist packages/shared/dist
