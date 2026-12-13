@@ -16,6 +16,8 @@ test('declarations follow the committed source and report incomplete parsing', (
   git('init', '-q');
   put('source.ts', 'export function lookup<T>() {}\n');
   put('escaped.ts', String.raw`export function \u006Coctane() {}`);
+  put('braced.ts', String.raw`export function \u{00006C}octane() {}`);
+  put('unrelated.ts', String.raw`// \u001b`);
   put('comment.ts', '// export function lookup() {}\n');
   put('invalid.ts', 'export function broken( {\n');
   git('add', '.');
@@ -27,8 +29,8 @@ test('declarations follow the committed source and report incomplete parsing', (
   git('replace', sha, git('rev-parse', 'HEAD'));
   put('source.ts', 'export function uncommitted() {}');
   const script = fileURLToPath(new URL('./context-declaration-probe.mjs', import.meta.url));
-  const probe = (symbol) => {
-    const child = spawnSync(process.execPath, [script, sha, symbol], { cwd, encoding: 'utf8' });
+  const probe = (symbol, ...flags) => {
+    const child = spawnSync(process.execPath, [script, sha, symbol, ...flags], { cwd, encoding: 'utf8' });
     return { exit: child.status, ...JSON.parse(child.stdout) };
   };
   const found = probe('lookup');
@@ -38,6 +40,12 @@ test('declarations follow the committed source and report incomplete parsing', (
   const escaped = probe('loctane');
   assert.equal(escaped.candidates, 0);
   assert.equal(escaped.status, 'COMPLETE_FOR_LEXICAL_CANDIDATES');
+  const recovered = probe('loctane', '--include-escaped');
+  assert.equal(recovered.exit, 0);
+  assert.equal(recovered.candidates, 2);
+  assert.deepEqual(recovered.evidence.map(hit => [hit.path, hit.line]), [['packages/server/src/services/braced.ts', 1], ['packages/server/src/services/escaped.ts', 1]]);
+  assert.deepEqual(probe('lookup', '--include-escaped').evidence, found.evidence);
+  assert.deepEqual(probe('notDeclared', '--include-escaped').evidence, []);
   const broken = probe('broken');
   assert.equal(broken.exit, 1);
   assert.deepEqual(broken.omissions, ['parse error']);
