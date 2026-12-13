@@ -205,7 +205,7 @@ describe('CODE-001/002: memory flywheel (second djimitflo_swarm writer)', () => 
 
   function promoted(svc: MemoryCandidateService) {
     const c = svc.create({ title: 'lesson', content: 'a promoted lesson', memory_type: 'operational_memory' });
-    svc.promote(c.id, { approved_by: 'test' });
+    svc.promote(c.id, { approved_by: 'test', sinks: ['qdrant'] });
     return c.id;
   }
 
@@ -248,7 +248,7 @@ describe('CODE-002: one embedding contract for djimitflo_swarm writers and reade
 
     const svc = new MemoryCandidateService(db);
     const c = svc.create({ title: `lesson ${Math.random()}`, content: 'a promoted lesson', memory_type: 'operational_memory' });
-    svc.promote(c.id, { approved_by: 'test' });
+    svc.promote(c.id, { approved_by: 'test', sinks: ['qdrant'] });
     q = fakeQdrant({ info: info(3, 1), dim: 3 });
     await svc.upsertToSwarmMemory(c.id);
     const flywheel = embedModels(q);

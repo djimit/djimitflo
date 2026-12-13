@@ -309,8 +309,11 @@ describe('agent commons runtime readiness (AC-01)', () => {
       const lapse = () => db.prepare('UPDATE agent_messages SET delivery_lease_until = ? WHERE id = ?').run(Date.now() - 60_000, question.id);
       for (let attempt = 2; attempt <= 3; attempt++) { lapse(); expect(comms.receiveSocial('agent-b').map((m) => m.id)).toContain(question.id); }
       lapse();
+      const observed = readiness('agent-b').last_failed_attempt;
+      expect(observed).toMatchObject({ message_id: question.id, observed: 'claim_lapsed_without_reply' });
       expect(comms.receiveSocial('agent-b').map((m) => m.id)).not.toContain(question.id);
-      expect(db.prepare('SELECT status, delivery_attempts AS attempts FROM agent_messages WHERE id = ?').get(question.id)).toEqual({ status: 'expired', attempts: 3 });
+      expect(db.prepare('SELECT status, delivery_attempts AS attempts, delivery_lease_token AS token FROM agent_messages WHERE id = ?').get(question.id)).toEqual({ status: 'expired', attempts: 3, token: null });
+      expect(readiness('agent-b').last_failed_attempt).toEqual(observed);
       expect(() => comms.respondSocial('agent-b', question.id, { ...reply, delivery_lease_token: question.deliveryLeaseToken })).toThrow('SOCIAL_MESSAGE_EXPIRED');
     } finally { delete process.env.SOCIAL_MAX_DELIVERY_ATTEMPTS; }
   });

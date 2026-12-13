@@ -1,9 +1,10 @@
 import path from 'path';
 import fs from 'fs';
 import { createHash } from 'crypto';
+import { pointIdForTask } from '../utils/qdrant-point-id';
 import { KnowledgeRuntimeService } from './knowledge-runtime-service';
 import type { Database } from 'better-sqlite3';
-import type { MemoryStore } from './memory-candidate-service';
+import { readPromotedMemoryCandidate, type MemoryStore } from './memory-candidate-service';
 import { ContextSanitizer } from './context-sanitizer';
 import { ExperienceRetrievalService } from './experience-retrieval-service';
 import { checkCollection, memoryEmbedModel, SWARM_MEMORY_COLLECTION } from './memory-embedding-contract';
@@ -45,6 +46,7 @@ const djimitkbMcpUrl = (): string => process.env.DJIMITKB_MCP_URL || '';
 export interface ContextResult {
   source: 'qdrant_swarm' | 'okf_search' | 'okf_related' | 'djimitkb_search' | 'experience_retrieval';
   concept_id?: string;
+  memory_candidate_id?: string;
   title?: string;
   type?: string;
   score?: number;
@@ -82,6 +84,7 @@ export interface ContextSnapshot {
   sources: string[];
   advisory: true;
   independently_reviewed: false;
+  memory_candidate_ids?: string[];
   /** Sources skipped because they are incompatible/unreachable — distinct from "no matching memory" (CODE-002). */
   unavailable?: Array<{ source: ContextResult['source']; reason: string }>;
 }
@@ -132,10 +135,12 @@ export class ContextInjectionService {
     // G25: sanitize retrieved context before injection (prompt injection defense).
     const sanitized = this.sanitizer.sanitize(result);
     const text = sanitized.sanitized;
+    const memoryIds = [...new Set(truncated.flatMap(hit => hit.memory_candidate_id ? [hit.memory_candidate_id] : []))];
     return {
       text,
       sha256: createHash('sha256').update(text).digest('hex'),
       sources: [...new Set(truncated.map((result) => result.source))],
+      ...(memoryIds.length ? { memory_candidate_ids: memoryIds } : {}),
       advisory: true,
       independently_reviewed: false,
       ...unavailableField,
@@ -176,7 +181,25 @@ export class ContextInjectionService {
     }
 
     await Promise.allSettled(searches);
-    return { results, unavailable };
+    // Check after all network reads: a stale projection (or a slower sibling source) cannot undo a review.
+    const eligible = results.filter(hit => {
+      if (hit.memory_candidate_id === undefined) return true;
+      if (!hit.memory_candidate_id) return false;
+      try {
+        if (!this.db) throw new Error('Memory database unavailable');
+        const isSwarmPoint = hit.source === 'qdrant_swarm';
+        const candidate = readPromotedMemoryCandidate(this.db, hit.memory_candidate_id, isSwarmPoint ? 'qdrant' : 'okf');
+        if (!candidate || typeof hit.excerpt !== 'string' || !hit.excerpt.trim()) return false;
+        // An index hit can select existing evidence, never hydrate extra SQLite plaintext into a prompt.
+        if (isSwarmPoint) return hit.excerpt === candidate.content.slice(0, 500);
+        const okfBody = `# ${candidate.title}\n\n${candidate.content}\n`;
+        return (!hit.title || hit.title === candidate.title) && okfBody.includes(hit.excerpt);
+      } catch {
+        if (!unavailable.some(x => x.source === hit.source)) unavailable.push({ source: hit.source, reason: 'memory candidate lookup unavailable' });
+        return false;
+      }
+    });
+    return { results: eligible, unavailable };
   }
 
   /**
@@ -226,6 +249,10 @@ export class ContextInjectionService {
         return {
           source: 'qdrant_swarm' as const,
           concept_id: h.payload?.task_id,
+          // Task-sync hashes its point IDs even when the task agent has the memory_curator role.
+          ...(h.payload?.agent_type === 'memory_curator' &&
+            !(typeof h.payload.task_id === 'string' && h.id === pointIdForTask(h.payload.task_id))
+            ? { memory_candidate_id: typeof h.id === 'string' && h.id === h.payload.task_id ? h.id : '' } : {}),
           title: h.payload?.content_excerpt?.slice(0, 80) || 'Task memory',
           type: h.payload?.agent_type,
           score: h.score,
@@ -264,8 +291,12 @@ export class ContextInjectionService {
       const hits = searchRes.json?.result || [];
 
       for (const h of hits) {
+        const concept = typeof h.payload?.concept_id === 'string' ? h.payload.concept_id : '';
+        const memoryPath = /^memory\/([0-9a-f-]{36})(?:\.md)?$/i.exec(concept);
+        const owned = Boolean(memoryPath) || h.payload?.type === 'MemoryCandidate';
         results.push({
           source: 'okf_search',
+          ...(owned ? { memory_candidate_id: memoryPath?.[1] ?? concept } : {}),
           concept_id: h.payload?.concept_id,
           title: h.payload?.title,
           type: h.payload?.type,
@@ -274,7 +305,7 @@ export class ContextInjectionService {
           trust_level: h.payload?.trust_level,
         });
 
-        if (h.payload?.concept_id) {
+        if (!owned && h.payload?.concept_id) {
           const related = this.readOkfConcept(h.payload.concept_id);
           if (related) {
             results.push({
