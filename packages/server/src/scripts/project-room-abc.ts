@@ -10,6 +10,8 @@
  * has a PASS or FAIL row is skipped; an EVALUATION_ERROR may be rerun once, for every arm alike.
  */
 import fs from 'fs';
+import { checkAdmission } from '../execution/runtime-admission';
+import { ExperimentEngine, operatorIdentity } from './project-room-approval';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
@@ -21,7 +23,7 @@ const flag = (name: string) => process.argv.includes(`--${name}`);
 const readRows = (file: string): AbcRow[] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as AbcRow) : []);
 const readManifest = (file: string): AbcManifest => { const m = JSON.parse(fs.readFileSync(file, 'utf8')) as AbcManifest; if (!manifestIntact(m)) throw new Error('PR_ABC_MANIFEST_CHANGED: the digest does not match the content'); return m; };
 
-async function main() {
+async function execute() {
   const command = process.argv[2];
   const repo = path.resolve(arg('repo', execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()));
   if (command === 'freeze') {
@@ -48,12 +50,50 @@ async function main() {
   if (execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== manifest.frozen_at_commit) console.error('note: the checkout moved since the freeze; tasks are replayed from their own commits');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-abc-'));
   process.env.PROJECT_ROOM_RUNTIME = runtime;
-  for (const { t, arm } of todo) {
-    const row = await runArm(manifest, t, arm, repo, { runtime, profileRunner: (db) => engineProfileRunner(db) }, work);
-    fs.appendFileSync(rowsFile, `${JSON.stringify(row)}\n`);
-    console.error(`${t.id} ${arm}: ${row.observation}${row.reason ? ` (${row.reason})` : ''}`);
+  const users = arg('approval-users');
+  if (flag('approval-users') && (!users || set !== 'dev' || tasks.length !== 1 || !only)) {
+    throw new Error('--approval-users requires a local user database and one explicit development task');
   }
+  if (users) {
+    const version = execFileSync(process.env.CODEX_BIN_PATH || 'codex', ['--version'], { encoding: 'utf8', timeout: 5000 }).trim();
+    const admission = checkAdmission(runtime, version);
+    if (!version || !admission.allowed) throw new Error(`Development runtime unavailable: ${admission.reasons.join(', ')}`);
+  }
+  const identity = users ? operatorIdentity(path.resolve(users)) : undefined;
+  try {
+    for (const { t, arm } of todo) {
+      const row = await runArm(manifest, t, arm, repo, {
+        runtime, retainDatabase: !!identity,
+        prepare: identity ? (loops) => {
+          const contract = loops.getRuntimeContract(runtime);
+          const admission = checkAdmission(runtime, contract.version ?? null);
+          if (!contract.available || !contract.version || !admission.allowed) {
+            throw new Error(`Development runtime unavailable: ${contract.reason || admission.reasons.join(', ')}`);
+          }
+        } : undefined,
+        engine: identity ? (db) => new ExperimentEngine(db, identity.service) : undefined,
+        profileRunner: (db) => engineProfileRunner(db, identity ? new ExperimentEngine(db, identity.service) : undefined),
+      }, work);
+      fs.appendFileSync(rowsFile, `${JSON.stringify(row)}\n`);
+      console.error(`${t.id} ${arm}: ${row.observation}${row.reason ? ` (${row.reason})` : ''}`);
+    }
+  } finally { identity?.close(); }
   console.log(JSON.stringify(analyse(manifest, readRows(rowsFile), set), null, 2));
+}
+
+async function main() {
+  const rows = arg('rows');
+  if (process.argv[2] !== 'run' || !flag('live') || !rows) return execute();
+  const ledger = fs.existsSync(rows) ? fs.realpathSync(rows) : path.resolve(rows);
+  const lock = ledger + '.running';
+  const descriptor = fs.openSync(lock, 'wx', 0o600);
+  try {
+    fs.writeFileSync(descriptor, String(process.pid));
+    await execute();
+  } finally {
+    fs.closeSync(descriptor);
+    fs.unlinkSync(lock);
+  }
 }
 
 if (require.main === module && /project-room-abc\.[cm]?[jt]s$/.test(process.argv[1] ?? '')) main().catch((error) => { console.error(error instanceof Error ? error.message : error); process.exit(1); });
