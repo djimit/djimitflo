@@ -90,6 +90,20 @@ function labelRows(db: Database): Map<string, LabelRow> {
   return new Map(rows.map((r) => [r.task_id, r]));
 }
 
+/** An operator decision is meaningful only for the exact candidates shown to that operator. */
+function reviewedIds(label: LabelRow, task: E1Task): string[] {
+  let answer;
+  try { answer = JSON.parse(label.answers_json); } catch { throw new Error('E1_SNAPSHOT_SHA_MISMATCH'); }
+  const ids = answer?.relevant;
+  const candidates = new Set(task.candidates.map(c => c.id));
+  if (answer?.snapshot_sha256 !== task.snapshot_sha256 || answer?.label_source !== E1_LABEL_SOURCE
+      || !Array.isArray(ids) || new Set(ids).size !== ids.length || !ids.every(id => candidates.has(id))
+      || answer.none_relevant !== (ids.length === 0) || label.decision !== (ids.length ? 'yes' : 'no')) {
+    throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
+  }
+  return ids;
+}
+
 function freeze(results: ContextResult[]): FrozenCandidate[] {
   const bases = results.map(r => `${r.source}:${r.concept_id || r.title || sha(r.excerpt ?? '').slice(0, 16)}`);
   const reserved = new Set(bases);
@@ -155,6 +169,10 @@ function blind(taskId: string, task: E1Task): BlindTask {
 /** The next unlabelled task, blind, plus progress. Reading never writes. */
 export function e1LabelQueue(db: Database): E1LabelQueue {
   const rows = taskRows(db); const labels = labelRows(db);
+  for (const row of rows) {
+    const label = labels.get(row.id);
+    if (label) reviewedIds(label, loadTask(row));
+  }
   const next = rows.find((r) => !labels.has(r.id));
   return { task: next ? blind(next.id, loadTask(next)) : null,
     progress: { labelled: rows.filter((r) => labels.has(r.id)).length, tasks: rows.length, target: E1_TARGET_LABELS, max_tasks: E1_MAX_TASKS } };
@@ -181,7 +199,7 @@ export function recordE1Label(db: Database, input: E1LabelInput, actor: string, 
     const ids = handles.map((h) => byHandle.get(h)!).sort();
     const prior = labelRows(db).get(taskId);
     if (prior) {
-      const before = (JSON.parse(prior.answers_json) as { relevant: string[] }).relevant;
+      const before = reviewedIds(prior, task);
       if (JSON.stringify([...before].sort()) !== JSON.stringify(ids)) throw new Error('E1_ALREADY_LABELLED');
       return { recorded: false, task_id: taskId, relevant: ids.length };
     }
@@ -202,7 +220,7 @@ export function exportE1Labels(db: Database): { label_source: string; protocol: 
   for (const row of rows) {
     const task = loadTask(row); seed ??= task.seed;
     const label = labels.get(row.id); if (!label) continue;
-    const relevant = (JSON.parse(label.answers_json) as { relevant: string[] }).relevant.map(exportId);
+    const relevant = reviewedIds(label, task).map(exportId);
     queries.push({ id: row.id, relevant, candidates: task.candidates.map((c): E1Candidate => ({ id: exportId(c.id), source: c.source, score: c.score, ...(c.trust_level ? { trust_level: c.trust_level } : {}) })) });
   }
   return { label_source: E1_LABEL_SOURCE, protocol: 'docs/research/eco/E1-RRF_PROTOCOL.md', seed, tasks: rows.length, queries };

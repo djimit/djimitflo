@@ -145,6 +145,26 @@ describe('E1 blind query-level retrieval labels', () => {
     } finally { replica.close(); }
   });
 
+  it('checks the saved operator label against the reviewed candidate snapshot before counting or scoring it', async () => {
+    const replica = fresh();
+    try {
+      seedLogs(replica);
+      await generateE1Tasks(replica, { collect });
+      const task = e1LabelQueue(replica).task!;
+      const input = { task_id: task.task_id, relevant: [task.candidates[0].handle] };
+      recordE1Label(replica, input, 'operator');
+      const sql = "FROM judgments WHERE judgment='operator_label' AND subject_id=?";
+      const { answers_json } = replica.prepare('SELECT answers_json ' + sql).get(task.task_id) as { answers_json: string };
+      for (const change of [{ snapshot_sha256: 'wrong' }, { relevant: ['unlisted'] }, { label_source: 'other' }, { none_relevant: true }]) {
+        replica.prepare("UPDATE judgments SET answers_json=? WHERE judgment='operator_label' AND subject_id=?")
+          .run(JSON.stringify({ ...JSON.parse(answers_json), ...change }), task.task_id);
+        expect(() => exportE1Labels(replica)).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+        expect(() => e1LabelQueue(replica)).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+        expect(() => recordE1Label(replica, input, 'operator')).toThrow('E1_SNAPSHOT_SHA_MISMATCH');
+      }
+    } finally { replica.close(); }
+  });
+
   it('the labelling payload is blind: query + handle/title/excerpt in hash order, never source, score, trust tier or id', async () => {
     const res = await call(UserRole.VIEWER, '/self-improve/e1-labels/next');
     expect(res.status).toBe(200);
