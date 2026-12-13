@@ -95,6 +95,25 @@ it('carries explicit Astra choices onto a retry maker lease', () => {
   });
 });
 
+it('tells a retry maker which deterministic checks the failed attempt did not pass', () => {
+  const prepared = loops.continueLoopRun('routing-run', { runtime: 'mock' });
+  const maker = prepared.leases.find(lease => lease.role === 'maker')!;
+  const first = fs.readFileSync(String(maker.metadata.assignment_file), 'utf8');
+  expect(first).not.toContain('Previous Attempt Failed');
+  const stderrPath = path.join(root, 'type-check.stderr.log');
+  fs.writeFileSync(stderrPath, 'src/a.ts(3,1): error TS2304: Cannot find name fixtureSymbol.');
+  loops.updateWorkerLeaseStatus(maker.id, 'failed', {
+    deterministic_checks: [{ name: 'lint', status: 'pass' }, { name: 'type-check', status: 'fail', exit_status: 2, stderr_path: stderrPath }],
+  });
+  const retried = loops.retryLoopRun('routing-run', { maker_lease_id: maker.id, runtime: 'mock' });
+  const second = fs.readFileSync(String(retried.retry_maker.metadata.assignment_file), 'utf8');
+  expect(second).toContain('## Previous Attempt Failed');
+  expect(second).toContain('### type-check: fail (exit=2)');
+  expect(second).toContain('error TS2304: Cannot find name fixtureSymbol.');
+  expect(loops.listLoopEvents('routing-run').find(event => event.event_type === 'retry_evidence_delivered')?.metadata)
+    .toMatchObject({ retry_of_maker_lease_id: maker.id });
+});
+
 it.each([
   [{ model: '' }, 'INVALID_EXECUTION_MODEL'],
   [{ model: 'x'.repeat(201) }, 'INVALID_EXECUTION_MODEL'],

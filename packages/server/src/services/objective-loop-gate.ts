@@ -29,6 +29,19 @@ export function objectiveModeMaxPerTick(): number {
   return Math.min(OBJECTIVE_LOOP_MAX_PER_TICK_CEILING, normalized);
 }
 
+/**
+ * OBJECTIVE_LOOP_WORK_ITEM_SOURCES (comma list, default empty): work-item sources whose goals may run in objective mode, e.g.
+ * `roborev`. Such a goal used to run the doc-drift scanner, which ignores the finding it was created for, so an external
+ * finding could never be worked. External text reaching a code-writing maker is a trust decision, hence: an explicit operator
+ * list (empty = unchanged behaviour), and only goals created by converting a work item (WorkItemService.convertToGoal sets
+ * source_work_item_id; conversion is an operator/API action), never a goal that merely claims the source.
+ */
+function isAdmittedConvertedWorkItem(metadata: Record<string, unknown> | undefined, env: NodeJS.ProcessEnv): boolean {
+  const admitted = (env.OBJECTIVE_LOOP_WORK_ITEM_SOURCES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return typeof metadata?.source === 'string' && admitted.includes(metadata.source)
+    && typeof metadata.source_work_item_id === 'string' && metadata.source_work_item_id.length > 0;
+}
+
 export interface ObjectiveModeQualification {
   qualifies: boolean;
   reason: string;
@@ -36,8 +49,9 @@ export interface ObjectiveModeQualification {
 
 export function goalQualifiesForObjectiveMode(
   goal: { risk_class: string; metadata: Record<string, unknown> },
+  env: NodeJS.ProcessEnv = process.env,
 ): ObjectiveModeQualification {
-  if (goal.metadata?.source !== 'self-improvement') {
+  if (goal.metadata?.source !== 'self-improvement' && !isAdmittedConvertedWorkItem(goal.metadata, env)) {
     return { qualifies: false, reason: 'not_self_improvement_source' };
   }
   if (goal.risk_class !== 'low') {
