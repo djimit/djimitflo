@@ -119,7 +119,10 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Remove the compatibility patch when npm ships native tar 8 support in every bundled caller.
-RUN --mount=type=bind,source=tools/npm-tar8,target=/tmp/npm-tar8 \
+# COPY, not `RUN --mount=type=bind`: the VPS builds with the legacy builder (no buildx), which refuses --mount; the
+# deploy of 9458e75b failed on it (2026-12-13). The patch files stay in this layer (about 30 KB).
+COPY tools/npm-tar8 /tmp/npm-tar8
+RUN \
     npm install --global npm@12.0.2 && \
     npm install --global --prefix /tmp/npm-patches \
       brace-expansion@5.0.11 ip-address@10.3.1 tar@8.1.2 undici@7.30.1 && \
@@ -128,7 +131,8 @@ RUN --mount=type=bind,source=tools/npm-tar8,target=/tmp/npm-tar8 \
     rm -rf node_modules/tar && \
     cp -a /tmp/npm-patches/lib/node_modules/. /usr/local/lib/node_modules/npm/node_modules/ && \
     rm -rf /tmp/npm-patches && \
-    sh /tmp/npm-tar8/smoke.sh
+    sh /tmp/npm-tar8/smoke.sh && \
+    rm -rf /tmp/npm-tar8
 
 # Copy built artifacts from builder stage
 COPY --from=builder /build/packages/shared/dist packages/shared/dist
