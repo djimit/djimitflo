@@ -16,6 +16,15 @@ const TABS: { value: StatusFilter; label: string }[] = [
   { value: 'all', label: 'All' },
 ];
 
+// Sorting decision history requires a real calendar date. Date.parse accepts bare
+// numbers as years or months and normalizes some impossible days into the next month.
+function approvalInstant(value: string): number {
+  const match = /^(\d{4}-\d{2}-\d{2})[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/.exec(value);
+  if (!match) return NaN;
+  const day = new Date(match[1] + 'T00:00:00Z');
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(match[1] + 'T') ? parseTs(value) : NaN;
+}
+
 /** `embedded`: rendered as the first section of the Decisions inbox (W2: one inbox instead of two). */
 export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } = {}) {
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
@@ -64,7 +73,7 @@ export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } =
   const previousById = new Map<string, ApprovalRequest>();
   if (tab === 'all') {
     const history = approvals.filter(r => r.context?.research && r.context.lease_role)
-      .map(request => ({ request, at: parseTs(request.created_at) }))
+      .map(request => ({ request, at: approvalInstant(request.created_at) }))
       .filter(entry => Number.isFinite(entry.at))
       .sort((a, b) => a.at - b.at || a.request.id.localeCompare(b.request.id));
     const latestByRole = new Map<string, (typeof history)[number]>();

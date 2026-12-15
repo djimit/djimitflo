@@ -111,9 +111,10 @@ it('links tied requests to a strictly earlier visible request for the same run a
   const current = { ...old, id: 'later', task_id: 'new', metadata: { executionInputHash: 'second' }, created_at: '2026-03-02T10:00:00Z' };
   const unrelated = { ...old, id: 'elsewhere', task_id: 'unrelated', context: { ...ctx, loop_run_id: 'other' }, created_at: '2026-03-02T09:00:00Z' };
   const tied = { ...current, id: 'sibling', task_id: 'sibling', created_at: '2026-03-02 10:00:00' };
-  const invalid = { ...current, id: 'invalid', task_id: 'invalid', created_at: 'unrecorded' };
+  const invalid = { ...current, id: 'invalid', task_id: 'invalid', created_at: '1' };
+  const impossible = { ...invalid, id: 'impossible', created_at: '2026-02-30T09:00:00Z' };
   const otherRole = { ...old, id: 'checker', task_id: 'checker', context: { ...ctx, lease_role: 'checker' }, created_at: '2026-03-02T09:30:00Z' };
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => ok({ approvals: url.endsWith('status=pending') ? [current] : [invalid, current, otherRole, unrelated, tied, old] })));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => ok({ approvals: url.endsWith('status=pending') ? [current] : [invalid, impossible, current, otherRole, unrelated, tied, old] })));
   render(<ApprovalQueuePage />);
   fireEvent.click(await screen.findByText('View all visible requests'));
   const links = await screen.findAllByText('Earlier request with the same role on this run');
