@@ -115,6 +115,27 @@ export function settlementState(createdAt: string | null, outcome: SettlementOut
   return at('MERGED_SURVIVAL_PENDING', now < windowEnd ? 'within_14d_window' : 'awaiting_survival_check', outcome.merged_at);
 }
 
+/**
+ * Deterministic lookup for two retrospective research questions. A nonterminal
+ * PR leaves the eventual merger open. Retention needs its own dated observation.
+ */
+export function prClaimEvidence(claim: 'merger' | 'retention', outcome: SettlementOutcome | null, now: number) {
+  if (claim === 'merger') {
+    let verdict: boolean | null = null;
+    if (outcome?.state === 'merged' && typeof outcome.merged_at === 'string' && Date.parse(outcome.merged_at) <= now) verdict = true;
+    if (outcome?.state === 'closed_unmerged' && Date.parse(outcome.settled_at ?? '') <= now
+        && settlementState(null, outcome, now).reason === 'closed_unmerged') verdict = false;
+    return { evidence: 'merge_state_record' as const, verdict };
+  }
+  let verdict: boolean | null = null;
+  if (outcome?.settled_at && Date.parse(outcome.settled_at) <= now) {
+    const settlement = settlementState(null, outcome, now);
+    if (settlement.state === 'SETTLED_SURVIVED') verdict = true;
+    if (settlement.state === 'SETTLED_REGRESSED') verdict = false;
+  }
+  return { evidence: 'dated_survival_verdict' as const, verdict };
+}
+
 /** Survival over settled states only: SETTLED_SURVIVED / (SETTLED_SURVIVED + SETTLED_REGRESSED); pending and anomalies are in neither. */
 export function survivalCounts(states: Iterable<SettlementState>): { survived: number; regressed: number; settled: number; rate: number | null } {
   let survived = 0; let regressed = 0;
