@@ -13,8 +13,9 @@
  * Exit 125: the helper itself failed (nothing ran as the maker). 126/127: exec failed, as a shell reports it.
  * Needs NoNewPrivs 0 on the container (a no-new-privileges container ignores the setuid bit: the helper then exits 125).
  *
- * ponytail: a SIGKILL of this parent kills the direct child only (PDEATHSIG); the child's own descendants survive it.
- * Send TERM first (the server's cancel path does); add a cgroup kill if orphaned maker processes show up.
+ * ponytail: the kill reaches the command's process group only. A descendant that calls setsid/setpgid leaves that group
+ * and survives every kill here, and a SIGKILL of this parent kills the direct child only (PDEATHSIG). Send TERM first
+ * (the server's cancel path does); step 2 needs a cgroup kill or a uid-1002 reaper before leases rely on this.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -32,7 +33,7 @@
 #define MAKER_UID 1002
 #define MAKER_GID 1002
 
-static pid_t child = -1;
+static volatile pid_t child = -1;
 
 static void die(const char *what) {
   fprintf(stderr, "run-as-maker: %s: %s\n", what, strerror(errno));
@@ -48,6 +49,8 @@ static void relay(int sig) {
 static void become_maker(pid_t parent, char **argv) {
   uid_t r, e, s;
   gid_t rg, eg, sg;
+  /* first, still root: the caller's fds must never be held by a process the maker uid could inspect */
+  if (syscall(SYS_close_range, 3U, ~0U, 0U) != 0) die("close_range");
   if (setgroups(0, NULL) != 0) die("setgroups");
   if (setresgid(MAKER_GID, MAKER_GID, MAKER_GID) != 0) die("setresgid");
   if (setresuid(MAKER_UID, MAKER_UID, MAKER_UID) != 0) die("setresuid");
@@ -60,7 +63,8 @@ static void become_maker(pid_t parent, char **argv) {
   /* after the uid change: a credential change clears the parent-death signal */
   if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) die("prctl(PDEATHSIG)");
   if (getppid() != parent) _exit(125); /* the parent died before the line above */
-  if (syscall(SYS_close_range, 3U, ~0U, 0U) != 0) die("close_range");
+  /* the command and its descendants can never gain privileges through a setuid or file-capability binary */
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L) != 0) die("prctl(NO_NEW_PRIVS)");
   execvp(argv[0], argv);
   fprintf(stderr, "run-as-maker: exec %s: %s\n", argv[0], strerror(errno));
   _exit(errno == ENOENT ? 127 : 126);
@@ -78,16 +82,23 @@ static void drop_parent(void) {
   memset(data, 0, sizeof data);
   data[0].permitted = data[0].effective = 1U << CAP_KILL;
   if (syscall(SYS_capset, &hdr, data) != 0) die("capset");
+  if (prctl(PR_SET_DUMPABLE, 0L) != 0) die("prctl(DUMPABLE)"); /* the caller's uid cannot ptrace the CAP_KILL holder */
 }
 
 int main(int argc, char **argv) {
   struct sigaction sa;
+  sigset_t all;
+  siginfo_t info;
   pid_t self = getpid();
   int status;
 
   if (argc < 2) { fprintf(stderr, "usage: run-as-maker <command> [args...]\n"); return 125; }
   if (geteuid() != 0) { fprintf(stderr, "run-as-maker: not setuid root (or no-new-privileges is set): refusing to run the command unseparated\n"); return 125; }
   if (getuid() == MAKER_UID) { fprintf(stderr, "run-as-maker: already the maker uid\n"); return 125; }
+
+  /* dispositions and the mask survive exec: an ignored SIGCHLD or a blocked TERM from the caller would disarm the helper */
+  sigemptyset(&all);
+  if (signal(SIGCHLD, SIG_DFL) == SIG_ERR || sigprocmask(SIG_SETMASK, &all, NULL) != 0) die("signal reset");
 
   child = fork();
   if (child < 0) die("fork");
@@ -96,13 +107,16 @@ int main(int argc, char **argv) {
   memset(&sa, 0, sizeof sa);
   sa.sa_handler = relay;
   sa.sa_flags = SA_RESTART;
-  sigaction(SIGTERM, &sa, NULL);
-  sigaction(SIGINT, &sa, NULL);
-  sigaction(SIGHUP, &sa, NULL);
+  if (sigaction(SIGTERM, &sa, NULL) != 0 || sigaction(SIGINT, &sa, NULL) != 0 || sigaction(SIGHUP, &sa, NULL) != 0) die("sigaction");
   drop_parent();
 
+  /* wait WITHOUT reaping: the zombie pins the pid, so no signal below can reach a process that reused it */
+  while (waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT) < 0)
+    if (errno != EINTR) { kill(-child, SIGKILL); die("waitid"); }
+  sigfillset(&all);
+  sigprocmask(SIG_SETMASK, &all, NULL); /* no relay after the reap */
+  kill(-child, SIGKILL); /* whatever the command left behind in its group */
   while (waitpid(child, &status, 0) < 0)
     if (errno != EINTR) die("waitpid");
-  kill(-child, SIGKILL); /* whatever the command left behind in its group */
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }

@@ -18,6 +18,8 @@ as() { local u=$1; shift; SECRET=canary setpriv --reuid "$u" --regid "$u" --clea
 
 is "runs as the maker uid/gid, no extra groups" "$(as 1001 $H sh -c 'echo $(id -u):$(id -g):$(id -G)')" "1002:1002:1002"
 is "umask 007" "$(as 1001 $H sh -c umask)" "0007"
+is "the command cannot gain privileges (NoNewPrivs)" "$(as 1001 $H sh -c 'grep NoNewPrivs /proc/self/status' | tr -d '[:space:]')" "NoNewPrivs:1"
+is "works when the caller ignores SIGCHLD" "$(as 1001 sh -c "trap '' CHLD; $H sh -c 'exit 7'; echo \$?")" "7"
 is "the DB is not readable or writable" "$(as 1001 $H sh -c '[ -r /data/djimitflo.sqlite ] || [ -w /data/djimitflo.sqlite ] && echo open || echo closed')" "closed"
 is "the DB directory is not writable" "$(as 1001 $H sh -c '[ -w /data ] && echo open || echo closed')" "closed"
 is "the server's environ is not readable" "$(as 1001 $H sh -c 'head -c 1 /proc/$PPID/environ >/dev/null 2>&1 && echo open || echo closed')" "closed"
