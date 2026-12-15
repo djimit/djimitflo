@@ -58,6 +58,20 @@ export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } =
     return () => unsubs.forEach(u => u());
   }, [subscribe, tab, load]);
 
+  // The All tab receives history already filtered by the server for this operator.
+  // API order is newest first. Only strictly earlier requests can serve as predecessors.
+  const previousById = new Map<string, ApprovalRequest>();
+  if (tab === 'all') {
+    const earlier = new Map<string, ApprovalRequest>();
+    for (const request of [...approvals].reverse()) {
+      if (!request.context?.research || !request.context.lease_role) continue;
+      const key = JSON.stringify([request.context.loop_run_id, request.context.lease_role]);
+      const prior = earlier.get(key);
+      if (prior && Date.parse(prior.created_at) < Date.parse(request.created_at)) previousById.set(request.id, prior);
+      earlier.set(key, request);
+    }
+  }
+
   const isPendingTab = tab === 'pending';
 
   return (
@@ -112,6 +126,8 @@ export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } =
               <ApprovalCard
                 key={approval.id}
                 approval={approval}
+                previous={previousById.get(approval.id)}
+                onShowHistory={tab === 'all' ? undefined : () => setTab('all')}
                 onUpdated={() => {
                   void load(currentTab.current);
                 }}
