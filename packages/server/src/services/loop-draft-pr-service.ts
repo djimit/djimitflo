@@ -399,7 +399,7 @@ export function listDraftPrs(db: Database, limit = 50, now = Date.now(), env: No
   const rows = ordered.slice(0, Math.max(n, waiting.length)).map(({ r, o, s }) => ({
     run_id: r.id, lane: r.loop_name, pr_url: r.url, pr_number: Number(/\/pull\/(\d+)/.exec(r.url)?.[1]) || null,
     age_days: +((now - Date.parse(r.created_at)) / 86_400_000).toFixed(1), outcome: typeof o?.state === 'string' ? o.state : null,
-    survived: typeof o?.survived === 'boolean' ? o.survived : null,
+    survived: s.state === 'SETTLED_SURVIVED' ? true : s.state === 'SETTLED_REGRESSED' ? false : null,
     auto_merge: r.auto_merge ?? null, // earned auto-merge decision ('audit_sample' = stays for the human)
     settlement: s.state, settlement_reason: s.reason, settlement_terminal: s.terminal, settlement_age_days: s.age_days,
     needs_operator: open(o),

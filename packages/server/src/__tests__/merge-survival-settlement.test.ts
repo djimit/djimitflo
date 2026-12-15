@@ -88,6 +88,26 @@ it('routes merger and retention questions to independent dated records', () => {
   }
 });
 
+it('does not convert loose or impossible dates into PR evidence', () => {
+  for (const merged_at of ['1', '2026-02-30T12:00:00Z', '2026-01-01T24:00:00Z', '2026-01-01T04:05:06']) {
+    const record = { state: 'merged', merged_at, settled_at: iso(NOW), survived: true };
+    expect(prClaimEvidence('merger', record, NOW).verdict, merged_at).toBeNull();
+    expect(prClaimEvidence('retention', record, NOW).verdict, merged_at).toBeNull();
+  }
+  expect(prClaimEvidence('merger', { state: 'merged', merged_at: '2024-02-29T13:00:00+01:00' }, NOW).verdict).toBe(true);
+});
+
+it('excludes future and contradictory observations in both the Decisions table and totals', () => {
+  fresh();
+  prRun('future', merged(20 * D, { settled_at: iso(NOW + H), survived: true }));
+  prRun('early', merged(20 * D, { settled_at: iso(NOW - 10 * D), survived: false }));
+  prRun('closed', { state: 'closed_unmerged', settled_at: iso(NOW + H) });
+  const result = listDraftPrs(db, 50, NOW);
+  expect(result.by_settlement?.PIPELINE_ANOMALY).toBe(3);
+  expect(result.closed_unmerged).toBe(0);
+  expect(result.rows.map(row => row.survived)).toEqual([null, null, null]);
+});
+
 describe('14-day boundary on merged_at (fixed NOW)', () => {
   it('13 d 23 h without a check → pending; exactly 14 d → the window is complete (settlement valid, inclusive)', () => {
     expect(st(merged(14 * D - H))).toMatchObject({ state: 'MERGED_SURVIVAL_PENDING', reason: 'within_14d_window' });

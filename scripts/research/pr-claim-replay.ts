@@ -1,11 +1,11 @@
 // Run from the repository root with: npx tsx scripts/research/pr-claim-replay.ts <frozen.json>
 import { readFileSync } from 'node:fs';
-import { prClaimEvidence } from '../../packages/server/src/services/merge-survival';
+import { prClaimEvidence, prEvidenceTime } from '../../packages/server/src/services/merge-survival';
 
 const [path, ...extra] = process.argv.slice(2);
 if (!path || extra.length) throw new Error('Expected one frozen evidence JSON file');
 const packet = JSON.parse(readFileSync(path, 'utf8'));
-const cutoff = Date.parse(packet.as_of);
+const cutoff = prEvidenceTime(packet.as_of);
 if (typeof packet.as_of !== 'string' || !Number.isFinite(cutoff) || !Array.isArray(packet.cases)) {
   throw new Error('Expected as_of and cases');
 }
