@@ -4,6 +4,7 @@ import type { ApprovalRequest } from '@djimitflo/shared';
 import { WebSocketEventType } from '@djimitflo/shared';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { api } from '../lib/api';
+import { parseTs } from '../lib/format';
 import { useWsSubscribe } from '../components/WebSocketProvider';
 
 type StatusFilter = 'pending' | 'approved' | 'denied' | 'all';
@@ -59,16 +60,24 @@ export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } =
   }, [subscribe, tab, load]);
 
   // The All tab receives history already filtered by the server for this operator.
-  // API order is newest first. Only strictly earlier requests can serve as predecessors.
+  // Compare UTC instants: the API can return both SQLite and ISO timestamp strings.
   const previousById = new Map<string, ApprovalRequest>();
   if (tab === 'all') {
-    const earlier = new Map<string, ApprovalRequest>();
-    for (const request of [...approvals].reverse()) {
-      if (!request.context?.research || !request.context.lease_role) continue;
-      const key = JSON.stringify([request.context.loop_run_id, request.context.lease_role]);
-      const prior = earlier.get(key);
-      if (prior && Date.parse(prior.created_at) < Date.parse(request.created_at)) previousById.set(request.id, prior);
-      earlier.set(key, request);
+    const history = approvals.filter(r => r.context?.research && r.context.lease_role)
+      .map(request => ({ request, at: parseTs(request.created_at) }))
+      .filter(entry => Number.isFinite(entry.at))
+      .sort((a, b) => a.at - b.at || a.request.id.localeCompare(b.request.id));
+    const latestByRole = new Map<string, (typeof history)[number]>();
+    for (const entry of history) {
+      const { request, at } = entry;
+      const key = JSON.stringify([request.context!.loop_run_id, request.context!.lease_role]);
+      const latest = latestByRole.get(key);
+      if (latest) {
+        // Requests at the same instant share the same predecessor.
+        const prior = latest.at === at ? previousById.get(latest.request.id) : latest.request;
+        if (prior) previousById.set(request.id, prior);
+      }
+      latestByRole.set(key, entry);
     }
   }
 
