@@ -25,8 +25,23 @@ it('shadow: records one verdict for all pages and keeps them', async () => {
 it('enforce: drops pages jev reads as not helpful', async () => {
   process.env.TYPESAFE_KB_PASSAGE_RELEVANCE_MODE = 'enforce';
   expect(await gate()).toEqual(['a.md']);
+  expect(db.prepare("SELECT json_type(provenance_json, '$.kb_candidates') AS captured FROM judgments WHERE judgment='kb_passage_relevance'").get()).toEqual({ captured: null });
 });
 it('enforce fails open when jev is unavailable', async () => {
   process.env.TYPESAFE_KB_PASSAGE_RELEVANCE_MODE = 'enforce';
   expect(await gate(failing)).toEqual(['a.md', 'b.md']);
+});
+
+it('links the full candidate ranking to the exact judgment when every page is dropped', async () => {
+  process.env.TYPESAFE_KB_PASSAGE_RELEVANCE_MODE = 'enforce';
+  process.env.KB_CANDIDATE_EVIDENCE_MODE = 'shadow';
+  const ranked = pages.map((p, i) => ({ ...p, cosine: 0.91234 - i / 10 }));
+  const reject = { systemOne: async () => ({ model: 'test', answers: {
+    p0: { type: 'noul', noul: 0.01 }, p1: { type: 'noul', noul: 0.02 },
+  } }) } as unknown as TypeSafeClient;
+  expect(await gatePassages(db, { type: 'committee', id: 'same' }, 'private question', ranked, reject)).toEqual(new Set());
+  const row = db.prepare("SELECT provenance_json FROM judgments WHERE judgment='kb_passage_relevance'").get() as { provenance_json: string };
+  const evidence = JSON.parse(row.provenance_json).kb_candidates;
+  expect(evidence.map((c: { cosine: number }) => c.cosine)).toEqual(ranked.map(p => p.cosine));
+  expect(evidence[0]).toEqual({ path: 'a.md', cosine: ranked[0].cosine, body_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
 });
