@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef, type ReactElement } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, Play, XCircle, CheckCircle, Clock, AlertTriangle, FileSearch, Download } from 'lucide-react';
 import { useStore } from '../lib/store';
@@ -12,10 +12,14 @@ import { useDialog } from '../components/ConfirmDialog';
 import { fmt, fmtDate } from '../lib/format';
 
 export function TaskDetailPage() {
-  const dialog = useDialog();
   const { taskId } = useParams<{ taskId: string }>();
+  return taskId ? <ConfirmedTaskDetail key={taskId} taskId={taskId} /> : null;
+}
+
+function ConfirmedTaskDetail({ taskId }: { taskId: string }) {
+  const dialog = useDialog();
   const navigate = useNavigate();
-  const tasks = useStore((state) => state.tasks);
+  const storeTask = useStore((state) => state.tasks.find(item => item.id === taskId));
   const agents = useStore((state) => state.agents);
   const subscribe = useWsSubscribe();
   
@@ -36,7 +40,11 @@ export function TaskDetailPage() {
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const recoveryHold = task?.metadata?.execution_recovery_hold === true;
 
-  useEffect(() => setExecutor(''), [taskId]);
+  const actionReady = useRef(false);
+  useLayoutEffect(() => {
+    actionReady.current = !loading && task?.id === taskId && !loadErrors.task;
+    return () => { actionReady.current = false; };
+  }, [loading, task?.id, taskId, loadErrors.task]);
 
   useEffect(() => {
     api.getRuntimeContracts().then(result => setRuntimes(result.runtimes))
@@ -54,31 +62,29 @@ export function TaskDetailPage() {
   }, []);
 
   useEffect(() => {
-    if (!taskId) return;
-
-    // Try to get from store first
-    const storeTask = tasks.find((t) => t.id === taskId);
-    if (storeTask) {
-      setTask(storeTask);
-    }
-
-    // Load full details from API; each source reports its own failure so a failed read never looks like "not found" or "no events"
+    let current = true;
+    setLoading(true);
+    // A cached task may signal that a refresh is needed. It cannot authorize
+    // controls for a navigation whose task read has not succeeded.
     async function loadTaskDetails() {
       const message = (result: PromiseSettledResult<unknown>) => result.status === 'rejected' ? (result.reason instanceof Error ? result.reason.message : String(result.reason)) : null;
       const [taskResult, eventsResult, approvalsResult] = await Promise.allSettled([
-        api.getTask(taskId!),
-        api.getExecutionEvents(taskId!),
-        api.getApprovals(taskId!),
+        api.getTask(taskId),
+        api.getExecutionEvents(taskId),
+        api.getApprovals(taskId),
       ]);
-      if (taskResult.status === 'fulfilled') setTask(taskResult.value);
-      if (eventsResult.status === 'fulfilled') setExecutionEvents(eventsResult.value.events);
-      if (approvalsResult.status === 'fulfilled') setApprovals(approvalsResult.value.approvals);
-      setLoadErrors({ task: message(taskResult), events: message(eventsResult), approvals: message(approvalsResult) });
+      if (!current) return;
+      const confirmed = taskResult.status === 'fulfilled' && taskResult.value.id === taskId;
+      setTask(confirmed ? taskResult.value : null);
+      setExecutionEvents(eventsResult.status === 'fulfilled' ? eventsResult.value.events.filter(event => event.task_id === taskId) : []);
+      setApprovals(approvalsResult.status === 'fulfilled' ? approvalsResult.value.approvals.filter(approval => approval.task_id === taskId) : []);
+      setLoadErrors({ task: confirmed ? null : message(taskResult) || 'Task identity could not be confirmed', events: message(eventsResult), approvals: message(approvalsResult) });
       setLoading(false);
     }
 
-    loadTaskDetails();
-  }, [taskId, tasks]);
+    void loadTaskDetails();
+    return () => { current = false; };
+  }, [taskId, storeTask]);
 
   useEffect(() => {
     if (!taskId) {
@@ -122,7 +128,7 @@ export function TaskDetailPage() {
   }, [subscribe, taskId]);
 
   const handleExecute = async () => {
-    if (!taskId || recoveryHold) return;
+    if (!actionReady.current || recoveryHold) return;
     
     setExecuting(true);
     setActionError(null);
@@ -142,12 +148,13 @@ export function TaskDetailPage() {
   };
 
   const handleCancel = async () => {
-    if (!taskId || recoveryHold) return;
+    if (!actionReady.current || recoveryHold) return;
     
     if (!(await dialog.confirm('Cancel this task?', 'The running worker is stopped; this cannot be undone.', 'Cancel task'))) {
       return;
     }
     
+    if (!actionReady.current) return;
     setCancelling(true);
     setActionError(null);
     try {
@@ -326,9 +333,10 @@ export function TaskDetailPage() {
                     <button
                       key={format}
                       onClick={() => {
+                        if (!actionReady.current) return;
                         setShowExportMenu(false);
                         setExporting(label);
-                        api.exportTask(taskId!, format).finally(() => setExporting(null));
+                        api.exportTask(taskId, format).finally(() => setExporting(null));
                       }}
                       disabled={!!exporting}
                       className="w-full text-left px-4 py-2 text-sm hover:bg-background-secondary disabled:opacity-50"

@@ -10,7 +10,7 @@ import type { AuthMiddleware } from '../middleware/auth';
 import type { WebSocketService } from '../services/websocket-service';
 import type { TelegramApiService } from '../services/telegram-api-service';
 import { setPushSender, startOperatorDigest } from '../services/operator-push';
-import { ROLE_PERMISSIONS, type UserRole } from '@djimitflo/shared';
+import { mayApproveViaTelegram } from '../services/telegram-identity';
 
 export function parseTelegramAllowedUsers(value = ''): number[] {
   return value.split(',').map((part) => part.trim()).filter(Boolean).map(Number).filter(Number.isFinite);
@@ -31,11 +31,10 @@ export function parseTelegramUserMap(value = ''): Record<string, string> {
  * whose role holds approve:task) — TELEGRAM_USER_MAP only links chat commands. The status used to report ready from the
  * env alone while every button press was refused, so readiness now requires at least one D3 approver identity.
  */
-export function approverIdentityCount(db: Database | undefined): number | null {
+export function approverIdentityCount(db: Database | undefined, allowedUsers: readonly number[]): number | null {
   if (!db) return null;
   try {
-    const rows = db.prepare(`SELECT u.role FROM telegram_identities t JOIN users u ON u.id = t.user_id WHERE u.is_active = 1`).all() as Array<{ role: UserRole }>;
-    return rows.filter((r) => (ROLE_PERMISSIONS[r.role] ?? []).includes('approve:task')).length;
+    return [...new Set(allowedUsers)].filter(id => mayApproveViaTelegram(db, id) !== null).length;
   } catch { return 0; } // table missing on an old schema = no approver
 }
 
@@ -49,12 +48,12 @@ export function telegramConfigStatus(env: NodeJS.ProcessEnv = process.env, confi
     ['TELEGRAM_WEBHOOK_SECRET', env.TELEGRAM_WEBHOOK_SECRET],
     ['TELEGRAM_USER_MAP', env.TELEGRAM_USER_MAP],
   ].filter(([, value]) => !value).map(([key]) => key);
-  const approvers = approverIdentityCount(db);
+  const approvers = approverIdentityCount(db, allowedUsers);
   const envReady = Boolean(env.TELEGRAM_BOT_TOKEN && allowedUsers.length > 0 && env.TELEGRAM_WEBHOOK_URL && env.TELEGRAM_WEBHOOK_SECRET);
   const blocking = [
     ...missing_env.filter((k) => k !== 'TELEGRAM_USER_MAP'),
     ...(approvers === null ? ['approver identity unknown (no database)'] : approvers === 0
-      ? ['no telegram_identities row for an active user with approve:task — add it on /decisions (Telegram identities); TELEGRAM_USER_MAP does not authorise buttons'] : []),
+      ? ['no allowlisted Telegram account has a telegram_identities row for an active user with approve:task — add it on /decisions (Telegram identities); TELEGRAM_USER_MAP does not authorise buttons'] : []),
   ];
 
   return {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Task } from '@djimitflo/shared';
 import type { TaskExecutor } from '../execution/types';
-import { DockerSandboxExecutor, DEFAULT_SANDBOX_CONFIG } from '../execution/executors/docker-sandbox-executor';
+import { DockerSandboxExecutor, DEFAULT_SANDBOX_CONFIG, isPinnedSandboxImage } from '../execution/executors/docker-sandbox-executor';
 
 describe('DockerSandboxExecutor', () => {
   it('refuses execution when Docker CLI is unavailable', async () => {
@@ -234,4 +234,12 @@ describe('DockerSandboxExecutor isolation invariants', () => {
   it('default config runs as non-root user', () => {
     expect(DEFAULT_SANDBOX_CONFIG.user).toBe('1000:1000');
   });
+});
+
+
+it('accepts a pinned image digest and rejects merely digest-like labels', () => {
+  expect(isPinnedSandboxImage(`registry.example:5000/runner@sha256:${'a'.repeat(64)}`)).toBe(true);
+  for (const image of ['runner:latest', 'runner@sha256:abc123', `runner@sha256:${'a'.repeat(64)} extra`]) {
+    expect(isPinnedSandboxImage(image)).toBe(false);
+  }
 });

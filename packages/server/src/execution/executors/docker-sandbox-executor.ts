@@ -29,6 +29,7 @@ export interface DockerSandboxConfig {
   capDrop: string[];
   noNewPrivileges: boolean;
   securityOpt: string[];
+  allowHostWorkspace?: boolean;
 }
 
 export const DEFAULT_SANDBOX_CONFIG: DockerSandboxConfig = {
@@ -44,6 +45,10 @@ export const DEFAULT_SANDBOX_CONFIG: DockerSandboxConfig = {
   noNewPrivileges: true,
   securityOpt: ['no-new-privileges:true'],
 };
+
+export function isPinnedSandboxImage(image: string): boolean {
+  return /^[a-z0-9][a-z0-9._/:\-]*@sha256:[a-f0-9]{64}$/.test(image);
+}
 
 export class DockerSandboxExecutor implements TaskExecutor {
   readonly kind: ExecutorKind;
@@ -68,8 +73,8 @@ export class DockerSandboxExecutor implements TaskExecutor {
     const startedAt = new Date();
     const containerName = `djimitflo-sandbox-${task.id.slice(0, 8)}-${Date.now()}`;
 
-    const workingDir = options?.workingDirectory || process.cwd();
-    const env = options?.environment;
+    const workingDir = this.config.allowHostWorkspace === false ? undefined : options?.workingDirectory || process.cwd();
+    const env = this.config.allowHostWorkspace === false ? undefined : options?.environment;
 
     const { command: innerCommand, args: innerArgs } = this.getInnerCommand(task, options);
 
@@ -109,7 +114,11 @@ export class DockerSandboxExecutor implements TaskExecutor {
     if (!this.inner.buildCommand) {
       throw new Error('DOCKER_SANDBOX_INNER_COMMAND_UNAVAILABLE');
     }
-    return this.inner.buildCommand(task, { ...options, workingDirectory: '/workspace' });
+    return this.inner.buildCommand(task, {
+      ...options,
+      ...(this.config.allowHostWorkspace === false ? { skipPermissions: false, environment: undefined } : {}),
+      workingDirectory: '/workspace',
+    });
   }
 
   private spawnDockerProcess(containerName: string, dockerArgs: string[]): Promise<number> {
@@ -235,11 +244,11 @@ export class DockerSandboxExecutor implements TaskExecutor {
   private async ensureImageIntegrity(): Promise<void> {
     const image = this.config.image;
 
-    if (image.includes('@sha256:')) {
+    if (isPinnedSandboxImage(image)) {
       return;
     }
 
-    if (process.env.DOCKER_SANDBOX_SKIP_DIGEST_CHECK === 'true') {
+    if (this.config.allowHostWorkspace !== false && process.env.DOCKER_SANDBOX_SKIP_DIGEST_CHECK === 'true') {
       console.warn(`⚠️  Sandbox image "${image}" not pinned to digest. Set DOCKER_SANDBOX_IMAGE with @sha256: for production.`);
       return;
     }

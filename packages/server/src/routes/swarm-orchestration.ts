@@ -66,10 +66,10 @@ export function createSwarmOrchestrationRoutes(db: Database, auth?: AuthMiddlewa
   router.post('/sessions/:id/execute', requirePermission('write:swarm_action'), (req, res) => {
     try {
       swarm.executeSession(param(req, 'id'));
-      res.json({ started: true, sessionId: req.params.id });
+
     } catch (error) {
       if (error instanceof Error && error.message === 'SWARM_RUNTIME_EXECUTOR_NOT_CONFIGURED') {
-        res.status(503).json({ error: { code: error.message, message: 'No real swarm runtime executor is configured' } });
+        res.status(503).json({ execution: { available: false, reason: error.message }, error: { code: error.message, message: 'No real swarm runtime executor is configured' } });
         return;
       }
       throw error;

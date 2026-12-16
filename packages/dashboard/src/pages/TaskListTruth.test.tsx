@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TasksPage } from './TasksPage';
 import { TaskDetailPage } from './TaskDetailPage';
@@ -59,4 +59,28 @@ it('task detail shows the executor failure reason, tokens and the full copyable 
   expect(banner.textContent).toContain('Tokens: 30,579');
   expect(screen.getByTestId('task-id').textContent).toBe(id);
   expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+});
+
+
+it('hides the old task and all actions when the next task read fails', async () => {
+  vi.spyOn(api, 'getTask').mockImplementation(async id => {
+    if (id === 'b') throw new Error('task B unavailable');
+    return { ...row(id, 'pending'), metadata: { executor: 'codex' } } as never;
+  });
+  vi.spyOn(api, 'getExecutionEvents').mockResolvedValue({ events: [] } as never);
+  vi.spyOn(api, 'getApprovals').mockResolvedValue({ approvals: [] });
+  vi.spyOn(api, 'getRuntimeContracts').mockResolvedValue({ runtimes: { codex: { available: true } } } as never);
+  const execute = vi.spyOn(api, 'executeTask');
+  render(<MemoryRouter initialEntries={['/tasks/a']}>
+    <Link to="/tasks/b">Open B</Link>
+    <Routes><Route path="/tasks/:taskId" element={<TaskDetailPage />} /></Routes>
+  </MemoryRouter>);
+  expect(await screen.findByText('Task a')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Execute' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: 'Open B' }));
+  expect(screen.queryByText('Task a')).toBeNull();
+  expect((await screen.findByRole('alert')).textContent).toContain('task B unavailable');
+  expect(screen.queryByRole('button', { name: 'Execute' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
+  expect(execute).not.toHaveBeenCalled();
 });

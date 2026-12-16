@@ -118,7 +118,7 @@ export class CodexExecutor implements TaskExecutor {
     let resolveClosed!: () => void;
     const closed = new Promise<void>(resolve => { resolveClosed = resolve; });
 
-    const skipPerms = !isSubscriptionRun(options, 'codex') && (options?.skipPermissions ?? this.skipPermissions);
+    const skipPerms = options?.codexSandbox !== 'read-only' && !isSubscriptionRun(options, 'codex') && (options?.skipPermissions ?? this.skipPermissions);
 
     const spawnProcess = () => {
       if (session.status === 'cancelled') { resolveClosed(); emitter.emit('exit', null); return; }
@@ -210,7 +210,7 @@ export class CodexExecutor implements TaskExecutor {
     const subscription = isSubscriptionRun(options, 'codex');
     const sandbox = options?.codexSandbox ?? (subscription ? 'workspace-write' : undefined);
     if (sandbox) args.push('--sandbox', sandbox);
-    if (subscription) {
+    if (subscription || sandbox === 'read-only') {
       args.push('-c', 'approval_policy="never"');
     } else if (options?.skipPermissions ?? this.skipPermissions) {
       args.push('--dangerously-bypass-approvals-and-sandbox');
