@@ -19,6 +19,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   CHECKER_FAMILY_TARGET_PER_ARM: '93 (EXP-1 registration; integer ≥ 2, else 93)',
   CHECKER_FAMILY_VERSION: '`v1` (`v2`)',
   COMMITTEE_SWARM_ENABLED: 'off',
+  COMMONS_APPROVAL_CONTEXT_MODE: 'off (`shadow`)',
   COMMONS_EVIDENCE_ROOM_MODE: 'off (`on`)',
   COMMONS_FALSIFIER_MODE: 'off (`shadow`)',
   COMMONS_GROUNDING_APPLY: 'off',

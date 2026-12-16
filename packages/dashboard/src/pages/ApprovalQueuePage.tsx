@@ -4,6 +4,7 @@ import type { ApprovalRequest } from '@djimitflo/shared';
 import { WebSocketEventType } from '@djimitflo/shared';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { api } from '../lib/api';
+import { parseTs } from '../lib/format';
 import { useWsSubscribe } from '../components/WebSocketProvider';
 
 type StatusFilter = 'pending' | 'approved' | 'denied' | 'all';
@@ -14,6 +15,15 @@ const TABS: { value: StatusFilter; label: string }[] = [
   { value: 'denied', label: 'Denied' },
   { value: 'all', label: 'All' },
 ];
+
+// Sorting decision history requires a real calendar date. Date.parse accepts bare
+// numbers as years or months and normalizes some impossible days into the next month.
+function approvalInstant(value: string): number {
+  const match = /^(\d{4}-\d{2}-\d{2})[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/.exec(value);
+  if (!match) return NaN;
+  const day = new Date(match[1] + 'T00:00:00Z');
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(match[1] + 'T') ? parseTs(value) : NaN;
+}
 
 /** `embedded`: rendered as the first section of the Decisions inbox (W2: one inbox instead of two). */
 export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } = {}) {
@@ -57,6 +67,28 @@ export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } =
     ];
     return () => unsubs.forEach(u => u());
   }, [subscribe, tab, load]);
+
+  // The All tab receives history already filtered by the server for this operator.
+  // Compare UTC instants: the API can return both SQLite and ISO timestamp strings.
+  const previousById = new Map<string, ApprovalRequest>();
+  if (tab === 'all') {
+    const history = approvals.filter(r => r.context?.research && r.context.lease_role)
+      .map(request => ({ request, at: approvalInstant(request.created_at) }))
+      .filter(entry => Number.isFinite(entry.at))
+      .sort((a, b) => a.at - b.at || a.request.id.localeCompare(b.request.id));
+    const latestByRole = new Map<string, (typeof history)[number]>();
+    for (const entry of history) {
+      const { request, at } = entry;
+      const key = JSON.stringify([request.context!.loop_run_id, request.context!.lease_role]);
+      const latest = latestByRole.get(key);
+      if (latest) {
+        // Requests at the same instant share the same predecessor.
+        const prior = latest.at === at ? previousById.get(latest.request.id) : latest.request;
+        if (prior) previousById.set(request.id, prior);
+      }
+      latestByRole.set(key, entry);
+    }
+  }
 
   const isPendingTab = tab === 'pending';
 
@@ -112,6 +144,8 @@ export function ApprovalQueuePage({ embedded = false }: { embedded?: boolean } =
               <ApprovalCard
                 key={approval.id}
                 approval={approval}
+                previous={previousById.get(approval.id)}
+                onShowHistory={tab === 'all' ? undefined : () => setTab('all')}
                 onUpdated={() => {
                   void load(currentTab.current);
                 }}

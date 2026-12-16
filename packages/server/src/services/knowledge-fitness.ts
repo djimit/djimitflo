@@ -1,5 +1,6 @@
 import type { Database } from 'better-sqlite3';
 import { realRunSql } from './synthetic-runs';
+import { parseOutcome, prClaimEvidence } from './merge-survival';
 import { wilson } from './evolution-estimators';
 
 /**
@@ -76,8 +77,8 @@ export function knowledgeFitness(db: Database, now = Date.now(), topN = 20): Kno
   const since = new Date(now - WINDOW_DAYS * 86_400_000).toISOString();
 
   // ---- runs in the window and their maker-attributable outcome ----
-  const runs = new Map(all<{ id: string; pid: string | null; created_at: string; survived: number | null }>(`SELECT r.id, g.improvement_id AS pid, r.created_at,
-      json_extract(r.metadata, '$.pr_outcome.survived') AS survived FROM loop_runs r LEFT JOIN goals g ON g.id = r.goal_id WHERE r.created_at >= ? AND ${realRunSql('r')}`, since).map((r) => [r.id, r]));
+  const runs = new Map(all<{ id: string; pid: string | null; created_at: string; pr_outcome: string | null }>(`SELECT r.id, g.improvement_id AS pid, r.created_at,
+      CASE WHEN json_type(r.metadata, '$.pr_outcome') = 'object' THEN json_extract(r.metadata, '$.pr_outcome') END AS pr_outcome FROM loop_runs r LEFT JOIN goals g ON g.id = r.goal_id WHERE r.created_at >= ? AND ${realRunSql('r')}`, since).map((r) => [r.id, { ...r, survived: prClaimEvidence('retention', parseOutcome(r.pr_outcome), now).verdict }]));
   const runsByProposal = new Map<string, string[]>();
   for (const r of runs.values()) if (r.pid) runsByProposal.set(r.pid, [...(runsByProposal.get(r.pid) ?? []), r.id]);
   // newest attribution wins: the run's own, or an operator annotation on its proposal made after the run started (outcome-attribution.ts)
@@ -149,7 +150,7 @@ export function knowledgeFitness(db: Database, now = Date.now(), topN = 20): Kno
       const o = outcome(runId); if (!o) continue;
       const weight = 0.5 ** (Math.max(0, now - Date.parse(r.created_at)) / 86_400_000 / FITNESS_HALF_LIFE_DAYS);
       w += weight;
-      if (o === 'verified') { nV++; wV += weight; if (r.survived === 0 || r.survived === 1) { settled++; survived += r.survived; } } else nR++;
+      if (o === 'verified') { nV++; wV += weight; if (r.survived !== null) { settled++; survived += Number(r.survived); } } else nR++;
     }
     const n = nV + nR;
     return { kind, id, title: null, n_used: runIds.size, n_verified: nV, n_regressed: nR, n_survived_14d: settled ? survived : null,
