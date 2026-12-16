@@ -138,6 +138,7 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'COMMONS_FALSIFIER_MODE', acting: false },
   { name: 'COMMONS_APPROVAL_CONTEXT_MODE', acting: false },
   { name: 'COMMONS_INVESTIGATION_MODE', acting: false },
+  { name: 'COMMONS_TARGET_TO_MAKER', acting: true },
   { name: 'ASG_MODE', acting: true },
   { name: 'SETTLEMENT_EXECUTION_MODE', acting: true },
   { name: 'JEV_CHALLENGER_MODEL', acting: false },
