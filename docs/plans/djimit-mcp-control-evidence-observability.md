@@ -143,10 +143,14 @@ recorded 28 verified repairs without its procedure and 24 with it on 60 pairs.
   Counterbalance order and isolate arm context. Count a success only if the
   submission stays in scope, passes the reference and required checks, and
   catches a hidden mutant. Keep unavailable checks unknown.
-- [ ] Preregister the sample size, stop rule and paired decision threshold
-  before the first claim. Record wins, regressions, invalid pairs, time, tokens
-  and measured cost per verified success. Submit a candidate for independent
-  review only if it meets the registered threshold and resource limits.
+- [x] Record the [paired regression-test protocol](../research/procedure-loop/REGRESSION_SKILL_PROTOCOL.md)
+  before collection. It fixes 50 distinct targets, the treatment digest, budgets,
+  stop rule and paired decision threshold. A read-only count on 6 December found
+  an upper bound of 41 targets. Wait for eligible new gaps before freezing the
+  manifest or making a claim.
+- [ ] After collection, publish the four paired outcome counts, regressions, time,
+  tokens and cost per verified success. Nominate a candidate only if the
+  registered criteria are met.
 
 ## Operator review of proof, context and task outcomes (6 December 2026)
 
