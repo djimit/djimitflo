@@ -72,7 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       redis:  # STATE-NEW-02: the bus dedupe Lua script runs against a real Redis (same major as infra/event-bus compose)
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
     env:
@@ -110,7 +110,10 @@ jobs:
           exit-code: '1'
 
       - name: Build container image
-        run: docker build --tag djimitflo-ci:${{ github.event.pull_request.head.sha || github.sha }} .
+        run: >-
+          docker build
+          --build-arg NODE_IMAGE=mirror.gcr.io/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+          --tag djimitflo-ci:${{ github.event.pull_request.head.sha || github.sha }} .
 
       - name: Scan container image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
