@@ -54,7 +54,7 @@ export class ExportService {
     if (!task) {
       throw new ExportError('Task not found', 'TASK_NOT_FOUND', 404);
     }
-    if (!AuthorizationService.canReadTask(user, task)) {
+    if (!AuthorizationService.canReadTaskEvidence(this.db, user, taskId)) {
       this.auditService.record({
         event_type: AuditEventType.EXPORT_DENIED,
         user_id: user.sub,
@@ -163,7 +163,7 @@ export class ExportService {
     if (!task) {
       throw new ExportError('Task not found', 'TASK_NOT_FOUND', 404);
     }
-    if (!AuthorizationService.canReadEvidenceForTask(user, task)) {
+    if (!AuthorizationService.canReadTaskEvidence(this.db, user, taskId)) {
       this.auditService.record({
         event_type: AuditEventType.EXPORT_DENIED,
         user_id: user.sub,

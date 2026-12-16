@@ -1,7 +1,7 @@
 /**
  * O2c (re-20261029 C-reliability candidate 6): agents read a July snapshot through this MCP server as if it were prod.
  * Every response of a db.ts-backed tool now carries a data label: data_as_of (newest loop_runs.created_at, else the DB
- * file's mtime) and is_production (true only for the prod path /data/djimitflo.sqlite).
+ * file's mtime) and is_production (requires a matching live deployment identity).
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, utimesSync } from 'fs';
@@ -26,7 +26,7 @@ describe('dataLabel', () => {
     const db = new Database(':memory:');
     db.exec("CREATE TABLE loop_runs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL); INSERT INTO loop_runs VALUES ('a', '2026-07-01T10:00:00Z'), ('b', '2026-07-14T09:00:00Z')");
     expect(dataLabel(handleOf(db, '/Users/x/.data/djimitflo.sqlite'))).toEqual({ data_as_of: '2026-07-14T09:00:00Z', is_production: false, db_path: '/Users/x/.data/djimitflo.sqlite' });
-    expect(dataLabel(handleOf(db, PROD_DB_PATH)).is_production).toBe(true);
+    expect(dataLabel(handleOf(db, PROD_DB_PATH)).is_production).toBe(false);
     expect(PROD_DB_PATH).toBe('/data/djimitflo.sqlite');
     db.close();
   });
@@ -49,7 +49,7 @@ describe('every db-backed tool response carries the label', () => {
     const db = new Database(':memory:');
     db.exec(`CREATE TABLE loop_runs (id TEXT PRIMARY KEY, loop_name TEXT, mode TEXT, status TEXT, gates_json TEXT, next_actions_json TEXT, created_at TEXT NOT NULL, updated_at TEXT, completed_at TEXT);
       CREATE TABLE worker_leases (id TEXT, loop_run_id TEXT, role TEXT, status TEXT, runtime TEXT, created_at TEXT);
-      CREATE TABLE loop_events (loop_run_id TEXT, event_type TEXT, severity TEXT, message TEXT, created_at TEXT);
+      CREATE TABLE loop_events (loop_run_id TEXT, event_type TEXT, level TEXT, message TEXT, created_at TEXT);
       INSERT INTO loop_runs VALUES ('r1', 'doc-drift-and-small-fix-loop', 'closed', 'completed', '[]', '[]', '2026-07-14T09:00:00Z', '2026-07-14T09:00:00Z', NULL);`);
     const server = new McpServer({ name: 'test', version: '0.0.0' });
     registerTools(server, handleOf(db, '/tmp/snapshot.sqlite'));

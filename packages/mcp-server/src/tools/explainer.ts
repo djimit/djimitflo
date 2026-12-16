@@ -1,3 +1,4 @@
+import { requireLiveMode, type DbHandle } from '../db.js';
 /**
  * Explainer MCP tools.
  */
@@ -184,7 +185,8 @@ function chunkBundle(db: DbLike, bundleId: string): KnowledgeChunkPayload[] {
   return chunks;
 }
 
-export function registerExplainerTools(server: McpServer, db: DbLike): void {
+export function registerExplainerTools(server: McpServer, handle: DbHandle): void {
+  const { db } = handle;
   server.registerTool(
     "explainer_create_task",
     {
@@ -200,6 +202,7 @@ export function registerExplainerTools(server: McpServer, db: DbLike): void {
     async (args: any) => {
       try {
         requireMcpPermission(EXPLAINER_WRITE_PERMISSION);
+        requireLiveMode(handle);
         const task = createTask(db, args || {});
         return { content: [{ type: "text" as const, text: JSON.stringify(task, null, 2) }] };
       } catch (error) {
@@ -245,6 +248,7 @@ export function registerExplainerTools(server: McpServer, db: DbLike): void {
     async (args: any) => {
       try {
         requireMcpPermission(EXPLAINER_WRITE_PERMISSION);
+        requireLiveMode(handle);
         const result = await runPipeline(db, args?.id as string);
         return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
       } catch (error) {

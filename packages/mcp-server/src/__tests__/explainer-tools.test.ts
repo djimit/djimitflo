@@ -19,7 +19,9 @@ describe("Explainer MCP tools", () => {
     db.pragma("foreign_keys = ON");
     db.exec(fullSchema);
     server = new McpServer({ name: "test", version: "0.0.1" });
-    registerExplainerTools(server, db as any);
+    db.exec(`CREATE TABLE IF NOT EXISTS system_state(key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO system_state(key,value) VALUES ('database_instance_id', 'explainer-fixture');`);
+    registerExplainerTools(server, { db, mode: 'live', expectedInstanceId: 'explainer-fixture', close: () => db.close() });
   });
 
   afterEach(() => {

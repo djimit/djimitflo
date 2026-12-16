@@ -6,6 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { databaseProvenance, requireLiveMode, type DbHandle } from '../db.js';
 import { requireMcpPermission } from '../auth-context.js';
+import { api } from './platform.js';
 
 type OpenApiToolRow = {
   id: string;
@@ -413,12 +414,16 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
       },
     },
     async ({ apply = false, serverId, timeoutMs = 2_500 }) => {
+      if (apply) {
+        requireLiveMode(dbHandle);
+        requireMcpPermission('manage:config');
+      }
       const targets = openApiServers(dbHandle, serverId);
       const discovered: OpenApiDiscovery[] = [];
 
       for (const target of targets) {
         const url = openApiUrl(target);
-        let spec: { paths?: Record<string, Record<string, { operationId?: string; summary?: string; parameters?: unknown[]; requestBody?: unknown }>> };
+        let spec: { openapi?: string; paths?: Record<string, Record<string, { operationId?: string; summary?: string; parameters?: unknown[]; requestBody?: unknown }>> };
         try {
           const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
           if (!response.ok) {
@@ -426,6 +431,15 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
             continue;
           }
           spec = await response.json() as typeof spec;
+          if (!spec || typeof spec.openapi !== 'string' || !/^3\./.test(spec.openapi) || !spec.paths ||
+              typeof spec.paths !== 'object' || Array.isArray(spec.paths) ||
+              !Object.entries(spec.paths).every(([pathname, methods]) =>
+                pathname.startsWith('/') && methods && typeof methods === 'object' && !Array.isArray(methods) &&
+                !('$ref' in methods) && Object.entries(methods).every(([method, operation]) =>
+                  !/^(get|post|put|patch|delete|head|options)$/i.test(method) ||
+                  Boolean(operation && typeof operation === 'object' && !Array.isArray(operation)),
+                ),
+              )) throw new Error('Unrecognised or incomplete OpenAPI paths');
         } catch (error) {
           discovered.push({ server_id: target.id, server_name: target.name, openapi_url: url, operations: [], error: error instanceof Error ? error.message : 'OpenAPI fetch failed' });
           continue;
@@ -449,7 +463,11 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
             });
           }
         }
-        discovered.push({ server_id: target.id, server_name: target.name, openapi_url: url, operations });
+        if (new Set(operations.map(row => row.id)).size !== operations.length) {
+          discovered.push({ server_id: target.id, server_name: target.name, openapi_url: url, operations: [], error: 'Ambiguous operation identifiers' });
+        } else {
+          discovered.push({ server_id: target.id, server_name: target.name, openapi_url: url, operations });
+        }
       }
 
       const operations = discovered.flatMap((entry) => entry.operations);
@@ -469,13 +487,13 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
             error: entry.error,
           })),
           would_sync_tools: operations.length,
-          would_delete_stale_tools: staleTools.length,
+          stale_tools: staleTools.length,
           next: 'rerun with apply=true to write OpenAPI operations into mcp_tools and mcp_tool_permissions',
         });
       }
-      requireLiveMode(dbHandle);
-      // Writes the catalog the /mcp-permissions page shows; the HTTP twins (POST /mcp/servers, PATCH /mcp/permissions) need manage:config.
-      requireMcpPermission('manage:config');
+      if (discovered.some(entry => entry.error)) {
+        return { ...text({ apply: false, error: 'Sidecar inventory was not updated', servers: discovered.map(entry => ({ server_id: entry.server_id, error: entry.error })) }), isError: true };
+      }
 
       const write = dbHandle.db.transaction(() => {
         const upsertTool = dbHandle.db.prepare(`
@@ -496,13 +514,7 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
             id, tool_id, decision, risk_level, reason, last_seen_at, metadata, created_at, updated_at
           )
           VALUES (?, ?, ?, ?, ?, datetime('now'), ?, datetime('now'), datetime('now'))
-          ON CONFLICT(id) DO UPDATE SET
-            decision = excluded.decision,
-            risk_level = excluded.risk_level,
-            reason = excluded.reason,
-            last_seen_at = excluded.last_seen_at,
-            metadata = excluded.metadata,
-            updated_at = datetime('now')
+          ON CONFLICT(id) DO UPDATE SET last_seen_at = excluded.last_seen_at
         `);
 
         for (const row of operations) {
@@ -517,12 +529,10 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
           );
         }
 
-        const deletePermission = dbHandle.db.prepare('DELETE FROM mcp_tool_permissions WHERE tool_id = ?');
-        const deleteTool = dbHandle.db.prepare('DELETE FROM mcp_tools WHERE id = ?');
-        for (const id of staleTools) {
-          deletePermission.run(id);
-          deleteTool.run(id);
-        }
+        // Retiring a discovered operation must not erase the operator's policy.
+        const markStale = dbHandle.db.prepare(`UPDATE mcp_tools SET metadata = json_set(metadata, '$.inventory_state', 'not_listed')
+          WHERE id = ?`);
+        for (const id of staleTools) markStale.run(id);
       });
 
       write();
@@ -530,7 +540,8 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
       return text({
         apply: true,
         synced_tools: operations.length,
-        deleted_stale_tools: staleTools.length,
+        deleted_stale_tools: 0,
+        stale_tools: staleTools.length,
         servers: discovered.map((entry) => ({
           server_id: entry.server_id,
           server_name: entry.server_name,
@@ -725,29 +736,26 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
   server.registerTool(
     'djimitflo_get_evidence_chain',
     {
-      description: 'Return task, execution evidence, events, approvals, and graph edges for one task',
+      description: 'Read an authorized task evidence chain from the current Djimitflo API',
       inputSchema: {
-        taskId: z.string().describe('Task ID to inspect'),
+        taskId: z.string().min(1).max(128).describe('Task ID to inspect'),
       },
     },
     async ({ taskId }) => {
-      const task = one(dbHandle, 'SELECT * FROM tasks WHERE id = ?', taskId);
-      if (!task) {
-        return { content: [{ type: 'text' as const, text: `Task not found: ${taskId}` }], isError: true };
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(taskId)) {
+        return { content: [{ type: 'text' as const, text: 'Task evidence unavailable' }], isError: true };
       }
-      return text({
-        task,
-        evidence: rows(dbHandle, 'SELECT * FROM execution_evidence WHERE task_id = ? ORDER BY created_at DESC', taskId),
-        events: rows(dbHandle, 'SELECT * FROM execution_events WHERE task_id = ? ORDER BY created_at DESC LIMIT 50', taskId),
-        approvals: rows(dbHandle, 'SELECT * FROM approvals WHERE task_id = ? ORDER BY created_at DESC', taskId),
-        graph_edges: rows(dbHandle, `
-          SELECT * FROM swarm_evidence_edges
-          WHERE from_ref LIKE ? OR to_ref LIKE ?
-          ORDER BY created_at DESC
-          LIMIT 50
-        `, `%${taskId}%`, `%${taskId}%`),
-      });
-    }
+      try {
+        const response = await api(`/evidence/chain/${encodeURIComponent(taskId)}`, {
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        });
+        return text(await response.json());
+      } catch {
+        // Do not leak existence, response bodies, or local snapshot data.
+        return { content: [{ type: 'text' as const, text: 'Task evidence unavailable' }], isError: true };
+      }
+    },
   );
 
   server.registerTool(

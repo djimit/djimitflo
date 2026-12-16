@@ -104,8 +104,8 @@ export function registerOrchestrationTools(server: McpServer, dbHandle: DbHandle
 
       const handoffId = randomUUID();
       db.prepare(`
-        INSERT INTO fleet_handoffs (id, from_node, to_node, agent_id, lease_id, context_json, status, priority, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', 'medium', datetime('now'))
+        INSERT INTO fleet_handoffs (id, from_node, to_node, agent_id, lease_id, context_json, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', datetime('now'))
       `).run(handoffId, from_node_id, to_node_id, agent_id, lease_id, JSON.stringify({ summary, artifacts, principal_id: principal.sub, principal_role: principal.role }));
 
       return {
