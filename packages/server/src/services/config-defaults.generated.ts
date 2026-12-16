@@ -94,6 +94,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   HOST_TOKEN_WATCH_MODE: 'off (`shadow`: prod 27-10, the workstation\'s 30-day gym-worker token expired at 00:24Z and 7 h of 401s went unnoticed. …',
   INFERENCE_BUDGET_THROTTLE: '`shadow` (`off`, `on`)',
   JEV_CHALLENGER_MODEL: 'unset = off (e.g. `jev-1.14.0` = shadow)',
+  KB_CANDIDATE_EVIDENCE_MODE: 'off (`shadow`)',
   KB_CONTEXT_ENABLED: 'off',
   KNOWLEDGE_GAP_MODE: 'off (`shadow`)',
   LANE_POLICY_MODE: 'off (`shadow`)',
