@@ -261,6 +261,15 @@ describe('auto-retire (never promotes)', () => {
     expect(detectStallsWithHealth(db, Date.now(), process.env).stalls.map((s) => s.subsystem)).toContain(`genome_apply:${id}`);
     expect(genomeApplyRetireCheck(db)).toEqual([]); // once
   });
+  it('waits for the fifth holdout outcome before retiring an underperforming genome', () => {
+    const id = promoted();
+    seed(id, [0, 20], [4, 4]);
+    expect(genomeApplyRetireCheck(db)).toEqual([]);
+    expect(status(id)).toBe('active');
+    outcome('holdout', id, true);
+    expect(genomeApplyRetireCheck(db)).toEqual([expect.objectContaining({ genome_id: id, retired: true })]);
+  });
+
   it('19 delivered outcomes is not enough; a gap inside the Wilson CI keeps it; a small holdout is insufficient', () => {
     const a = promoted('g-a'); seed(a, [5, 19], [9, 10]);
     expect(genomeApplyRetireCheck(db)).toEqual([]); expect(status(a)).toBe('active');

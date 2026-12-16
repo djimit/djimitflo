@@ -27,6 +27,7 @@ it('RX-9: Cohen kappa on a hand-built table', () => {
   // 2x2: 20 agree-yes, 15 agree-no, 5 + 10 disagree → po = .7, pe = (25*30 + 25*20)/50² = .5 → kappa = .4
   expect(cohenKappa([[20, 5], [10, 15]])).toBeCloseTo(0.4, 6);
   expect(cohenKappa([[0, 0], [0, 0]])).toBeNull();
+  expect(cohenKappa([[7, 0], [0, 0]])).toBeNull(); // every observation is in one category; chance agreement is 1
 });
 
 it('RX-9: one row per maker (checker + security checker collapse), insufficient_evidence and pre-#334 rows excluded', () => {
