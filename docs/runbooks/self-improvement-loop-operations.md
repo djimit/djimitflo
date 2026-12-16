@@ -410,6 +410,15 @@ Set the proposal to `scheduled` **and** unlink its failed/cancelled goal (`impro
 crash-looped the server (UNIQUE `goals.improvement_id`, 2026-09-25). A container that restarts in a loop cannot be
 reached with `docker exec`; fix data with a one-off `docker run --rm -v /srv/djimitflo/data:/data --entrypoint node <image>`.
 
+## Re-panel a proposal whose panel never answered
+
+`POST /api/self-improve/proposals/:id/repanel` with `{ "reason": "..." }` (`write:governance`). For a proposal parked on
+`needs_more_evidence`, or archived by queue hygiene as parked, whose panel holds no valid review (the "technical review
+failure" class on the Agent Commons page). It clears the failed seats and puts the proposal back on `proposed`; the normal
+panel then decides. Nothing is scheduled and no gate is skipped, unlike a requeue. It counts as the one retry: a second
+all-failure panel ends as `infra_failed`, and a second re-panel is refused (409). Also 409 when the panel has a real
+verdict, the status is another one, or an active proposal already holds the same fingerprint.
+
 ## Read-only probes
 
 There is no `sqlite3` binary on the host. Run a small read-only script inside the container:
