@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 678
-- In the registry: 190
-- In the runbook: 240
+- Read by the server: 679
+- In the registry: 191
+- In the runbook: 241
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -82,6 +82,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMMITTEE_SWARM_ENABLED` | yes | yes | `services/committee-swarm.ts` |
 | `COMMONS_AGENDA_FROM_FAILURES` | no | no | `services/agent-communication-service.ts`, `services/value-allocator.ts` |
 | `COMMONS_AGENDA_GROUNDING` | no | yes | `services/commons-grounding.ts`, `services/value-allocator.ts` |
+| `COMMONS_APPROVAL_CONTEXT_MODE` | yes | yes | `services/approval-context.ts` |
 | `COMMONS_EVIDENCE_PACK_ENABLED` | no | yes | `services/commons-evidence-pack.ts`, `services/value-allocator.ts` |
 | `COMMONS_EVIDENCE_ROOM_MODE` | yes | yes | `services/commons-evidence-room.ts` |
 | `COMMONS_FALSIFIER_AGENTS` | no | no | `services/commons-falsifier.ts` |

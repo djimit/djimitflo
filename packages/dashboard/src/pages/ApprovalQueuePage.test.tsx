@@ -101,3 +101,27 @@ it('updates decision state when new props arrive from a websocket refresh', () =
   expect(screen.queryByRole('button', { name: 'Deny', exact: true })).toBeNull();
   expect(screen.getByText('Evidence missing')).toBeTruthy();
 });
+
+it('links tied requests to a strictly earlier visible request for the same run and role', async () => {
+  const research = { review_status: 'completed', replies: 3, review_scope: 'proposal' as const,
+    accepted_checks: 1, adverse_checks: 1, goal_token_limit: null, checker_runtime: null };
+  const ctx = { kind: 'loop_worker' as const, goal_objective: 'Test retention', proposal_title: 'Study',
+    loop_run_id: 'r', lease_role: 'maker', runtime: 'local', working_directory: null, prompt_preview: null, research };
+  const old = { ...fixture, context: ctx, task_id: 'previous', metadata: { executionInputHash: 'first' }, created_at: '2026-03-01T10:00:00Z' };
+  const current = { ...old, id: 'later', task_id: 'new', metadata: { executionInputHash: 'second' }, created_at: '2026-03-02T10:00:00Z' };
+  const unrelated = { ...old, id: 'elsewhere', task_id: 'unrelated', context: { ...ctx, loop_run_id: 'other' }, created_at: '2026-03-02T09:00:00Z' };
+  const tied = { ...current, id: 'sibling', task_id: 'sibling', created_at: '2026-03-02 10:00:00' };
+  const invalid = { ...current, id: 'invalid', task_id: 'invalid', created_at: '1' };
+  const impossible = { ...invalid, id: 'impossible', created_at: '2026-02-30T09:00:00Z' };
+  const otherRole = { ...old, id: 'checker', task_id: 'checker', context: { ...ctx, lease_role: 'checker' }, created_at: '2026-03-02T09:30:00Z' };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => ok({ approvals: url.endsWith('status=pending') ? [current] : [invalid, impossible, current, otherRole, unrelated, tied, old] })));
+  render(<ApprovalQueuePage />);
+  fireEvent.click(await screen.findByText('View all visible requests'));
+  const links = await screen.findAllByText('Earlier request with the same role on this run');
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    expect(link.nextElementSibling?.textContent).toContain('execution input changed');
+    expect(link.nextElementSibling?.querySelector('a')?.getAttribute('href')).toBe('/tasks/previous');
+  }
+  expect(screen.getAllByText('Unknown').length).toBeGreaterThan(0);
+});

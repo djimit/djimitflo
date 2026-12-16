@@ -8,10 +8,12 @@ import { useDialog } from './ConfirmDialog';
 
 interface ApprovalCardProps {
   approval: ApprovalRequest;
+  previous?: ApprovalRequest;
+  onShowHistory?: () => void;
   onUpdated?: (approval: ApprovalRequest) => void;
 }
 
-export function ApprovalCard({ approval: incomingApproval, onUpdated }: ApprovalCardProps) {
+export function ApprovalCard({ approval: incomingApproval, previous, onShowHistory, onUpdated }: ApprovalCardProps) {
   const [approval, setApproval] = useState(incomingApproval);
   const status = approval.status;
   const [processing, setProcessing] = useState(false);
@@ -114,6 +116,29 @@ export function ApprovalCard({ approval: incomingApproval, onUpdated }: Approval
         </dl>
       )}
 
+      {approval.context?.research && (
+        <details className="mb-3 text-xs">
+          <summary className="cursor-pointer">Current research evidence for the related run</summary>
+          {status !== 'pending' && <p className="mt-2">These records can include evidence added after the decision.</p>}
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            <dt>Current Commons review ({approval.context.research.review_scope})</dt>
+            <dd>{approval.context.research.review_status} · {approval.context.research.replies} recorded replies</dd>
+            <dt>Completed checker verdicts on this run</dt>
+            <dd>{approval.context.research.accepted_checks} accepted · {approval.context.research.adverse_checks} requested changes, rejected or insufficient</dd>
+            {previous && (<>
+              <dt>Earlier request with the same role on this run</dt>
+              <dd><a className="underline" href={'/tasks/' + encodeURIComponent(previous.task_id)}>{previous.status}</a>
+                {' · execution input '}{compareInput(previous, approval)}</dd>
+            </>)}
+            {onShowHistory && (<><dt>Request history</dt><dd><button type="button" className="underline" onClick={onShowHistory}>View all visible requests</button></dd></>)}
+            <dt>Goal token limit</dt><dd>{approval.context.research.goal_token_limit ?? 'Unknown'}</dd>
+            <dt>Estimated cost of this action</dt><dd>Unknown</dd>
+            <dt>Assigned checker runtime</dt><dd>{approval.context.research.checker_runtime ?? 'Unknown'}</dd>
+            <dt>Execution record</dt><dd><a className="underline" href={`/tasks/${encodeURIComponent(approval.task_id)}`}>Open task and trace</a></dd>
+          </dl>
+        </details>
+      )}
+
       {/* Request Data */}
       {Object.keys(approval.request_data).length > 0 && (
         <details className="mb-3">
@@ -212,4 +237,11 @@ function formatExpiry(expiresAt: string): string {
   if (diffMins < 60) return `in ${diffMins}m`;
   if (diffMins < 1440) return `in ${Math.floor(diffMins / 60)}h`;
   return `in ${Math.floor(diffMins / 1440)}d`;
+}
+
+function compareInput(previous: ApprovalRequest, current: ApprovalRequest): string {
+  const before = previous.metadata?.executionInputHash;
+  const after = current.metadata?.executionInputHash;
+  if (typeof before !== 'string' || !before || typeof after !== 'string' || !after) return 'unknown';
+  return before === after ? 'unchanged' : 'changed';
 }
