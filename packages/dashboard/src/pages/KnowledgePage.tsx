@@ -1,3 +1,4 @@
+import textGuardDocument from './TextGuard.html?raw';
 import { Library } from 'lucide-react';
 import { api, type KnowledgeFitness, type KnowledgeOverview, type SkillCardsView } from '../lib/api';
 import { useResource } from '../hooks/useResource';
@@ -21,6 +22,19 @@ export function KnowledgePage() {
         <Library className="w-7 h-7" />
         <h1 className="text-2xl font-bold">Knowledge</h1>
       </div>
+      {import.meta.env.VITE_TEXTGUARD_MODE === 'shadow' && (
+        <details className="rounded-xl border p-3">
+          <summary className="cursor-pointer font-semibold">TextGuard · Tekst plakken en opschonen</summary>
+          <iframe
+            title="TextGuard"
+            className="mt-3 w-full rounded-lg border-0"
+            style={{ height: 'min(85vh, 960px)' }}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={textGuardDocument}
+          />
+        </details>
+      )}
       <p className="text-sm text-foreground-secondary">
         Discoveries from the fleet, the scout, the knowledge base and the operator's reading list; jev's relevance verdict on each; and what reached the panels. Last 30 days, read-only.
       </p>
