@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
-import { checkLoopPrs, POLL_INTERVAL_MS, POLL_SLACK_MS, SETTLEMENT_STATES, settlementState, survivalCounts, type SettlementOutcome } from '../services/merge-survival';
+import { checkLoopPrs, POLL_INTERVAL_MS, POLL_SLACK_MS, prClaimEvidence, SETTLEMENT_STATES, settlementState, survivalCounts, type SettlementOutcome } from '../services/merge-survival';
 import { listDraftPrs } from '../services/loop-draft-pr-service';
 import { evolutionLineage, postVerificationRegressions } from '../services/evolution-lineage';
 import { buildEvolutionEvidence } from '../services/evolution-evidence';
@@ -68,6 +68,44 @@ describe('settlementState: exactly one state per PR, age separate', () => {
       expect(r.state).not.toMatch(/\d/);
     }
   });
+});
+
+it('routes merger and retention questions to independent dated records', () => {
+  const cases: Array<[SettlementOutcome | null, boolean | null, boolean | null]> = [
+    [null, null, null],
+    [{ state: 'open' }, null, null],
+    [{ state: 'closed_unmerged', settled_at: iso(NOW) }, false, null],
+    [{ state: 'closed_unmerged', settled_at: iso(NOW + D) }, null, null],
+    [merged(2 * D), true, null],
+    [merged(-D), null, null],
+    [merged(20 * D, { settled_at: iso(NOW + D), survived: true }), true, null],
+    [settledAt(20 * D, true), true, true],
+    [settledAt(20 * D, false), true, false],
+  ];
+  for (const [record, merger, retention] of cases) {
+    expect(prClaimEvidence('merger', record, NOW)).toEqual({ evidence: 'merge_state_record', verdict: merger });
+    expect(prClaimEvidence('retention', record, NOW)).toEqual({ evidence: 'dated_survival_verdict', verdict: retention });
+  }
+});
+
+it('does not convert loose or impossible dates into PR evidence', () => {
+  for (const merged_at of ['1', '2026-02-30T12:00:00Z', '2026-01-01T24:00:00Z', '2026-01-01T04:05:06']) {
+    const record = { state: 'merged', merged_at, settled_at: iso(NOW), survived: true };
+    expect(prClaimEvidence('merger', record, NOW).verdict, merged_at).toBeNull();
+    expect(prClaimEvidence('retention', record, NOW).verdict, merged_at).toBeNull();
+  }
+  expect(prClaimEvidence('merger', { state: 'merged', merged_at: '2024-02-29T13:00:00+01:00' }, NOW).verdict).toBe(true);
+});
+
+it('excludes future and contradictory observations in both the Decisions table and totals', () => {
+  fresh();
+  prRun('future', merged(20 * D, { settled_at: iso(NOW + H), survived: true }));
+  prRun('early', merged(20 * D, { settled_at: iso(NOW - 10 * D), survived: false }));
+  prRun('closed', { state: 'closed_unmerged', settled_at: iso(NOW + H) });
+  const result = listDraftPrs(db, 50, NOW);
+  expect(result.by_settlement?.PIPELINE_ANOMALY).toBe(3);
+  expect(result.closed_unmerged).toBe(0);
+  expect(result.rows.map(row => row.survived)).toEqual([null, null, null]);
 });
 
 describe('14-day boundary on merged_at (fixed NOW)', () => {
