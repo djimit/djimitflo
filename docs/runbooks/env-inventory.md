@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 679
-- In the registry: 191
-- In the runbook: 241
+- Read by the server: 680
+- In the registry: 192
+- In the runbook: 242
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -363,6 +363,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `JEV_CHALLENGER_SAMPLE` | no | no | `services/judgment-service.ts` |
 | `JWT_EXPIRES_IN` | no | no | `services/auth-service.ts` |
 | `JWT_SECRET` | no | no | `config/env.ts`, `services/auth-service.ts` +1 |
+| `KB_CANDIDATE_EVIDENCE_MODE` | yes | yes | `services/kb-corpus.ts` |
 | `KB_CONTEXT_ENABLED` | yes | yes | `services/kb-corpus.ts` |
 | `KNOWLEDGE_GAP_MODE` | yes | yes | `services/knowledge-gaps.ts` |
 | `KNOWLEDGE_MAINTENANCE_ENABLED` | no | no | `services/knowledge-maintenance-service.ts` |
