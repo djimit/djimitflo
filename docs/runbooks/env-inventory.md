@@ -578,6 +578,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `RETENTION_DAYS` | no | no | `services/retention-service.ts` |
 | `RETENTION_ENABLED` | no | no | `services/retention-service.ts` |
 | `RETENTION_INTERVAL_HOURS` | no | no | `services/retention-service.ts` |
+| `RETENTION_REVIEW_MODE` | yes | yes | `services/loop-draft-pr-service.ts` |
 | `RETENTION_RUN_ON_STARTUP` | no | no | `services/retention-service.ts` |
 | `RETRIEVAL_NORMALISE_SCORES` | no | yes | `services/context-injection-service.ts` |
 | `REVIEW_EVIDENCE_REPO_PATH` | no | no | `services/self-improvement-agent-review-service.ts` |

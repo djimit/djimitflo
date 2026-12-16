@@ -161,6 +161,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   REQUEUE_AUTO_MODE: 'off (`shadow`: one `auto_requeue` judgment per requeue candidate — `would_requeue` / `would_dismiss` — bounded per tick…',
   RESOURCE_LEDGER_ENABLED: 'off (on: every host-agent poll that carries `info.power.gpu_watts` — rocm-smi / nvidia-smi package power, absent on hos…',
   RESOURCE_SCHEDULER_MODE: 'off (`shadow`)',
+  RETENTION_REVIEW_MODE: 'off (`shadow`)',
   RETRIEVAL_NORMALISE_SCORES: 'off',
   SCHEDULER_SELF_HEAL_MODE: 'shadow',
   SCHEDULER_STUCK_ESCALATE: 'off (`shadow`)',

@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { checkLoopPrs, POLL_INTERVAL_MS, POLL_SLACK_MS, prClaimEvidence, SETTLEMENT_STATES, settlementState, survivalCounts, type SettlementOutcome } from '../services/merge-survival';
+import { revokeClass } from '../services/loop-auto-merge-state';
 import { listDraftPrs } from '../services/loop-draft-pr-service';
 import { evolutionLineage, postVerificationRegressions } from '../services/evolution-lineage';
 import { buildEvolutionEvidence } from '../services/evolution-evidence';
@@ -257,4 +258,34 @@ describe('per-poll counts are persisted (observe only)', () => {
     await checkLoopPrs(db, boom, {} as NodeJS.ProcessEnv, new Date(NOW));
     expect(cycles()[0]).toMatchObject({ decision: 'recorded', disabled: 'GITHUB_REPOSITORY/GITHUB_TOKEN missing' });
   });
+});
+
+it('annotates only reviewed Djimitflo losses and holds attributable to those losses in shadow', () => {
+  fresh();
+  const url = 'https://github.com/djimit/djimitflo/pull/';
+  revokeClass(db, 'PR #1200: merge survival: its added lines were removed from main', url + '1200', new Date('2026-11-22T21:06:35Z'));
+  const reason = 'class revoked: PR #1200: merge survival: its added lines were removed from main';
+  for (const [id, link, decisionReason] of [
+    ['loss', url + '1206', ''], ['hold', url + '1372', reason],
+    ['other', 'https://github.com/example/other/pull/1206', ''],
+    ['newhold', url + '8888', reason], ['different', url + '1375', 'another cause'], ['unknown', url + '9999', ''],
+  ]) {
+    prRun(id, decisionReason ? { state: 'open' } : settledAt(20 * D, false));
+    db.prepare("UPDATE loop_runs SET metadata=json_set(metadata,'$.pr_url',?,'$.auto_merge.decision',?,'$.auto_merge.reason',?,'$.auto_merge.at','2026-12-10T16:02:53.485Z') WHERE id=?")
+      .run(link, decisionReason ? 'revoked_hold' : null, decisionReason, id);
+  }
+  db.prepare("UPDATE loop_runs SET metadata=json_set(metadata,'$.auto_merge.at','2026-11-01T00:00:00Z') WHERE id='newhold'").run();
+  const read = (mode: string) => listDraftPrs(db, 50, NOW, { RETENTION_REVIEW_MODE: mode });
+  const result = read('shadow');
+  const row = (id: string) => result.rows.find(r => r.run_id === id)!;
+  expect(row('loss')).toMatchObject({ survived: false, retention_review: { source_pr: 1206, removal_commit: '3a4445b942cb88a7a0367f3b8103c72719aeb227' } });
+  expect(row('hold')).toMatchObject({ survived: null, auto_merge: 'revoked_hold', retention_review: { source_pr: 1200 } });
+  expect(row('unknown').retention_review).toBeNull();
+  expect(row('other').retention_review).toBeNull();
+  expect(row('newhold').retention_review).toBeUndefined();
+  expect(row('different').retention_review).toBeUndefined();
+  expect(read('off').rows.every(r => !JSON.stringify(r).includes('retention_review'))).toBe(true);
+  expect(read('off').by_settlement).toEqual(result.by_settlement);
+  db.prepare("UPDATE system_state SET value=json_set(value,'$.pr_url','https://github.com/example/other/pull/1200') WHERE key='loop_auto_merge_test_only'").run();
+  expect(read('shadow').rows.find(r => r.run_id === 'hold')?.retention_review).toBeUndefined();
 });
