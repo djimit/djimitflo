@@ -136,6 +136,7 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'EVOLUTION_FEEDBACK_MODE', acting: false },
   { name: 'COMMONS_EVIDENCE_ROOM_MODE', acting: false },
   { name: 'COMMONS_FALSIFIER_MODE', acting: false },
+  { name: 'RETENTION_REVIEW_MODE', acting: false },
   { name: 'COMMONS_APPROVAL_CONTEXT_MODE', acting: false },
   { name: 'COMMONS_INVESTIGATION_MODE', acting: false },
   { name: 'ASG_MODE', acting: true },
