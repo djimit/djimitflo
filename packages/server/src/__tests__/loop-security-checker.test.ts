@@ -34,12 +34,16 @@ beforeEach(() => {
     VALUES ('review-run','doc-drift-and-small-fix-loop','closed','running',?,?,?)`).run(repo,
     JSON.stringify([{ id: 'finding', type: 'todo_marker', severity: 'low', file: 'README.md', message: 'Improve wording', evidence: 'Small text', suggested_fix: 'Clarify wording' }]),
     JSON.stringify({ risk_class: 'high', provenance: { fixture: 'retained' } }));
-  const assignment = path.join(root, 'assignment.md');
+  const maker = path.join(root, 'maker');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const head = git('rev-parse', 'HEAD');
+  git('worktree', 'add', '-q', '--detach', maker, head);
+  const assignment = path.join(maker, 'assignment.md');
   fs.writeFileSync(assignment, 'Fixture assignment');
   for (const role of ['maker', 'checker', 'security_checker'] as const) {
     loops.insertWorkerLease({ id: role, loopRunId: 'review-run', role, runtime: 'manual', findingId: 'finding',
-      worktreePath: role === 'maker' ? repo : null, branchName: null, now: new Date().toISOString(),
-      metadata: role === 'maker' ? { assignment_file: assignment, diff_lines: 0, diff_max_lines: 20,
+      worktreePath: role === 'maker' ? maker : null, branchName: null, now: new Date().toISOString(),
+      metadata: role === 'maker' ? { assignment_file: assignment, worktree_head: head, diff_lines: 0, diff_max_lines: 20,
         required_deterministic_checks: ['fixture'], deterministic_checks: [{ name: 'fixture', status: 'pass' }] } : { maker_lease_id: 'maker' } });
   }
   loops.updateWorkerLeaseStatus('maker', 'completed', {});

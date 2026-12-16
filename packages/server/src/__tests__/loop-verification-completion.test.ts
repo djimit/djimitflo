@@ -6,6 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { execFileSync } from 'node:child_process';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { LoopService } from '../services/loop-service';
@@ -23,18 +24,24 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'djimitflo-completion-gates-'));
   db = new Database(':memory:'); db.exec(schema); runMigrations(db);
   loops = new LoopService(db, path.join(root, 'evidence'));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'Fixture', '--allow-empty');
+  const head = git('rev-parse', 'HEAD');
   db.prepare('INSERT INTO loop_runs(id,loop_name,mode,status,repository_path,findings_json,metadata) VALUES(?,?,?,?,?,?,?)')
-    .run('run', 'doc-drift-and-small-fix-loop', 'closed', 'running', root,
+    .run('run', 'doc-drift-and-small-fix-loop', 'closed', 'running', repo,
       JSON.stringify([{ id: 'finding', type: 'todo_marker', severity: 'low', file: 'README.md', message: 'Fixture', evidence: 'Synthetic', suggested_fix: 'None' }]),
       JSON.stringify({ risk_class: 'high', provenance: 'retained' }));
   for (const index of [1, 2]) {
-    const worktree = path.join(root, `maker-${index}`); fs.mkdirSync(worktree);
+    const worktree = path.join(root, `maker-${index}`); git('worktree', 'add', '-q', '--detach', worktree, head);
     const assignment = path.join(worktree, 'LOOP_WORK.md'); fs.writeFileSync(assignment, 'Synthetic assignment');
     for (const role of ['maker', 'checker', 'security_checker'] as const) {
       const id = `${role}-${index}`;
       loops.insertWorkerLease({ id, loopRunId: 'run', role, runtime: 'manual', findingId: 'finding',
         worktreePath: role === 'maker' ? worktree : null, branchName: null, now: new Date().toISOString(),
-        metadata: role === 'maker' ? { assignment_file: assignment, diff_lines: 0, diff_max_lines: 20,
+        metadata: role === 'maker' ? { assignment_file: assignment, worktree_head: head, diff_lines: 0, diff_max_lines: 20,
           required_deterministic_checks: ['fixture'], deterministic_checks: [{ name: 'fixture', status: 'pass' }] } : { maker_lease_id: `maker-${index}` } });
       loops.updateWorkerLeaseStatus(id, 'completed', role === 'maker' ? {} : { verdict: 'accepted', manual_review_attestation: { reviewer: 'test-operator', reviewer_type: 'human', reviewer_user_id: 'user-op', reason: 'fixture manual review' } });
     }

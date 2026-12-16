@@ -180,13 +180,17 @@ describe('P0 #4: objective-mode makers are held to their finding file', () => {
   });
 });
 
-describe('grandfathering: re-verifying a historical run never flips it', () => {
+describe('grandfathering: historical scope rules with independently re-verifiable worktree evidence', () => {
   // an old run that was ready_for_human_merge: its maker touched a CI workflow (and an extra file), no security verdict exists
   function historicalRun(withRiskInputs: boolean) {
     seedRun([{ ...README_FINDING, file: 'README.md', metadata: { objective_mode: true } }]);
-    const assignment = path.join(root, 'assignment.md'); fs.writeFileSync(assignment, 'Fixture assignment');
-    loops.insertWorkerLease({ id: 'maker', loopRunId: 'run', role: 'maker', runtime: 'opencode', findingId: 'finding', worktreePath: repo, branchName: null,
-      now: new Date().toISOString(), metadata: { assignment_file: assignment, diff_lines: 2, diff_max_lines: 200, changed_files: ['README.md', '.github/workflows/ci.yml'],
+    const worktree = path.join(root, 'historical-maker');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    const head = git('rev-parse', 'HEAD');
+    git('worktree', 'add', '-q', '--detach', worktree, head);
+    const assignment = path.join(worktree, 'assignment.md'); fs.writeFileSync(assignment, 'Fixture assignment');
+    loops.insertWorkerLease({ id: 'maker', loopRunId: 'run', role: 'maker', runtime: 'opencode', findingId: 'finding', worktreePath: worktree, branchName: null,
+      now: new Date().toISOString(), metadata: { assignment_file: assignment, worktree_head: head, diff_lines: 2, diff_max_lines: 200, changed_files: ['README.md', '.github/workflows/ci.yml'],
         deterministic_checks: [{ name: 'fixture', status: 'pass' }],
         ...(withRiskInputs ? { risk_inputs: { text_risk_reason: null, changed_files_risk_reason: 'sensitive_changed_file:.github/workflows/ci.yml', effective_risk: 'high' } } : {}) } });
     loops.updateWorkerLeaseStatus('maker', 'completed', {});
