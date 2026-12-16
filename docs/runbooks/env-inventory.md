@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 681
-- In the registry: 193
-- In the runbook: 243
+- Read by the server: 682
+- In the registry: 194
+- In the runbook: 244
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
