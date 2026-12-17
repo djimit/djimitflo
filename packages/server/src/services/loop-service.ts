@@ -361,6 +361,10 @@ export function renderWorkAssignment(run: { id: string; loop_name: string }, fin
   ].join('\n');
 }
 
+/** COMMONS_TARGET_TO_MAKER=on (default off): a grounded Commons refinement's target and test reach its maker assignment. */
+export const commonsTargetToMaker = (env: NodeJS.ProcessEnv = process.env): boolean => env.COMMONS_TARGET_TO_MAKER === 'on';
+const GROUNDED_PATH = /^packages\/[\w@-]+\/src\/(?:[\w@.-]+\/)*[\w.-]+\.tsx?$/;
+
 /** The objective-assignment scope line (exported for the STE prompt lint). */
 export const objectiveScopeLine = (file: string): string => `Change only this file: ${file}. Do not edit README.md, CONTRIBUTING.md or any other file.`;
 
@@ -1501,8 +1505,8 @@ export class LoopService {
     // metadata.improvement_id (see autonomous-goal-generator.ts).
     const improvementId = typeof goal.metadata.improvement_id === 'string' ? goal.metadata.improvement_id : null;
     const improvement = improvementId
-      ? this.db.prepare("SELECT description, rationale, type, source, json_extract(grounding_json, '$.artifactPath') AS artifact FROM self_improvements WHERE id = ?").get(improvementId) as
-          { description?: string; rationale?: string; type?: string; source?: string | null; artifact?: string | null } | undefined
+      ? this.db.prepare("SELECT description, rationale, type, source, json_extract(grounding_json, '$.artifactPath') AS artifact, json_extract(grounding_json, '$.target') AS target, json_extract(grounding_json, '$.acceptanceTest') AS test FROM self_improvements WHERE id = ?").get(improvementId) as
+          { description?: string; rationale?: string; type?: string; source?: string | null; artifact?: string | null; target?: string | null; test?: string | null } | undefined
       : undefined;
 
     const severity: LoopFinding['severity'] =
@@ -1526,8 +1530,17 @@ export class LoopService {
         })
       : null;
     const message = externalSource ? wrapExternal({ objective }) : objective;
+    // Prod 2026-12-16: a Commons grounding stores its code-validated target and test as grounding.target / acceptanceTest, but
+    // the maker read only artifactPath (the gap lane's field), so every grounded Commons refinement reached its maker as a
+    // 'repository-wide objective' (0 of 21 verified; the first re-panelled one timed out on a 338-line diff). The two paths
+    // are stated outside the external-content block: they are structured fields in a strict path shape, not proposal text.
+    // The finding file stays the placeholder — objective_scope holds a maker to ONE file and this change needs two.
+    const grounded = commonsTargetToMaker() && improvement?.source === 'refinement' && !improvement.artifact
+      && GROUNDED_PATH.test(improvement.target ?? '') && GROUNDED_PATH.test(improvement.test ?? '')
+      ? `Grounded target: ${improvement.target}. Acceptance test: ${improvement.test}. Change only these two files.` : null;
     const evidence = [
       `Self-improvement goal ${goal.id} (source=${String(goal.metadata.source ?? 'unknown')}, risk_class=${goal.risk_class}).`,
+      grounded,
       external,
       !external && improvement?.description ? `Original proposal: ${improvement.description}` : null,
       !external && improvement?.rationale ? `Rationale: ${improvement.rationale}` : null,
