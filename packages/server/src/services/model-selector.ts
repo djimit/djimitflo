@@ -33,7 +33,7 @@ export const candidates = (consumer: string, env: NodeJS.ProcessEnv = process.en
 export interface ModelCall {
   consumer: string; model: string; ok: boolean; latencyMs: number; outChars: number; shadow: 0 | 1; agree: boolean | null;
   /** UX-18: every server-side model call lands here too (no prompt text, ever). */
-  provider?: string | null; tokensIn?: number | null; tokensOut?: number | null; taskKind?: string | null; runId?: string | null; status?: string | null;
+  provider?: string | null; tokensIn?: number | null; tokensOut?: number | null; taskKind?: string | null; runId?: string | null; callId?: string; status?: string | null;
   /** B8: attempts behind this call (one row per call, not per attempt). */
   attempts?: number | null;
   /** B29: what the call is for (default `<consumer>:<taskKind>`) and the experiment arm(s) it ran in (e.g. 'ACE-001:01,STE-001:1') */
@@ -81,12 +81,12 @@ export function recordModelCall(db: Database, c: ModelCall, at = new Date()): vo
     // re-20261105 C4: the egress judgment column is written only in shadow, so flag off = the exact INSERT as before
     const egress = egressClassColumn(c);
     db.prepare(`INSERT INTO llm_model_calls (consumer, model, ok, latency_ms, out_chars, shadow, agree, provider, tokens_in, tokens_out, task_kind, run_id, status, attempts,
-        purpose, experiment_id, cost_basis, list_price_cost, marginal_cost, created_at${egress ? ', egress_class' : ''})
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${egress ? ', ?' : ''})`)
+        purpose, experiment_id, cost_basis, list_price_cost, marginal_cost, created_at${c.callId ? ', call_id' : ''}${egress ? ', egress_class' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${c.callId ? ', ?' : ''}${egress ? ', ?' : ''})`)
       .run(c.consumer, c.model, c.ok ? 1 : 0, Math.round(c.latencyMs), c.outChars, c.shadow, c.agree === null ? null : c.agree ? 1 : 0,
         c.provider ?? null, int(c.tokensIn), int(c.tokensOut), c.taskKind ?? null, c.runId ?? null, c.status ?? null, int(c.attempts),
         c.purpose ?? (c.taskKind ? `${c.consumer}:${c.taskKind}` : c.consumer), c.experimentId ?? null, cost.cost_basis, cost.list_price_cost, cost.marginal_cost, at.toISOString(),
-        ...(egress ? [egress] : []));
+        ...(c.callId ? [c.callId] : []), ...(egress ? [egress] : []));
   } catch { /* the ledger never breaks the call it measures */ }
 }
 

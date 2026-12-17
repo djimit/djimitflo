@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 682
-- In the registry: 194
-- In the runbook: 244
+- Read by the server: 683
+- In the registry: 195
+- In the runbook: 245
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -104,6 +104,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMPLIANCE_REPORT_SCHEDULER_ENABLED` | no | no | `services/compliance-report-scheduler.ts` |
 | `COMPLIANCE_REPORT_TYPE` | no | no | `services/compliance-report-scheduler.ts` |
 | `CONTENT_DRAFTS_MODE` | yes | yes | `index.ts`, `services/content-drafts.ts` |
+| `CONTENT_DRAFT_CALL_LINK_MODE` | yes | yes | `services/content-drafts.ts` |
 | `CONTENT_SAFETY_429_PAUSE_MS` | no | no | `services/content-safety.ts` |
 | `CONTENT_SAFETY_CHUNKING` | no | yes | `services/content-safety.ts` |
 | `CONTENT_SAFETY_IGNORE_CATEGORIES` | no | yes | `services/content-safety.ts` |
