@@ -1,6 +1,7 @@
 {
   "corpus_sha256": "772833279db4455b61c146d01bbf9e54afbfbf2705f40e0500f33d4544c68630",
   "panel_inputs_and_citations_sha256": "f703fa58f6c2f98b329e19d919250d6bc73444d5d5e5439b4220b14c35f5564d",
+  "cohort_before_utc": null,
   "safety_chunking": false,
   "pages": 1302,
   "panel_queries": 50,

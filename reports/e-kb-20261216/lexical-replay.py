@@ -28,7 +28,7 @@ def citations(node):
         yield from re.findall(r'\bkb:([\w./ -]+?\.md)\b', node)
 
 
-def replay(source_path, chunking):
+def replay(source_path, chunking, historical=False):
     source = sqlite3.connect(Path(source_path).resolve().as_uri() + "?mode=ro", uri=True)
     source.row_factory = sqlite3.Row
     source.execute("pragma query_only=ON")
@@ -58,9 +58,13 @@ def replay(source_path, chunking):
         manifest.update(json.dumps([path, title, digest]).encode() + b"\n")
     index.execute("create virtual table vocab using fts5vocab(docs,'row')")
     frequencies = dict(index.execute("select term,doc from vocab"))
+    cutoff = "2026-11-23" if historical else None
     panels = list(source.execute("""select id,topic,context_json from specialist_panels p
-        where exists (select 1 from specialist_reviews r where r.panel_id=p.id)
-        order by created_at desc,p.id limit 50"""))
+        where (:cutoff is null or julianday(p.created_at) < julianday(:cutoff))
+          and exists (select 1 from specialist_reviews r where r.panel_id=p.id
+            and (:cutoff is null or julianday(r.created_at) < julianday(:cutoff)))
+        order by julianday(p.created_at) desc,p.id limit :cap""",
+        {"cutoff": cutoff, "cap": 200 if historical else 50}))
     elapsed = []
     nonempty = cited_queries = matched_queries = absent_refs = 0
     for panel in panels:
@@ -76,7 +80,8 @@ def replay(source_path, chunking):
         elapsed.append((time.monotonic()-start)*1000)
         nonempty += bool(hits)
         refs = set()
-        for (raw,) in source.execute("select evidence_refs_json from specialist_reviews where panel_id=?", (panel["id"],)):
+        for (raw,) in source.execute("""select evidence_refs_json from specialist_reviews where panel_id=?
+                and (? is null or julianday(created_at) < julianday(?))""", (panel["id"], cutoff, cutoff)):
             refs.update(citations(json.loads(raw or "[]")))
         cohort.update(json.dumps([panel["id"], inputs, sorted(refs)]).encode() + b"\n")
         absent_refs += len(refs - allowed)
@@ -87,13 +92,13 @@ def replay(source_path, chunking):
     source.close()
     index.close()
     return dict(corpus_sha256=manifest.hexdigest(), panel_inputs_and_citations_sha256=cohort.hexdigest(),
-                safety_chunking=chunking, pages=len(allowed), panel_queries=len(panels), queries_with_candidates=nonempty,
+                cohort_before_utc=cutoff, safety_chunking=chunking, pages=len(allowed), panel_queries=len(panels), queries_with_candidates=nonempty,
                 queries_with_eligible_logged_citations=cited_queries, matched_cited_queries_at_5=matched_queries if cited_queries else None,
                 out_of_snapshot_citations=absent_refs, search_median_ms=round(statistics.median(elapsed),2) if elapsed else None,
                 verified_task_success=None, human_recall_at_5=None)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[2] not in {"on", "off"}:
-        raise SystemExit("Supply read-only ledger path and actual safety chunking mode (on/off)")
-    print(json.dumps(replay(sys.argv[1], sys.argv[2]=="on"), indent=2))
+    if len(sys.argv) not in (3, 4) or sys.argv[2] not in {"on", "off"} or sys.argv[3:] not in ([], ["--historical"]):
+        raise SystemExit("Supply read-only ledger path, safety chunking mode (on/off) and optionally --historical")
+    print(json.dumps(replay(sys.argv[1], sys.argv[2] == "on", bool(sys.argv[3:])), indent=2))
