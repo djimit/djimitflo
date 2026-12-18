@@ -19,6 +19,7 @@ FROM memory_candidates m
 JOIN specialist_panels p ON p.id=json_extract(m.metadata,'$.review_panel_id')
   AND json_extract(p.metadata,'$.memory_candidate_id')=m.id
 JOIN loop_runs l ON l.id=json_extract(m.metadata,'$.loop_run_id')
+  AND m.source_ref=('loop:' || l.id)
 JOIN goals g ON g.id=l.goal_id
 JOIN self_improvements s ON s.id=g.improvement_id
 WHERE l.repository_path=? AND l.organization_id=? AND l.loop_name='doc-drift-and-small-fix-loop'
@@ -43,6 +44,9 @@ def eligible(row, now):
     if any(not isinstance(row[key], str) or not row[key].strip()
            for key in ('file', 'content', 'source', 'title', 'description', 'fingerprint')):
         return 'missing_fields'
+    # LoopService uses this sentinel when an objective has no individual artifact.
+    if row['file'].strip() == '(repository-wide objective; no single target file)':
+        return 'no_target_file'
     if any(row[key] is None for key in ('asked', 'started', 'promoted', 'modified')):
         return 'missing_clock'
     if not row['asked'] <= row['started'] <= row['promoted'] <= row['modified'] <= now:

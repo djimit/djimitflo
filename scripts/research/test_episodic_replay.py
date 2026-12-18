@@ -34,6 +34,14 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['recency_at_5'], 0)
         self.assertIsNone(result['verified_gain'])
 
+    def test_repository_wide_placeholder_is_not_a_file(self):
+        marker = '(repository-wide objective; no single target file)'
+        result = evaluate([example('first', 1, marker), example('alpha', 5, marker)], 10)
+        self.assertEqual(result['comparable'], 0)
+        self.assertEqual(result['excluded'], {'no_target_file': 2})
+        self.assertIsNone(result['recency_at_5'])
+        self.assertIsNone(result['lexical_at_5'])
+
     def test_missing_data_and_resource_limit(self):
         rows = [dict(example('first', 1), fingerprint=None), dict(example('missing', 4), promoted=None)]
         result = evaluate(rows, 20)
@@ -46,13 +54,13 @@ class ReplayTests(unittest.TestCase):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
         db.executescript("""
-          CREATE TABLE memory_candidates(id,content,metadata,status,promotion_status,memory_type,store,sensitivity,updated_at);
+          CREATE TABLE memory_candidates(id,content,source_ref,metadata,status,promotion_status,memory_type,store,sensitivity,updated_at);
           CREATE TABLE specialist_panels(id,metadata);
           CREATE TABLE specialist_reviews(panel_id,status,evidence_refs_json);
           CREATE TABLE loop_runs(id,metadata,repository_path,organization_id,loop_name,status,findings_json,goal_id,created_at);
           CREATE TABLE goals(id,improvement_id);
           CREATE TABLE self_improvements(id,source,title,description,fingerprint,created_at);
-          INSERT INTO memory_candidates VALUES ('m','alpha',
+          INSERT INTO memory_candidates VALUES ('m','alpha','loop:r',
           '{"review_panel_id":"p","loop_run_id":"r","trust_level":"validated","candidate_only":false}',
           'promoted','promoted','operational_memory','episodic','normal','2026-01-03');
           INSERT INTO specialist_panels VALUES ('p','{"memory_candidate_id":"m"}');
@@ -65,7 +73,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(len(db.execute(SQL, ('repo', 'org')).fetchall()), 1)
         for scope in [('elsewhere', 'org'), ('repo', 'tenant')]:
             self.assertEqual(db.execute(SQL, scope).fetchall(), [])
-        for change in ["promotion_status='revoked'", "sensitivity='high'", "status='rejected'",
+        for change in ["source_ref='loop:other'", "source_ref=NULL", "promotion_status='revoked'", "sensitivity='high'", "status='rejected'",
                        "metadata=json_set(metadata,'$.candidate_only',1)"]:
             db.execute('UPDATE memory_candidates SET ' + change)
             self.assertEqual(db.execute(SQL, ('repo', 'org')).fetchall(), [])
