@@ -1,0 +1,7 @@
+# Commons research replay
+
+Predict source retention at the instant a Djimitflo change enters main. The observation unit is a unique merged PR with a recorded boolean survival verdict settled at least 14 days after merge. Freeze the source history at 3975838a. Exclude duplicate PR assignments, ambiguous first-parent matches, mismatched merge timestamps (tolerance 60 seconds), missing loop event histories and binary diffs. The outcome is source retention, not user benefit.
+
+Use the oldest 70% to fit a Laplace-smoothed regression probability per change-size bin (at most 100 added plus deleted lines, or larger). Treatment splits each bin by whether a retry_prepared event preceded merge. Predict each later PR using only training outcomes already settled before the first holdout merge. Compare mean Brier loss on the same holdout, lower is better. Report class counts. Fewer than ten examples of either outcome in training or holdout yields INCONCLUSIVE. This retrospective pilot checks feasibility only. Do not select another split or threshold after viewing results. Rollback and test flakiness require separately timestamped definitions.
+
+Trace review ancestry through exact identifiers, including refined children. Distinguish application status, checker evidence, authority and retention. An approval can reference an execution task, a run or an improvement. Empty matches describe only the selected relationship.

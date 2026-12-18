@@ -175,7 +175,7 @@ export async function kbContext(db: Database, subject: { type: string; id: strin
     // B19: before any model (jev relevance, panel) reads a page; same text the ingest check saw, so its verdict is reused
     hits = await filterForPrompt(db, hits, (h) => ({ type: 'kb_page', id: h.r.path }), (h) => safetyText(h.r.title, h.r.body), fetchFn);
     if (!hits.length) return null;
-    const kept = await gatePassages(db, subject, text, hits.map((h) => h.r));
+    const kept = await gatePassages(db, subject, text, hits.map(({ r, score }) => ({ path: r.path, title: r.title, body: r.body, cosine: score })));
     hits = hits.filter((h) => kept.has(h.r.path));
     if (!hits.length) return null;
     // reason stays the space-separated hit list (knowledge-fitness, interest-feedback, e1 labels parse it); the pool goes in answers_json
@@ -193,7 +193,7 @@ export async function kbContext(db: Database, subject: { type: string; id: strin
  * against the panel topic in ONE request (one Noul per page). Mode TYPESAFE_KB_PASSAGE_RELEVANCE_MODE: shadow records the
  * verdict and keeps every page; enforce drops pages below 0.5 before they reach the (kimi-k3) panel prompt. Fail-open.
  */
-export async function gatePassages(db: Database, subject: { type: string; id: string }, question: string, pages: Array<{ path: string; title: string; body: string }>, client?: TypeSafeClient): Promise<Set<string>> {
+export async function gatePassages(db: Database, subject: { type: string; id: string }, question: string, pages: Array<KbPage & { cosine?: number }>, client?: TypeSafeClient): Promise<Set<string>> {
   const all = new Set(pages.map((p) => p.path));
   const questions = Object.fromEntries(pages.map((_, i) => [`p${i}`, { type: 'noul' as const, instructions: `Does \`p${i}\` contain information that helps a reviewer judge the proposal in \`question\`?` }]));
   const def: JudgmentDef = {
@@ -205,6 +205,16 @@ export async function gatePassages(db: Database, subject: { type: string; id: st
   };
   const state = { question: question.slice(0, 3_000), ...Object.fromEntries(pages.map((p, i) => [`p${i}`, { title: p.title, text: p.body.replace(/\s+/g, ' ').slice(0, 1_500) }])) };
   const record = await runJudgment(db, def, subject, state, client);
+  if (record && process.env.KB_CANDIDATE_EVIDENCE_MODE === 'shadow') {
+    // Position i identifies answer p{i}, including when enforcement drops every passage.
+    const candidates = pages.map((p) => ({
+      path: p.path, body_sha256: createHash('sha256').update(p.body).digest('hex'), cosine: p.cosine ?? null,
+    }));
+    try {
+      db.prepare("UPDATE judgments SET provenance_json = json_set(coalesce(provenance_json, '{}'), '$.kb_candidates', json(?)) WHERE id = ?")
+        .run(JSON.stringify(candidates), record.id);
+    } catch { /* Missing evidence is ineligible for replay. Never change selection on a telemetry failure. */ }
+  }
   if (!record || record.mode !== 'enforce') return all;
   return new Set(pages.filter((_, i) => (record.answers[`p${i}`]?.noul ?? 1) >= 0.5).map((p) => p.path));
 }
