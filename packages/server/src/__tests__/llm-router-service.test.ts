@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type Database from "better-sqlite3";
+import Database from "better-sqlite3";
 import { createTestDb } from "./helpers/test-db";
 import { LlmRouterService } from "../services/llm-router-service";
 
@@ -170,5 +170,223 @@ describe("LlmRouterService posterior scope (INT-003)", () => {
     expect(restarted.getBanditStats().find(s => s.id === "ollama")!.nObservations).toBe(0);
     expect(restarted.getStats().posteriorScope).toBe("session-only");
     expect(restarted.getBanditStats().every(s => s.posteriorScope === "session-only")).toBe(true);
+  });
+});
+
+describe("LlmRouterService mutation killers", () => {
+  beforeEach(() => { for (const key of KEY_ENVS) vi.stubEnv(key, undefined); });
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it("declares expected capabilities per default provider", () => {
+    const service = new LlmRouterService(db());
+    const health = new Map(service.getProviderHealth().map(p => [p.name, p.capabilities]));
+    expect(health.get("anthropic")).toEqual(["coding", "analysis", "reasoning", "creative"]);
+    expect(health.get("openai")).toEqual(["coding", "analysis", "reasoning", "chat", "creative"]);
+    expect(health.get("google")).toEqual(["coding", "analysis", "reasoning", "creative"]);
+    expect(health.get("ollama")).toEqual(["coding", "analysis", "reasoning", "chat"]);
+    expect(health.get("litellm")).toEqual(["coding", "analysis", "reasoning", "chat", "creative", "embedding"]);
+  });
+
+  it("cascade hint computes exact cost, latency and reason for a paid provider", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "anthropic", taskType: "coding", latencyMs: 100, success: true });
+    const d = service.route({ taskType: "coding", prompt: "p", maxTokens: 10000 }, { modelId: "anthropic", escalationLevel: 3 }) as any;
+    expect(d.available).toBe(true);
+    expect(d.estimatedCost).toBeCloseTo(0.03, 10); // 10000/1_000_000 * 3.0
+    expect(d.estimatedLatencyMs).toBe(2000); // anthropic avgLatencyMs
+    expect(d.reason).toBe("Cascade L3: anthropic");
+  });
+
+  it("cascade hint resolves by model id, not just provider name", () => {
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    const d = service.route({ taskType: "coding", prompt: "p" }, { modelId: "qwen2.5:14b-instruct-q4_K_M", escalationLevel: 1 }) as any;
+    expect(d.available).toBe(true);
+    expect(d.provider).toBe("ollama");
+    expect(d.reason).toContain("qwen2.5:14b-instruct-q4_K_M");
+  });
+
+  it("thompson path computes exact cost from costPerToken for a paid provider", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "anthropic", taskType: "coding", latencyMs: 2000, success: true });
+    const d = service.route({ taskType: "coding", prompt: "p", maxTokens: 10000 }) as any;
+    expect(d.available).toBe(true);
+    expect(d.provider).toBe("anthropic");
+    expect(d.estimatedCost).toBeCloseTo(0.03, 10); // 10000 * 3.0/1_000_000
+  });
+
+  it("latency EWMA updates with alpha=0.1", () => {
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 1000, success: true });
+    // ollama initial latencyEwma=3000 → 3000*0.9 + 1000*0.1 = 2800
+    const d = service.route({ taskType: "coding", prompt: "p" }) as any;
+    expect(d.available).toBe(true);
+    expect(d.provider).toBe("ollama");
+    expect(d.estimatedLatencyMs).toBe(2800);
+  });
+
+  it("thompson reason includes incrementing round count and exploration=false for single eligible arm", () => {
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    const d1 = service.route({ taskType: "coding", prompt: "p" }) as any;
+    expect(d1.reason).toBe("Thompson Sampling (round=1, exploration=false)");
+    expect(d1.wasExploration).toBe(false);
+    const d2 = service.route({ taskType: "coding", prompt: "p" }) as any;
+    expect(d2.reason).toBe("Thompson Sampling (round=2, exploration=false)");
+  });
+
+  it("preferredProvider restricts selection to that provider only", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "anthropic", taskType: "coding", latencyMs: 100, success: true });
+    service.recordPerformance({ provider: "openai", taskType: "coding", latencyMs: 100, success: true });
+    for (let i = 0; i < 20; i++) {
+      const d = service.route({ taskType: "coding", prompt: "p", preferredProvider: "anthropic" }) as any;
+      expect(d.available).toBe(true);
+      expect(d.provider).toBe("anthropic");
+    }
+  });
+
+  it("preferredProvider unavailable returns routing unavailable, not a fallback", () => {
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    const d = service.route({ taskType: "coding", prompt: "p", preferredProvider: "anthropic" }) as any;
+    expect(d.available).toBe(false);
+    expect(d.reason).toContain("anthropic");
+  });
+
+  it("failure increments beta and sets provider degraded", () => {
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: false });
+    // alpha=3, beta=2, n=3
+    const stats = service.getBanditStats().find(s => s.id === "ollama")!;
+    expect(stats.nObservations).toBe(3);
+    expect(stats.meanSuccess).toBeCloseTo(0.6, 3);
+    const health = service.getProviderHealth().find(p => p.name === "ollama")!;
+    expect(health.status).toBe("degraded");
+    expect(health.available).toBe(false);
+  });
+
+  it("recordPerformance ignores unknown provider without error", () => {
+    const service = new LlmRouterService(db());
+    const before = service.getBanditStats();
+    service.recordPerformance({ provider: "nonexistent" as any, taskType: "coding", latencyMs: 100, success: true });
+    expect(service.getBanditStats()).toEqual(before);
+  });
+
+  it("getBanditStats computes exact Wilson CI after one success", () => {
+    const service = new LlmRouterService(db());
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    // alpha=2, beta=1, n=1, mean=2/3≈0.667
+    const s = service.getBanditStats().find(x => x.id === "ollama")!;
+    expect(s.nObservations).toBe(1);
+    expect(s.meanSuccess).toBe(0.667);
+    expect(s.ci95[0]).toBe(0.094);
+    expect(s.ci95[1]).toBe(0.975);
+  });
+
+  it("getProviderHealth reports available only for active+credentialed providers", () => {
+    const service = new LlmRouterService(db());
+    expect(service.getProviderHealth().every(p => p.available === false)).toBe(true);
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    expect(service.getProviderHealth().find(p => p.name === "ollama")!.available).toBe(true);
+    expect(service.getProviderHealth().find(p => p.name === "anthropic")!.available).toBe(false);
+    vi.stubEnv("ANTHROPIC_API_KEY", "key");
+    service.recordPerformance({ provider: "anthropic", taskType: "coding", latencyMs: 100, success: true });
+    expect(service.getProviderHealth().find(p => p.name === "anthropic")!.available).toBe(true);
+  });
+
+  it("getStats counts only active providers and computes avgLatency from metrics", () => {
+    const d = db();
+    const service = new LlmRouterService(d);
+    expect(service.getStats().activeProviders).toBe(0);
+    expect(service.getStats().totalRequests).toBe(0);
+    expect(service.getStats().avgLatencyMs).toBe(0);
+    expect(service.getStats().explorationRate).toBe(0);
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 1000, success: true });
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 3000, success: true });
+    const stats = service.getStats();
+    expect(stats.activeProviders).toBe(1);
+    expect(stats.totalRequests).toBe(2);
+    expect(stats.avgLatencyMs).toBe(2000);
+  });
+
+  it("refreshProviderHealth builds correct URLs and headers per provider", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "anthropic-key");
+    vi.stubEnv("OPENAI_API_KEY", "openai-key");
+    vi.stubEnv("GOOGLE_API_KEY", "google-key");
+    vi.stubEnv("LITELLM_API_KEY", "litellm-key");
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new LlmRouterService(db());
+    await service.refreshProviderHealth();
+    const calls = fetchMock.mock.calls as [string, any][];
+
+    const anthropicCall = calls.find(c => c[0].includes("anthropic.com"))!;
+    expect(anthropicCall[0]).toBe("https://api.anthropic.com/v1/models");
+    expect(anthropicCall[1].headers["x-api-key"]).toBe("anthropic-key");
+    expect(anthropicCall[1].headers["anthropic-version"]).toBe("2023-06-01");
+    expect(anthropicCall[1].headers.Authorization).toBe("Bearer anthropic-key");
+
+    const openaiCall = calls.find(c => c[0].includes("openai.com"))!;
+    expect(openaiCall[0]).toBe("https://api.openai.com/v1/models");
+    expect(openaiCall[1].headers.Authorization).toBe("Bearer openai-key");
+    expect(openaiCall[1].headers["x-api-key"]).toBeUndefined();
+
+    const googleCall = calls.find(c => c[0].includes("googleapis.com"))!;
+    expect(googleCall[0]).toBe("https://generativelanguage.googleapis.com/v1/models?key=google-key");
+
+    const ollamaCall = calls.find(c => c[0].includes("ollama.test"))!;
+    expect(ollamaCall[0]).toBe("http://ollama.test:11434/api/tags");
+    expect(ollamaCall[1].headers.Authorization).toBeUndefined();
+
+    const litellmCall = calls.find(c => c[0].includes("litellm.test"))!;
+    expect(litellmCall[0]).toBe("http://litellm.test:4000/v1/models");
+  });
+
+  it("refreshProviderHealth sets keyless paid provider offline even when fetch returns 200", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new LlmRouterService(db());
+    await service.refreshProviderHealth();
+    expect(service.getProviderHealth().find(p => p.name === "anthropic")!.status).toBe("offline");
+    const anthropicFetch = fetchMock.mock.calls.find((c: any[]) => c[0]?.includes("anthropic.com"));
+    expect(anthropicFetch).toBeUndefined();
+  });
+
+  it("refreshProviderHealth strips trailing slash from baseUrl", async () => {
+    vi.stubEnv("OLLAMA_URL", "http://ollama.test:11434/");
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new LlmRouterService(db());
+    await service.refreshProviderHealth();
+    const ollamaCall = fetchMock.mock.calls.find((c: any[]) => c[0]?.includes("ollama.test")) as any[];
+    expect(ollamaCall[0]).toBe("http://ollama.test:11434/api/tags");
+  });
+
+  it("ensureTables creates llm_provider_metrics on a raw database", () => {
+    const raw = new Database(":memory:");
+    const service = new LlmRouterService(raw);
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true });
+    const count = raw.prepare("SELECT COUNT(*) as c FROM llm_provider_metrics").get() as any;
+    expect(count.c).toBe(1);
+    raw.close();
+  });
+
+  it("recordPerformance stores costDollars in metrics table", () => {
+    const d = db();
+    const service = new LlmRouterService(d);
+    service.recordPerformance({ provider: "ollama", taskType: "coding", latencyMs: 100, success: true, costDollars: 0.05 });
+    const row = d.prepare("SELECT cost_dollars, success, latency_ms, task_type FROM llm_provider_metrics WHERE provider = ?").get("ollama") as any;
+    expect(row.cost_dollars).toBe(0.05);
+    expect(row.success).toBe(1);
+    expect(row.latency_ms).toBe(100);
+    expect(row.task_type).toBe("coding");
   });
 });
