@@ -159,7 +159,15 @@ export class ContextInjectionService {
         results.push(...r.results);
         if (r.unavailable) unavailable.push({ source: 'qdrant_swarm', reason: r.unavailable });
       }),
-      this.searchOkfMcp(taskDescription).then((r) => results.push(...r)),
+      this.searchOkfMcp(taskDescription).then((hits) => {
+        // A shared collection can also contain text-only chunks without an OKF excerpt.
+        const invalid = new Set<ContextResult['source']>();
+        for (const hit of hits) {
+          if (typeof hit.excerpt === 'string' && hit.excerpt.trim()) results.push(hit);
+          else invalid.add(hit.source);
+        }
+        for (const source of invalid) unavailable.push({ source, reason: 'invalid_content_excerpt' });
+      }),
       this.searchDjimitKB(taskDescription).then((r) => results.push(...r)),
     ];
     if (this.experienceRetrieval) {
