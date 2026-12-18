@@ -20,7 +20,7 @@ describe('SwarmTaskDecomposer', () => {
     const types = plan.tasks.map((t) => t.type);
     expect(types).toContain('implementation');
     expect(types).toContain('verification');
-    expect(plan.tasks.length).toBeGreaterThanOrEqual(2);
+    expect(plan.tasks.length).toBe(2);
   });
 
   it('detects documentation and integration components from goal keywords', () => {
@@ -29,6 +29,7 @@ describe('SwarmTaskDecomposer', () => {
     const types = plan.tasks.map((t) => t.type);
     expect(types).toContain('documentation');
     expect(types).toContain('integration');
+    expect(plan.tasks.length).toBe(2);
   });
 
   it('falls back to analysis+implementation+verification when no keywords match', () => {
@@ -88,6 +89,27 @@ describe('SwarmTaskDecomposer', () => {
     plan.tasks.forEach((t) => expect(t.priority).toBe(5));
   });
 
+  it('defaults priority to 3 when none is provided', () => {
+    const decomposer = new SwarmTaskDecomposer(db);
+    const plan = decomposer.decompose('build and test');
+    plan.tasks.forEach((t) => expect(t.priority).toBe(3));
+  });
+
+  it('initialises every task as pending with empty inputs and a formatted output', () => {
+    const decomposer = new SwarmTaskDecomposer(db);
+    const plan = decomposer.decompose('build and test');
+    const impl = plan.tasks.find((t) => t.type === 'implementation')!;
+    const verify = plan.tasks.find((t) => t.type === 'verification')!;
+    plan.tasks.forEach((t) => {
+      expect(t.status).toBe('pending');
+      expect(t.inputs).toEqual([]);
+      expect(t.outputs.length).toBe(1);
+      expect(t.description).toBe(`${t.title} phase`);
+    });
+    expect(impl.outputs).toEqual(['core-implementation-output']);
+    expect(verify.outputs).toEqual(['test-suite-output']);
+  });
+
   it('persists the plan and retrieves it via getPlan', () => {
     const decomposer = new SwarmTaskDecomposer(db);
     const plan = decomposer.decompose('build and test');
@@ -115,6 +137,9 @@ describe('SwarmTaskDecomposer', () => {
     // Most recent first
     expect(plans[0].goal.length).toBeLessThanOrEqual(80);
     expect(plans[0].taskCount).toBeGreaterThan(0);
+    // The 120-char goal (3 fallback tasks) must be truncated to exactly 80 chars.
+    const longPlan = plans.find((p) => p.taskCount === 3)!;
+    expect(longPlan.goal.length).toBe(80);
     plans.forEach((p) => expect(p.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}/));
   });
 
@@ -142,5 +167,26 @@ describe('SwarmTaskDecomposer', () => {
     expect(retrieved).not.toBeNull();
     expect(retrieved!.tasks.length).toBe(1);
     expect(retrieved!.tasks[0].title).toBe('Legacy');
+    // The migration must copy subtasks_json into the new tasks_json column (not just rely on the read fallback).
+    const row = db.prepare('SELECT tasks_json FROM execution_plans WHERE id = ?').get('legacy-1') as { tasks_json: string | null };
+    expect(row.tasks_json).not.toBeNull();
+    expect(JSON.parse(row.tasks_json!)[0].title).toBe('Legacy');
+  });
+
+  it('adds the tasks_json column on a legacy schema so decompose can persist', () => {
+    db.exec(`
+      CREATE TABLE execution_plans (
+        id TEXT PRIMARY KEY, goal TEXT NOT NULL,
+        subtasks_json TEXT NOT NULL DEFAULT '[]', stages_json TEXT NOT NULL DEFAULT '[]',
+        estimated_minutes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+
+    const decomposer = new SwarmTaskDecomposer(db);
+    // INSERT references the tasks_json column, so this throws unless ensureTables migrated.
+    const plan = decomposer.decompose('build and test');
+    expect(plan.tasks.length).toBe(2);
+    const columns = db.prepare('PRAGMA table_info(execution_plans)').all() as Array<{ name: string }>;
+    expect(columns.some((c) => c.name === 'tasks_json')).toBe(true);
   });
 });
