@@ -118,6 +118,7 @@ it('says prominently how old the runtime tool catalog is and how to sync it', as
   const age = await screen.findByTestId('catalog-age');
   expect(age.textContent).toMatch(/last synced 42 d ago/);
   expect(age.textContent).toMatch(/djimitflo_sync_mcp_catalog/);
+  expect(age.textContent).toMatch(/keeps existing catalog decisions/);
 });
 
 it('truth audit: a weeks-old catalog sync shows its date and age, not a bare time of day', async () => {
