@@ -24,7 +24,7 @@ export interface GenerateOptions {
   prompt: string; model: string; temperature?: number; maxTokens?: number; timeoutMs: number;
   /** B29: what the call is for (the caller's identity, e.g. 'self_improvement:refinement') and the experiment arm it runs
    *  in, recorded on the ledger row of every attempt. A call without one is recorded as 'untagged:generateText'. */
-  purpose?: string; experimentId?: string | null;
+  purpose?: string; callId?: string; experimentId?: string | null;
   /** B29: the caller records its own ledger row (e.g. the panel's selector row) and takes the tokens from here, so they
    *  are counted once — the transport row then carries no tokens */
   onUsage?: (usage: LlmUsage) => void;
@@ -113,7 +113,7 @@ export async function generateText(
       // UX-18: every attempt is a ledger row (consumer 'fallback', provider = endpoint id); the call itself is unchanged
       const model = endpoint.model || options.model;
       const reply = await measured({ consumer: 'fallback', model, provider: endpoint.id, taskKind: 'generate',
-        purpose: transportPurpose(options), experimentId: options.experimentId ?? null },
+        purpose: transportPurpose(options), callId: options.callId, experimentId: options.experimentId ?? null },
         () => callEndpoint(endpoint, options, fetchFn),
         (r) => (options.onUsage ? { outChars: r.text.length } : { outChars: r.text.length, tokensIn: r.tokensIn, tokensOut: r.tokensOut }));
       downUntil.delete(endpoint.id);
