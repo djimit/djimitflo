@@ -20,6 +20,9 @@ vi.hoisted(() => {
 import fs from 'fs';
 import { startHarness, makeFixtureRepo, recordObs, type Harness } from './harness';
 
+// Keep scenario admission independent of the wall clock; expiry has its own engine test.
+vi.mock('../../execution/runtime-admission', () => import('../helpers/admission-now').then((m) => m.admissionAtFixedNow()));
+
 const SUCCESS = /^(completed|succeeded|success|done|verified|certified|passed)$/;
 
 /** Every `status` value found anywhere under objects that mention `id` (deep), for a projection-wide "never success" check. */
@@ -131,7 +134,7 @@ describe('S2 prepared-but-not-started (E3)', { timeout: 120_000 }, () => {
     recordObs('S2-b', obs);
 
     expect(executed.status).toBe(200);
-    expect(executed.body.status).toBe('awaiting_approval');
+    expect(executed.body.status, executed.body.reason ?? executed.body.message).toBe('awaiting_approval');
     expect(task.body.status).toBe('awaiting_approval');
     expect(obs.started_at).toBeNull();
     expect(obs.approvals.some((a: { status: string }) => a.status === 'pending')).toBe(true);
