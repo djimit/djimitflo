@@ -288,3 +288,23 @@ it('counts an id returned by two sources once in E1 recall', () => {
   const { arms } = scoreE1(queries);
   for (const arm of ['raw', 'minmax', 'rrf'] as const) expect(arms?.[arm].recall5).toBe(1);
 });
+
+it('counts each source once per document in fusion', () => {
+  const hit = { id: 'a', source: 's', score: 2 };
+  const fused = reciprocalRankFusion([hit, hit, { ...hit, id: 'b', score: 1 }, { ...hit, source: 't' }]);
+  expect(fused.get('a')).toBeCloseTo(2 / 61, 12);
+  expect(fused.get('b')).toBeCloseTo(1 / 62, 12);
+});
+
+it('rejects repeated query identities before checking the E1 sample threshold', () => {
+  expect(() => scoreE1(Array.from({ length: 30 }, () => supportedQuery(1)))).toThrow(/duplicate query id/i);
+});
+
+it('preserves frozen input order when RRF and trust tiers tie across sources', () => {
+  const candidates = [
+    { id: 'weak', source: 's1', score: 0 },
+    { id: 'first', source: 's2', score: 2 },
+    { id: 'second', source: 's1', score: 2 },
+  ];
+  expect(rankE1Arm(candidates, 'rrf')).toEqual(['first', 'second', 'weak']);
+});

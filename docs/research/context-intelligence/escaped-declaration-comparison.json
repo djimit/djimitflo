@@ -1,0 +1,102 @@
+[
+  {
+    "baseline": {
+      "candidates": 3,
+      "scanned": 3,
+      "elapsed_ms": 110,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "escaped": {
+      "candidates": 3,
+      "scanned": 3,
+      "elapsed_ms": 124,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "symbol": "rankContextResults",
+    "sha": "53c844c48fd508433a1377e86e2c41c03c098e80"
+  },
+  {
+    "escaped": {
+      "candidates": 1,
+      "scanned": 1,
+      "elapsed_ms": 77,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "baseline": {
+      "candidates": 1,
+      "scanned": 1,
+      "elapsed_ms": 60,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "symbol": "evaluateRetrieval",
+    "sha": "53c844c48fd508433a1377e86e2c41c03c098e80"
+  },
+  {
+    "baseline": {
+      "candidates": 2,
+      "scanned": 2,
+      "elapsed_ms": 84,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "escaped": {
+      "candidates": 2,
+      "scanned": 2,
+      "elapsed_ms": 96,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "symbol": "reciprocalRankFusion",
+    "sha": "53c844c48fd508433a1377e86e2c41c03c098e80"
+  },
+  {
+    "escaped": {
+      "candidates": 1,
+      "scanned": 1,
+      "elapsed_ms": 80,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "baseline": {
+      "candidates": 1,
+      "scanned": 1,
+      "elapsed_ms": 58,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "symbol": "scoreE1",
+    "sha": "53c844c48fd508433a1377e86e2c41c03c098e80"
+  },
+  {
+    "baseline": {
+      "candidates": 1,
+      "scanned": 1,
+      "elapsed_ms": 62,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "escaped": {
+      "candidates": 1,
+      "scanned": 1,
+      "elapsed_ms": 76,
+      "status": "COMPLETE_FOR_LEXICAL_CANDIDATES",
+      "omissions": [],
+      "matches_frozen_evidence": true
+    },
+    "symbol": "pairedBootstrapCI",
+    "sha": "53c844c48fd508433a1377e86e2c41c03c098e80"
+  }
+]

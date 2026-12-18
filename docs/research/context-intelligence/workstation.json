@@ -1,0 +1,25 @@
+{
+  "backend": "ollama-loopback",
+  "model": "nomic-embed-text:latest",
+  "elapsed_ms": [
+    274.982,
+    75.881,
+    21.119,
+    21.61,
+    21.868,
+    20.969,
+    14.725,
+    16.487,
+    15.721,
+    18.798,
+    19.422,
+    14.637
+  ],
+  "status": "VERIFIED",
+  "median_subsequent_ms": 19.422,
+  "task_success": null,
+  "energy_joules": null,
+  "digest_observed_before": "b109b4b62409cdbd35b9c188c500bc9bab71c3b46342812a9a944309e5205ef4",
+  "initially_resident": false,
+  "digest_observed_after": "b109b4b62409cdbd35b9c188c500bc9bab71c3b46342812a9a944309e5205ef4"
+}

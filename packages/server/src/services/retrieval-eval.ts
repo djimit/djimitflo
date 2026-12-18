@@ -52,8 +52,13 @@ export function reciprocalRankFusion(candidates: E1Candidate[], k = 60): Map<str
   for (const c of candidates) bySource.set(c.source, [...(bySource.get(c.source) ?? []), c]);
   const fused = new Map<string, number>();
   for (const list of bySource.values()) {
-    [...list].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-      .forEach((c, i) => fused.set(c.id, (fused.get(c.id) ?? 0) + 1 / (k + i + 1)));
+    const ranked = list.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    const ids = new Set(ranked.map((candidate) => candidate.id));
+    let rank = 0;
+    for (const id of ids) {
+      rank += 1;
+      fused.set(id, (fused.get(id) ?? 0) + 1 / (k + rank));
+    }
   }
   return fused;
 }
@@ -64,7 +69,7 @@ export function rankE1Arm(candidates: E1Candidate[], arm: E1Arm, k = 60): string
     const fused = reciprocalRankFusion(candidates, k);
     const tier = new Map<string, number>();
     for (const c of candidates) tier.set(c.id, Math.min(tier.get(c.id) ?? Infinity, tierOf(c.trust_level)));
-    return [...fused.keys()].sort((a, b) => tier.get(a)! - tier.get(b)! || fused.get(b)! - fused.get(a)!);
+    return [...tier.keys()].sort((a, b) => tier.get(a)! - tier.get(b)! || fused.get(b)! - fused.get(a)!);
   }
   const asContext = candidates.map((c) => ({ source: c.source as ContextResult['source'], concept_id: c.id, score: c.score, trust_level: c.trust_level, excerpt: '' }));
   const ranked = rankContextResults(asContext, arm === 'minmax' ? { RETRIEVAL_NORMALISE_SCORES: 'true' } : {});
@@ -102,6 +107,7 @@ export interface E1Report {
  * queries the verdict is INSUFFICIENT and no metric is returned (null, never 0).
  */
 export function scoreE1(queries: E1Query[], k = 60): E1Report {
+  if (new Set(queries.map((q) => q.id)).size !== queries.length) throw new Error('E1: duplicate query id');
   const eligible = queries.filter((q) => q.relevant.length > 0 && new Set(q.candidates.map((c) => c.source)).size >= 2);
   const base = { n_eligible: eligible.length, n_excluded: queries.length - eligible.length };
   if (eligible.length < E1_MIN_QUERIES) return { ...base, verdict: 'INSUFFICIENT', primary: null, arms: null, secondary: null };

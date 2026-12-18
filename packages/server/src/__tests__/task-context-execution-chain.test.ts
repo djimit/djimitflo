@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ExecutionEngine } from '../execution/execution-engine';
+import { MockExecutor } from '../execution/executors/mock-executor';
+import { taskTrace } from '../services/execution-receipt';
+vi.mock('../execution/runtime-admission', () => import('./helpers/admission-now').then((m) => m.admissionAtFixedNow()));
 import express from 'express';
 import request from 'supertest';
 import Database from 'better-sqlite3';
@@ -32,9 +36,10 @@ describe('task context reaches the durable executor input', () => {
     db.close();
   });
 
-  it('persists one advisory snapshot and appends the same text to task.description', async () => {
+  it('preserves the intake snapshot through edits and completed local dispatch', async () => {
     const app = express();
     app.use(express.json());
+    app.use((req: any, _res, next) => { req.user = { sub: 'owner', role: 'admin' }; next(); });
     app.use('/tasks', createTaskRoutes(db));
     app.use(errorHandler);
 
@@ -59,6 +64,29 @@ describe('task context reaches the durable executor input', () => {
     const context = task.description.slice('Validate context chain\n\n'.length);
     expect(metadata.swarm_context).toBe(context);
     expect(metadata.context_snapshot.sha256).toBe(createHash('sha256').update(context).digest('hex'));
+
+    for (const patch of [{ note: 'reviewed' }, { swarm_context: 'replacement', context_snapshot: { sha256: 'changed' } }]) {
+      const updated = await request(app).patch(`/tasks/${task.id}`).send({ metadata: patch });
+      expect(updated.status).toBe(200);
+      expect(updated.body.metadata.context_snapshot).toEqual(metadata.context_snapshot);
+      expect(updated.body.metadata.swarm_context).toBe(context);
+    }
+
+    const engine = new ExecutionEngine(db);
+    const executor = new MockExecutor();
+    const started = vi.spyOn(executor, 'start');
+    engine.registerExecutor(executor);
+    const execution = await engine.executeTask(task.id, 'mock');
+    await execution.completion;
+    expect(started.mock.calls[0]?.[0].description).toBe(task.description);
+    expect(taskTrace(db, task.id)).toMatchObject({ task_id: task.id, state: 'completed', admitted_event_runtime: 'mock' });
+
+    db.prepare("UPDATE tasks SET metadata = '{}' WHERE id = ?").run(task.id);
+    const legacy = await request(app).patch(`/tasks/${task.id}`).send({
+      metadata: { note: 'legacy', context_snapshot: metadata.context_snapshot, swarm_context: context },
+    });
+    expect(legacy.status).toBe(200);
+    expect(legacy.body.metadata).toEqual({ note: 'legacy' });
 
     // Restart-equivalent retrieval produces the same bounded snapshot hash.
     const replay = await new ContextInjectionService(db).injectContextSnapshot('Context execution Validate context chain', true);
