@@ -12,3 +12,7 @@ Run on the source host with Python and SQLite FTS5. Supply the actual deployed c
 python3 reports/e-kb-20261216/lexical-replay.py /path/to/authorized/read-only-ledger.sqlite off
 python3 -m unittest discover -s reports/e-kb-20261216 -p 'test_lexical_replay.py'
 ```
+
+## Historical comparison fixed before execution
+
+The recent cohort has few explicit citations after the embedding outage. A second descriptive cohort uses at most the 200 most recent panels and their reviews created before 2026-11-23 UTC, the previously observed start of the provider failures. Use exactly the same current eligible corpus, ranking, query extraction and top-five metric. Report all panels, the denominator with eligible citations, hits, and out-of-snapshot references. This is a retrospective historical-citation comparison against today's corpus. The cohort has no human labels and is excluded from independent holdout claims. Production promotion remains outside the scope of both cohorts.
