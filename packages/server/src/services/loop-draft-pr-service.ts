@@ -1,4 +1,6 @@
 import fs from 'fs';
+import { readClassState } from './loop-auto-merge-state';
+import { reviewedRetention } from './reviewed-retention';
 import { createHash, randomUUID } from 'crypto';
 import path from 'path';
 import type { Database } from 'better-sqlite3';
@@ -363,7 +365,7 @@ export function startDraftPrRetry(db: Database, intervalMs = 15 * 60_000): (() =
   return () => clearInterval(timer);
 }
 
-export interface DraftPrRow { run_id: string; lane: string; pr_url: string; pr_number: number | null; age_days: number; outcome: string | null; survived: boolean | null; auto_merge: string | null;
+export interface DraftPrRow { retention_review?: ReturnType<typeof reviewedRetention>; run_id: string; lane: string; pr_url: string; pr_number: number | null; age_days: number; outcome: string | null; survived: boolean | null; auto_merge: string | null;
   /** E1: evolutionary settlement state (merge-survival settlementState) — `outcome` stays the GitHub poll state */
   settlement: SettlementState; settlement_reason: string; settlement_terminal: boolean; settlement_age_days: number | null;
   /** open on GitHub as merge survival last saw it (never polled = open): waits for the operator's merge or close — the
@@ -380,11 +382,12 @@ export interface DraftPrRow { run_id: string; lane: string; pr_url: string; pr_n
 /** Cockpit 3.0: a failed read gives total/unsettled/by_settlement null (unknown), not 0. */
 export function listDraftPrs(db: Database, limit = 50, now = Date.now(), env: NodeJS.ProcessEnv = process.env): { total: number | null; unsettled: number | null; by_settlement: Record<SettlementState, number> | null; closed_unmerged: number | null; rows: DraftPrRow[] } {
   const n = Math.min(100, Math.max(1, Math.floor(Number(limit)) || 50));
-  let raw: Array<{ id: string; loop_name: string; url: string; created_at: string; o: string | null; auto_merge: string | null }> = [];
+  let raw: Array<{ id: string; loop_name: string; url: string; created_at: string; o: string | null; auto_merge: string | null; decision_reason: string | null; decision_at: string | null }> = [];
   let failed = false;
   try {
     raw = db.prepare(`SELECT id, loop_name, json_extract(metadata, '$.pr_url') AS url, created_at, json_extract(metadata, '$.pr_outcome') AS o,
-        json_extract(metadata, '$.auto_merge.decision') AS auto_merge
+        json_extract(metadata, '$.auto_merge.decision') AS auto_merge, json_extract(metadata, '$.auto_merge.reason') AS decision_reason,
+        json_extract(metadata, '$.auto_merge.at') AS decision_at
       FROM loop_runs WHERE json_extract(metadata, '$.pr_url') IS NOT NULL ORDER BY created_at DESC`).all() as typeof raw;
   } catch { failed = true; /* fail-soft on a partial schema: rows empty, counts unknown */ }
   // repo dimension: the default view leaves out PRs of registered extra repos (EXTRA_REPOS_ENABLED), see merge-survival
@@ -396,10 +399,13 @@ export function listDraftPrs(db: Database, limit = 50, now = Date.now(), env: No
   const waiting = all.filter(({ o }) => open(o)).reverse(); // raw is newest first
   const rest = all.filter(({ o }) => !open(o));
   const ordered = [...waiting, ...rest.filter(({ s }) => s.state === 'MERGED_SURVIVAL_PENDING'), ...rest.filter(({ s }) => s.state !== 'MERGED_SURVIVAL_PENDING')];
+  const revocation = env.RETENTION_REVIEW_MODE === 'shadow' ? readClassState(db) : undefined;
   const rows = ordered.slice(0, Math.max(n, waiting.length)).map(({ r, o, s }) => ({
+    retention_review: revocation
+      ? reviewedRetention(r.url, s.state === 'SETTLED_REGRESSED', r.auto_merge, r.decision_reason, r.decision_at, revocation) : undefined,
     run_id: r.id, lane: r.loop_name, pr_url: r.url, pr_number: Number(/\/pull\/(\d+)/.exec(r.url)?.[1]) || null,
     age_days: +((now - Date.parse(r.created_at)) / 86_400_000).toFixed(1), outcome: typeof o?.state === 'string' ? o.state : null,
-    survived: typeof o?.survived === 'boolean' ? o.survived : null,
+    survived: s.state === 'SETTLED_SURVIVED' ? true : s.state === 'SETTLED_REGRESSED' ? false : null,
     auto_merge: r.auto_merge ?? null, // earned auto-merge decision ('audit_sample' = stays for the human)
     settlement: s.state, settlement_reason: s.reason, settlement_terminal: s.terminal, settlement_age_days: s.age_days,
     needs_operator: open(o),

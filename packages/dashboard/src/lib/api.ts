@@ -730,7 +730,8 @@ export type DraftPrs = { total: number | null; unsettled: number | null; by_sett
   rows: Array<{ run_id: string; lane: string; pr_url: string; pr_number: number | null; age_days: number; outcome: string | null; survived: boolean | null; auto_merge: string | null;
     settlement: LoopPrSettlementState; settlement_reason: string; settlement_terminal: boolean; settlement_age_days: number | null;
     /** open on GitHub (never polled = open): waits for the operator's merge or close; false = only waits or done (older servers: absent) */
-    needs_operator?: boolean }> };
+    needs_operator?: boolean;
+    retention_review?: { source_pr: number; cause: 'component_retired'; removal_commit: string } | null }> };
 export type DependencyLane = { mode: 'off' | 'shadow' | 'act'; effective_mode: 'off' | 'shadow' | 'act'; revoked_at: string | null; revoked_reason: string | null; max_per_day: number; merged_24h: number; open: number; rows: Array<{ pr_number: number; title: string; html_url: string | null; bump: string; age_days: number | null; check_state: string | null; decision: string; reason: string | null; updated_at: string }> };
 
 export type DecisionsInbox = {
