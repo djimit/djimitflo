@@ -213,8 +213,8 @@ export class ExperienceRetrievalService {
   public retrieveLocalRelevantRuns(objective: string, limit: number = 5): ExperienceResult[] {
     const words = objective.toLowerCase().split(/\s+/).filter(w => w.length > 3);
     if (words.length === 0) return [];
-    const conditions = words.map(() => 'objective LIKE ?').join(' OR ');
-    const params = words.map(w => '%' + w + '%');
+    const conditions = words.map(() => "objective LIKE ? ESCAPE '!'").join(' OR ');
+    const params = words.map(word => `%${word.replace(/[!%_]/g, '!$&')}%`);
     const rows = this.db.prepare(
       'SELECT * FROM experience_embeddings WHERE ' + conditions + ' ORDER BY created_at DESC LIMIT ?'
     ).all(...params, limit) as ExperienceRow[];
