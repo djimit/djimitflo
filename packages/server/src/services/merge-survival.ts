@@ -72,8 +72,21 @@ export type SettlementState = LoopPrSettlementState;
 export interface Settlement { state: SettlementState; reason: string; terminal: boolean; since: string | null; age_days: number | null }
 export type SettlementOutcome = Partial<Pick<PrOutcome, 'merged_at' | 'survived' | 'settled_at' | 'checked_at' | 'not_scored'>> & { state?: string | null };
 
+/** ISO timestamps with an explicit zone, or the UTC timestamp format SQLite writes. */
+export function prEvidenceTime(value: unknown): number {
+  if (typeof value !== 'string') return NaN;
+  const sqlite = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value);
+  const instant = sqlite ? value.replace(' ', 'T') + 'Z' : value;
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(instant);
+  if (!match) return NaN;
+  // Date.parse rolls some impossible days forward. Validate the local calendar day before applying the offset.
+  const day = new Date(match[1] + 'T00:00:00Z');
+  if (!Number.isFinite(day.getTime()) || !day.toISOString().startsWith(match[1] + 'T')) return NaN;
+  return Date.parse(instant);
+}
+
 export function settlementState(createdAt: string | null, outcome: SettlementOutcome | null | undefined, now: number): Settlement {
-  const t = (s: unknown) => (typeof s === 'string' && s ? Date.parse(s) : NaN);
+  const t = prEvidenceTime;
   const at = (state: SettlementState, reason: string, since: string | null | undefined, terminal = false): Settlement => {
     const ms = t(since);
     return { state, reason, terminal, since: Number.isFinite(ms) ? String(since) : null, age_days: Number.isFinite(ms) ? +((now - ms) / DAY_MS).toFixed(2) : null };
@@ -94,17 +107,20 @@ export function settlementState(createdAt: string | null, outcome: SettlementOut
   if (outcome.state === 'closed_unmerged') {
     if (outcome.merged_at) return anomaly('closed_unmerged_with_merged_at');
     if (survivedSet) return anomaly('settled_while_unmerged');
-    if (!Number.isFinite(t(outcome.settled_at))) return anomaly('closed_without_settlement');
+    const closed = prEvidenceTime(outcome.settled_at);
+    if (!Number.isFinite(closed)) return anomaly('closed_without_settlement');
+    if (closed > now) return anomaly('settled_at_in_future');
     return at('OPEN_BLOCKED', 'closed_unmerged', outcome.settled_at, true);
   }
   if (outcome.state !== 'merged') return anomaly(`unknown_state:${String(outcome.state).slice(0, 40)}`);
-  const merged = t(outcome.merged_at);
+  const merged = prEvidenceTime(outcome.merged_at);
   if (!Number.isFinite(merged)) return anomaly('merged_without_merged_at');
   if (merged > now + 60_000) return anomaly('merged_at_in_future');
   const windowEnd = merged + SURVIVAL_DAYS * DAY_MS;
   if (outcome.settled_at) {
-    const settled = t(outcome.settled_at);
+    const settled = prEvidenceTime(outcome.settled_at);
     if (!Number.isFinite(settled)) return anomaly('unparseable_settled_at');
+    if (settled > now) return anomaly('settled_at_in_future');
     if (settled < windowEnd) return anomaly('settled_before_window');
     if (survivedSet && outcome.not_scored) return anomaly('verdict_and_not_scored');
     if (survivedSet) return at(outcome.survived ? 'SETTLED_SURVIVED' : 'SETTLED_REGRESSED', outcome.survived ? 'survived' : 'removed', outcome.settled_at);
@@ -113,6 +129,27 @@ export function settlementState(createdAt: string | null, outcome: SettlementOut
   if (survivedSet) return anomaly('survived_without_settled_at');
   if (now - windowEnd > POLL_INTERVAL_MS + POLL_SLACK_MS) return anomaly('survival_check_overdue');
   return at('MERGED_SURVIVAL_PENDING', now < windowEnd ? 'within_14d_window' : 'awaiting_survival_check', outcome.merged_at);
+}
+
+/**
+ * Deterministic lookup for two retrospective research questions. A nonterminal
+ * PR leaves the eventual merger open. Retention needs its own dated observation.
+ */
+export function prClaimEvidence(claim: 'merger' | 'retention', outcome: SettlementOutcome | null, now: number) {
+  if (claim === 'merger') {
+    let verdict: boolean | null = null;
+    if (outcome?.state === 'merged' && prEvidenceTime(outcome.merged_at) <= now) verdict = true;
+    if (outcome?.state === 'closed_unmerged'
+        && settlementState(null, outcome, now).reason === 'closed_unmerged') verdict = false;
+    return { evidence: 'merge_state_record' as const, verdict };
+  }
+  let verdict: boolean | null = null;
+  if (outcome?.settled_at) {
+    const settlement = settlementState(null, outcome, now);
+    if (settlement.state === 'SETTLED_SURVIVED') verdict = true;
+    if (settlement.state === 'SETTLED_REGRESSED') verdict = false;
+  }
+  return { evidence: 'dated_survival_verdict' as const, verdict };
 }
 
 /** Survival over settled states only: SETTLED_SURVIVED / (SETTLED_SURVIVED + SETTLED_REGRESSED); pending and anomalies are in neither. */

@@ -68,6 +68,12 @@ Steps, one PR each, each behind `MAKER_UID_SEPARATION=on`:
    - **Parent:** sets `PR_SET_KEEPCAPS`, drops to 1001/1001/1001, `capset` keeps only CAP_KILL. It relays
      TERM/INT/HUP to the child's group, SIGKILLs that group when it exits, and exits with the child's status.
    - **Tests:** an image test runs `scripts/maker-uid-probe.sh` through the helper, plus cancel and timeout of a 1002 child.
+   - **Status:** built (`tools/run-as-maker/run-as-maker.c`, installed by the Dockerfile; nothing calls it yet).
+     `bash scripts/run-as-maker-test.sh` builds it in a throwaway container and checks the list above (22 checks,
+     passed 2026-12-12 on Docker 29.10 / amd64). Differences from the sketch: the parent drops to the caller's real
+     uid/gid instead of a hard-coded 1001; the child also closes every fd above stderr; with the setuid bit ignored
+     (no-new-privileges) the helper exits 125 and runs nothing. Known limit: SIGKILL of the helper kills the direct
+     child only, not that child's descendants; TERM reaches the whole group.
    - **Trade-off:** this needs NoNewPrivs 0 on the container. Docker `no-new-privileges` (sandbox-runner P1 flags) would
      disable the helper. Decide that before turning it on.
 2. **Spawn.** In `on`, `spawnRuntime` runs `helper [command, ...args]` for maker leases only. The probe goes through the same

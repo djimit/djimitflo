@@ -1,8 +1,10 @@
 import net from 'node:net';
 
-// On macOS a wildcard listener can share an ephemeral port with another process's
-// IPv4 loopback listener. SuperTest 7.3.2 binds its own server to 127.0.0.1.
-// Hand-rolled listen(0, callback) tests need the same isolation.
+/**
+ * Bind ephemeral test servers to IPv4 loopback on macOS, where a wildcard
+ * listener can share its port with another process bound to 127.0.0.1.
+ * SuperTest already binds its own server explicitly to 127.0.0.1.
+ */
 if (process.platform === 'darwin') {
   const originalListen = net.Server.prototype.listen;
   net.Server.prototype.listen = function patchedListen(this: net.Server, ...args: unknown[]) {
