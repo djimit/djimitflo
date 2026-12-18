@@ -302,7 +302,7 @@ export const FITNESS_CONTRACTS: readonly FitnessContract[] = [
     comparison: { kind: 'none', ref: null }, decision_rule: 'fleetSourceGate: a source with ≥ 50 judged discoveries and 0 jev yes stops being ingested', inheritance: null, status: 'circular',
     note: 'An LLM label decides admission and an LLM label scores the source; the only outcome link (verified proposals citing a ref) is empty.' },
   // honest-numbers.ts commonsYield (Commons children verified vs the refinement base rate, Clopper-Pearson); commons-grounding.ts
-  { component: 'commons_refinements', class: 'discovery', name: 'Commons refinements', unit: 'one refinement from a valid Commons grounding', flags: ['COMMONS_GROUNDING_APPLY', 'AUTONOMOUS_LURES_ENABLED'],
+  { component: 'commons_refinements', class: 'discovery', name: 'Commons refinements', unit: 'one refinement from a valid Commons grounding', flags: ['COMMONS_GROUNDING_APPLY', 'AUTONOMOUS_LURES_ENABLED', 'COMMONS_TARGET_TO_MAKER'],
     outcome: { metric: `${VERIFIED} of Commons children`, source: "self_improvements.status of Commons children (commonsYield)", independence: 'independent' },
     cost: { ...NO_COST }, comparison: { kind: 'benchmark', ref: "refinement base rate (self_improvements source 'refinement')" }, decision_rule: null, inheritance: null, status: 'measured_no_selection',
     note: "Verdict 'below system' is reported only." },

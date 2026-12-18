@@ -54,6 +54,11 @@ COPY packages/mcp-server/src packages/mcp-server/src
 # Build all workspaces
 RUN npm run build
 
+# run-as-maker (MAKER_UID_SEPARATION follow-up step 1): static, so the setuid binary loads no shared object. Last in the
+# stage: a change to it rebuilds nothing else. Test: scripts/run-as-maker-test.sh
+COPY tools/run-as-maker/run-as-maker.c /tmp/run-as-maker.c
+RUN gcc -static -O2 -Wall -Wextra -Werror -o /build/run-as-maker /tmp/run-as-maker.c
+
 # Stage 2: Production runtime
 FROM ${NODE_IMAGE} AS runner
 # apt downloads from the Debian mirror stalled forever three times (2026-09-25/26, apt http method at 0% CPU):
@@ -71,7 +76,7 @@ RUN apt-get update && \
 # gh CLI: djimitflo's own PR review service shells out to it for PR
 # comments and Check Runs (see GithubPrReviewService). Static .deb, no
 # third-party apt repo needed; pinned like the other global installs below.
-ARG GH_CLI_VERSION=2.105.0
+ARG GH_CLI_VERSION=2.108.0
 RUN ARCH="$(dpkg --print-architecture)" && \
     curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/gh.deb "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/gh_${GH_CLI_VERSION}_linux_${ARCH}.deb" && \
     dpkg -i /tmp/gh.deb && \
@@ -119,7 +124,10 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Remove the compatibility patch when npm ships native tar 8 support in every bundled caller.
-RUN --mount=type=bind,source=tools/npm-tar8,target=/tmp/npm-tar8 \
+# COPY, not `RUN --mount=type=bind`: the VPS builds with the legacy builder (no buildx), which refuses --mount; the
+# deploy of 9458e75b failed on it (2026-12-13). The patch files stay in this layer (about 30 KB).
+COPY tools/npm-tar8 /tmp/npm-tar8
+RUN \
     npm install --global npm@12.0.2 && \
     npm install --global --prefix /tmp/npm-patches \
       brace-expansion@5.0.11 ip-address@10.3.1 tar@8.1.2 undici@7.30.1 && \
@@ -128,7 +136,8 @@ RUN --mount=type=bind,source=tools/npm-tar8,target=/tmp/npm-tar8 \
     rm -rf node_modules/tar && \
     cp -a /tmp/npm-patches/lib/node_modules/. /usr/local/lib/node_modules/npm/node_modules/ && \
     rm -rf /tmp/npm-patches && \
-    sh /tmp/npm-tar8/smoke.sh
+    sh /tmp/npm-tar8/smoke.sh && \
+    rm -rf /tmp/npm-tar8
 
 # Copy built artifacts from builder stage
 COPY --from=builder /build/packages/shared/dist packages/shared/dist
@@ -169,6 +178,10 @@ RUN mkdir -p /app/packages/knowledge/skills /app/packages/knowledge/context /app
 # layers so it invalidates no cached install step.
 RUN groupadd -g 1002 maker && \
     useradd -u 1002 -g maker -M -d /nonexistent -s /usr/sbin/nologin maker
+# The helper that starts a command as that uid: setuid root, executable by the server's group only, target uid fixed in
+# the binary. Nothing calls it yet (step 2 of the follow-up wires it into maker leases behind MAKER_UID_SEPARATION=on).
+COPY --from=builder /build/run-as-maker /usr/local/lib/djimitflo/run-as-maker
+RUN chown root:djimitflo /usr/local/lib/djimitflo/run-as-maker && chmod 4750 /usr/local/lib/djimitflo/run-as-maker
 
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
