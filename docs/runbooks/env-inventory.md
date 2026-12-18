@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 678
-- In the registry: 190
-- In the runbook: 240
+- Read by the server: 683
+- In the registry: 195
+- In the runbook: 245
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -82,6 +82,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMMITTEE_SWARM_ENABLED` | yes | yes | `services/committee-swarm.ts` |
 | `COMMONS_AGENDA_FROM_FAILURES` | no | no | `services/agent-communication-service.ts`, `services/value-allocator.ts` |
 | `COMMONS_AGENDA_GROUNDING` | no | yes | `services/commons-grounding.ts`, `services/value-allocator.ts` |
+| `COMMONS_APPROVAL_CONTEXT_MODE` | yes | yes | `services/approval-context.ts` |
 | `COMMONS_EVIDENCE_PACK_ENABLED` | no | yes | `services/commons-evidence-pack.ts`, `services/value-allocator.ts` |
 | `COMMONS_EVIDENCE_ROOM_MODE` | yes | yes | `services/commons-evidence-room.ts` |
 | `COMMONS_FALSIFIER_AGENTS` | no | no | `services/commons-falsifier.ts` |
@@ -97,11 +98,13 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMMONS_SIGNAL_BRIDGE_MODE` | yes | yes | `services/commons-signal-bridge.ts`, `services/self-improvement-service.ts` |
 | `COMMONS_SIGNAL_PROJECT_ROOM` | yes | yes | `services/commons-signal-bridge.ts` |
 | `COMMONS_SIGNAL_PROPOSALS_MAX_PER_DAY` | yes | yes | `services/self-improvement-service.ts` |
+| `COMMONS_TARGET_TO_MAKER` | yes | yes | `services/loop-service.ts` |
 | `COMMONS_THREAD_GATE_ENABLED` | yes | yes | `services/agent-social-autopilot-service.ts`, `services/value-allocator.ts` |
 | `COMPLIANCE_REPORT_INTERVAL_HOURS` | no | no | `services/compliance-report-scheduler.ts` |
 | `COMPLIANCE_REPORT_SCHEDULER_ENABLED` | no | no | `services/compliance-report-scheduler.ts` |
 | `COMPLIANCE_REPORT_TYPE` | no | no | `services/compliance-report-scheduler.ts` |
 | `CONTENT_DRAFTS_MODE` | yes | yes | `index.ts`, `services/content-drafts.ts` |
+| `CONTENT_DRAFT_CALL_LINK_MODE` | yes | yes | `services/content-drafts.ts` |
 | `CONTENT_SAFETY_429_PAUSE_MS` | no | no | `services/content-safety.ts` |
 | `CONTENT_SAFETY_CHUNKING` | no | yes | `services/content-safety.ts` |
 | `CONTENT_SAFETY_IGNORE_CATEGORIES` | no | yes | `services/content-safety.ts` |
@@ -362,6 +365,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `JEV_CHALLENGER_SAMPLE` | no | no | `services/judgment-service.ts` |
 | `JWT_EXPIRES_IN` | no | no | `services/auth-service.ts` |
 | `JWT_SECRET` | no | no | `config/env.ts`, `services/auth-service.ts` +1 |
+| `KB_CANDIDATE_EVIDENCE_MODE` | yes | yes | `services/kb-corpus.ts` |
 | `KB_CONTEXT_ENABLED` | yes | yes | `services/kb-corpus.ts` |
 | `KNOWLEDGE_GAP_MODE` | yes | yes | `services/knowledge-gaps.ts` |
 | `KNOWLEDGE_MAINTENANCE_ENABLED` | no | no | `services/knowledge-maintenance-service.ts` |
@@ -576,6 +580,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `RETENTION_DAYS` | no | no | `services/retention-service.ts` |
 | `RETENTION_ENABLED` | no | no | `services/retention-service.ts` |
 | `RETENTION_INTERVAL_HOURS` | no | no | `services/retention-service.ts` |
+| `RETENTION_REVIEW_MODE` | yes | yes | `services/loop-draft-pr-service.ts` |
 | `RETENTION_RUN_ON_STARTUP` | no | no | `services/retention-service.ts` |
 | `RETRIEVAL_NORMALISE_SCORES` | no | yes | `services/context-injection-service.ts` |
 | `REVIEW_EVIDENCE_REPO_PATH` | no | no | `services/self-improvement-agent-review-service.ts` |
