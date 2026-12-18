@@ -9,6 +9,8 @@ class PanelEvidence(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.executescript("""
+            CREATE TABLE specialist_panels(id, metadata);
+            CREATE TABLE memory_candidates(id, metadata, status, memory_type);
             CREATE TABLE judgments(subject_id,reason,created_at,judgment,subject_type,decision);
             CREATE TABLE specialist_reviews(panel_id,evidence_refs_json,updated_at,status);
             CREATE TABLE self_improvements(panel_id,id,status);
@@ -56,3 +58,13 @@ class PanelEvidence(unittest.TestCase):
             self.db.rollback()
         self.db.execute("UPDATE loop_runs SET created_at='2026-01-02 11:00:00'")
         self.assertEqual(report(self.db)["proposals_with_later_run"], 0)
+
+    def test_require_reciprocal_memory_identity(self):
+        self.db.execute("""INSERT INTO specialist_panels VALUES ('p','{"memory_candidate_id":"m"}')""")
+        self.db.execute("""INSERT INTO memory_candidates VALUES
+            ('m','{"review_panel_id":"other"}','promoted','operational_memory')""")
+        self.assertEqual(report(self.db)["citing_memory_panels"], 0)
+        self.db.execute("""UPDATE memory_candidates SET metadata='{"review_panel_id":"p"}'""")
+        result = report(self.db)
+        self.assertEqual(result["citing_memory_panels"], 1)
+        self.assertEqual(result["promoted_operational_memory_panels"], 1)

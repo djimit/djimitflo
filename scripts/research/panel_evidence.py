@@ -60,6 +60,21 @@ def report(db):
             continue
         linked[panel] = min(stamp, linked.get(panel, stamp))
 
+    memory_panels = set()
+    promoted = set()
+    rejected = set()
+    for panel, status, kind in db.execute("""
+        SELECT p.id, m.status, m.memory_type FROM specialist_panels p
+        JOIN memory_candidates m ON m.id=json_extract(p.metadata, '$.memory_candidate_id')
+        WHERE json_extract(m.metadata, '$.review_panel_id')=p.id
+    """):
+        if panel in cited:
+            memory_panels.add(panel)
+            if status == "promoted" and kind == "operational_memory":
+                promoted.add(panel)
+            if status == "rejected":
+                rejected.add(panel)
+
     proposals = set()
     with_run = set()
     completed = set()
@@ -87,7 +102,12 @@ def report(db):
             completed.add(proposal)
             if status == "verified":
                 verified.add(proposal)
-    return dict(later_run_states=dict(run_states), panels_with_parseable_retrieval=len(retrievals), unreadable_retrievals=unreadable,
+    return dict(citing_memory_panels=len(memory_panels),
+                promoted_operational_memory_panels=len(promoted),
+                rejected_memory_panels=len(rejected),
+                promoted_with_exact_prior_match=len(promoted & exact),
+                promoted_including_annotated=len(promoted.intersection(linked)),
+                later_run_states=dict(run_states), panels_with_parseable_retrieval=len(retrievals), unreadable_retrievals=unreadable,
                 malformed_reviews=malformed, panels_citing_kb=len(cited),
                 exact_match_panels=len(exact), including_annotated_panels=len(linked), linked_proposals=len(proposals),
                 proposals_with_later_run=len(with_run), with_completed_nonmanual_maker=len(completed),
