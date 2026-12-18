@@ -76,6 +76,7 @@ import { loopStopConditionEvidence } from './loop-stop-conditions';
  * Aggregates only: no prompts, diffs, tokens or hosts.
  */
 export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
+  { name: 'MCP_OBSERVABILITY_MODE', acting: false },
   { name: 'UX_NAVIGATION_DISCOVERY_MODE', acting: false }, // dashboard navigation UI only (routes/health.ts); no loop decision reads it
   { name: 'SKILL_FIRST_MODE', acting: true },
   { name: 'DJIMITSEC_SCAN_MODE', acting: true },

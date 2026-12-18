@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 /** A SKILL.md skill with a verified delivered source outcome, a certified baseline evaluation and a pinned 30-case corpus. */
-function fixture() {
+function fixture(improvedCases = 30) {
   new SkillEvolutionEngine(db);
   const skillDir = path.join(root, 'skills', 'test-skill'); fs.mkdirSync(skillDir, { recursive: true });
   fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: test-skill\ndescription: fixture\n---\nUse one check.\n');
@@ -71,7 +71,7 @@ function fixture() {
   /** A fixture evaluator: every non-baseline instruction set scores 4, the baseline 3. */
   const evaluator = { runEval: async (_id: string, _categories: unknown, _model: string, ids: string[], subject: any) => {
     const id = `eval-${++calls}`;
-    const score = subject.contentHash === baseline.contentHash ? 3 : 4;
+    const score = subject.contentHash === baseline.contentHash ? 3 : 3 + improvedCases / 30;
     db.prepare(`INSERT INTO openmythos_eval_runs (id, agent_id, status, total_cases, completed_cases, overall_score, metadata, started_at, finished_at)
       VALUES (?, 'test-skill', 'completed', 30, 30, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z')`)
       .run(id, score, JSON.stringify({ corpus_sha256: corpusHash,
@@ -82,7 +82,7 @@ function fixture() {
         generation_options: { temperature: 0, seed: 0, num_predict: 1024 }, skill_content_hash: subject.contentHash }));
     return { id, agentId: 'test-skill', status: 'completed', totalCases: 30, completedCases: 30,
       overallScore: score, categoryScores: {},
-      results: ids.map((caseId) => ({ caseId, category: 'fixture', difficulty: 1, response: 'ok', judgeScore: score,
+      results: ids.map((caseId, index) => ({ caseId, category: 'fixture', difficulty: 1, response: 'ok', judgeScore: score > 3 && index < improvedCases ? 4 : 3,
         judgeRationale: 'fixture', scoringSource: 'oracle' as const, oraclePass: true, latencyMs: 10, status: 'completed' as const })),
       startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:01:00Z' };
   } };
@@ -91,6 +91,13 @@ function fixture() {
   const compare = (candidateId: string) => service.compare(candidateId, loader, evaluator as any, { model: 'fixture-model', caseIds, actor: 'reviewer' });
   return { skillsDir, loader, baseline, service, corpusPath, create, compare };
 }
+
+it('holds a small aggregate gain with only one winning pair', async () => {
+  const { create, compare } = fixture(1);
+  const comparison = await compare(create('two checks').id);
+  expect(comparison.verdict).toBe('INCONCLUSIVE');
+  expect(comparison.manifest.paired).toMatchObject({ wins: 1, losses: 0, ties: 29, two_sided_sign_p: 1 });
+});
 
 it('creates an immutable instruction candidate, compares pinned cases, activates and rolls it back', async () => {
   const { loader, baseline, service, corpusPath, create, compare } = fixture();
@@ -111,6 +118,7 @@ it('creates an immutable instruction candidate, compares pinned cases, activates
 
   const compared = await compare(candidate.id);
   expect(compared.verdict).toBe('PASS');
+  expect(compared.manifest.paired).toMatchObject({ wins: 30, losses: 0, mean_score_difference: 1 });
   process.env.OPENMYTHOS_SUBJECT_MODEL_DIGEST = 'stale-digest';
   expect(() => service.activate(candidate.id)).toThrow('SKILL_EVOLUTION_EVALUATION_IDENTITY_STALE');
   process.env.OPENMYTHOS_SUBJECT_MODEL_DIGEST = 'm'.repeat(64);

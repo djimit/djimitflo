@@ -80,6 +80,7 @@ export interface ContextSnapshot {
   text: string;
   sha256: string;
   sources: string[];
+  source_states?: Partial<Record<ContextResult['source'], 'disabled' | 'unavailable' | 'empty' | 'used' | 'omitted'>>;
   advisory: true;
   independently_reviewed: false;
   /** Sources skipped because they are incompatible/unreachable — distinct from "no matching memory" (CODE-002). */
@@ -107,26 +108,36 @@ export class ContextInjectionService {
 
     const { results, unavailable } = await this.collect(taskDescription, storeFilter);
     const ranked = this.rankByTrust(results);
-    const truncated = this.truncateToTokenBudget(ranked, MAX_CONTEXT_TOKENS);
-
     const unavailableField = unavailable.length > 0 ? { unavailable } : {};
-    if (truncated.length === 0) return { text: '', sha256: createHash('sha256').update('').digest('hex'), sources: [], advisory: true, independently_reviewed: false, ...unavailableField };
-
     const lines = ['## Context (Swarm + Knowledge)', ''];
-    for (const r of truncated) {
+    const sources = new Set<ContextResult['source']>();
+    let chars = lines.join('\n').length;
+    for (const r of ranked) {
       const src = r.source === 'qdrant_swarm' ? 'memory' : r.source === 'okf_search' ? 'knowledge' : r.source === 'djimitkb_search' ? 'djimitkb' : 'related';
       const trust = r.trust_score !== undefined
         ? ` [trust:${r.trust_score.toFixed(2)}]`
         : (r.trust_level ? ` [${r.trust_level}]` : '');
-      lines.push(`### ${r.title || r.concept_id || src}${trust}`);
-      lines.push(r.excerpt.slice(0, 300));
+      const block = [`### ${r.title || r.concept_id || src}${trust}`];
+      block.push(r.excerpt.slice(0, 300));
       // G2: provenance line — the receiver sees which run + evidence produced this memory
       // (enables trust-gated handoff; a checker can reject low-trust/unprovenanced memory).
       if (r.provenance_run || (r.evidence_refs && r.evidence_refs.length > 0)) {
-        lines.push(`_provenance: run=${r.provenance_run || '?'} · evidence=${(r.evidence_refs || []).length}ref(s)_`);
+        block.push(`_provenance: run=${r.provenance_run || '?'} · evidence=${(r.evidence_refs || []).length}ref(s)_`);
       }
-      lines.push('');
+      const section = block.join('\n') + '\n';
+      if (chars + section.length + 1 > MAX_CONTEXT_TOKENS * 4) continue;
+      chars += section.length + 1;
+      lines.push(section);
+      sources.add(r.source);
     }
+    const states: NonNullable<ContextSnapshot['source_states']> = {};
+    const configured = { qdrant_swarm: !!qdrantUrl(), okf_search: !!qdrantUrl(), djimitkb_search: !!djimitkbMcpUrl() };
+    for (const source of Object.keys(configured) as Array<keyof typeof configured>) {
+      const included = sources.has(source) || (source === 'okf_search' && sources.has('okf_related'));
+      states[source] = !configured[source] ? 'disabled' : unavailable.some((row) => row.source === source) ? 'unavailable'
+        : included ? 'used' : results.some((row) => row.source === source) ? 'omitted' : 'empty';
+    }
+    if (!sources.size) return { source_states: states, text: '', sha256: createHash('sha256').update('').digest('hex'), sources: [], advisory: true, independently_reviewed: false, ...unavailableField };
 
     const result = lines.join('\n');
     // G25: sanitize retrieved context before injection (prompt injection defense).
@@ -135,7 +146,8 @@ export class ContextInjectionService {
     return {
       text,
       sha256: createHash('sha256').update(text).digest('hex'),
-      sources: [...new Set(truncated.map((result) => result.source))],
+      sources: [...sources],
+      source_states: states,
       advisory: true,
       independently_reviewed: false,
       ...unavailableField,
@@ -159,8 +171,8 @@ export class ContextInjectionService {
         results.push(...r.results);
         if (r.unavailable) unavailable.push({ source: 'qdrant_swarm', reason: r.unavailable });
       }),
-      this.searchOkfMcp(taskDescription).then((r) => results.push(...r)),
-      this.searchDjimitKB(taskDescription).then((r) => results.push(...r)),
+      this.searchOkfMcp(taskDescription).then((r) => results.push(...r)).catch((error: Error) => unavailable.push({ source: 'okf_search', reason: error.message })),
+      this.searchDjimitKB(taskDescription).then((r) => results.push(...r)).catch((error: Error) => unavailable.push({ source: 'djimitkb_search', reason: error.message })),
     ];
     if (this.experienceRetrieval) {
       searches.push(this.experienceRetrieval.retrieveRelevantRuns(taskDescription, 5).then((expResults) => {
@@ -244,53 +256,49 @@ export class ContextInjectionService {
 
   private async searchOkfMcp(query: string): Promise<ContextResult[]> {
     const results: ContextResult[] = [];
-    if (!qdrantUrl()) return results;
+    if (!qdrantUrl()) throw new Error('QDRANT_URL unset');
 
-    try {
-      const embedRes = await fetchJsonWithTimeout<{ embedding: number[] }>(`${OLLAMA_URL}/api/embeddings`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'nomic-embed-text:latest', prompt: query }),
-      }, this.fetchTimeoutMs);
-      if (!embedRes.ok) return [];
-      const vector = embedRes.json?.embedding;
+    const embedRes = await fetchJsonWithTimeout<{ embedding: number[] }>(`${OLLAMA_URL}/api/embeddings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'nomic-embed-text:latest', prompt: query }),
+    }, this.fetchTimeoutMs);
+    if (!embedRes.ok || !embedRes.json?.embedding?.length) throw new Error(`OKF embedding unavailable (HTTP ${embedRes.status})`);
+    const vector = embedRes.json?.embedding;
 
-      const searchRes = await fetchJsonWithTimeout<{ result: any[] }>(`${qdrantUrl()}/collections/${OKF_COLLECTION}/points/search`, {
-        method: 'POST',
-        headers: qdrantHeaders(),
-        body: JSON.stringify({ vector, limit: 3, with_payload: true, score_threshold: MIN_SCORE }),
-      }, this.fetchTimeoutMs);
-      if (!searchRes.ok) return [];
-      const hits = searchRes.json?.result || [];
+    const searchRes = await fetchJsonWithTimeout<{ result: any[] }>(`${qdrantUrl()}/collections/${OKF_COLLECTION}/points/search`, {
+      method: 'POST',
+      headers: qdrantHeaders(),
+      body: JSON.stringify({ vector, limit: 3, with_payload: true, score_threshold: MIN_SCORE }),
+    }, this.fetchTimeoutMs);
+    if (!searchRes.ok || !Array.isArray(searchRes.json?.result)) throw new Error(`OKF search unavailable (HTTP ${searchRes.status})`);
+    const hits = searchRes.json?.result || [];
 
-      for (const h of hits) {
-        results.push({
-          source: 'okf_search',
-          concept_id: h.payload?.concept_id,
-          title: h.payload?.title,
-          type: h.payload?.type,
-          score: h.score,
-          excerpt: h.payload?.content_excerpt || '',
-          trust_level: h.payload?.trust_level,
-        });
+    for (const h of hits) {
+      results.push({
+        source: 'okf_search',
+        concept_id: h.payload?.concept_id,
+        title: h.payload?.title,
+        type: h.payload?.type,
+        score: h.score,
+        excerpt: h.payload?.content_excerpt || '',
+        trust_level: h.payload?.trust_level,
+      });
 
-        if (h.payload?.concept_id) {
-          const related = this.readOkfConcept(h.payload.concept_id);
-          if (related) {
-            results.push({
-              source: 'okf_related',
-              concept_id: h.payload.concept_id,
-              title: h.payload.title + ' (related)',
-              type: h.payload.type,
-              score: (h.score || 0) - 0.05,
-              excerpt: related.slice(0, 300),
-              trust_level: h.payload?.trust_level,
-            });
-          }
+      if (h.payload?.concept_id) {
+        const related = this.readOkfConcept(h.payload.concept_id);
+        if (related) {
+          results.push({
+            source: 'okf_related',
+            concept_id: h.payload.concept_id,
+            title: h.payload.title + ' (related)',
+            type: h.payload.type,
+            score: (h.score || 0) - 0.05,
+            excerpt: related.slice(0, 300),
+            trust_level: h.payload?.trust_level,
+          });
         }
       }
-    } catch {
-      // OKF search failed, return empty
     }
 
     return results;
@@ -309,40 +317,26 @@ export class ContextInjectionService {
 
 
   private async searchDjimitKB(query: string): Promise<ContextResult[]> {
-    if (!djimitkbMcpUrl()) return [];
-    try {
-      const res = await fetchJsonWithTimeout<{ results: Array<{
-        title: string; path: string; type: string; score: number;
-        tags: string[]; date: string; excerpt: string; chunk_index: number;
-      }> }>(`${djimitkbMcpUrl()}/search?q=${encodeURIComponent(query)}&limit=3`, {}, this.fetchTimeoutMs);
-      if (!res.ok) return [];
+    if (!djimitkbMcpUrl()) throw new Error('DJIMITKB_MCP_URL unset');
+    const res = await fetchJsonWithTimeout<{ results: Array<{
+      title: string; path: string; type: string; score: number;
+      tags: string[]; date: string; excerpt: string; chunk_index: number;
+    }> }>(`${djimitkbMcpUrl()}/search?q=${encodeURIComponent(query)}&limit=3`, {}, this.fetchTimeoutMs);
+    if (!res.ok || !Array.isArray(res.json?.results)) throw new Error(`KB search unavailable (HTTP ${res.status})`);
 
-      return (res.json?.results || []).map((r: any) => ({
-        source: 'djimitkb_search' as const,
-        title: r.title,
-        type: r.type,
-        score: r.score,
-        excerpt: r.excerpt || '',
-        trust_level: r.type === 'entity' ? 'approved' : r.type === 'report' ? 'validated' : 'agent_generated',
-      }));
-    } catch {
-      return [];
-    }
+    return (res.json?.results || []).map((r: any) => ({
+      source: 'djimitkb_search' as const,
+      title: r.title,
+      type: r.type,
+      score: r.score,
+      excerpt: r.excerpt || '',
+      trust_level: r.type === 'entity' ? 'approved' : r.type === 'report' ? 'validated' : 'agent_generated',
+    }));
+
   }
 
   private rankByTrust(results: ContextResult[]): ContextResult[] {
     return rankContextResults(results);
   }
 
-  private truncateToTokenBudget(results: ContextResult[], maxTokens: number): ContextResult[] {
-    const kept: ContextResult[] = [];
-    let usedTokens = 0;
-    for (const r of results) {
-      const tokens = Math.ceil(r.excerpt.length / 4);
-      if (usedTokens + tokens > maxTokens) break;
-      kept.push(r);
-      usedTokens += tokens;
-    }
-    return kept;
-  }
 }

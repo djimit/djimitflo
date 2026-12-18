@@ -1,4 +1,5 @@
 import type { Database } from 'better-sqlite3';
+import { withoutHiddenChecks } from './fail-before-pass-after';
 import { realRunSql } from './synthetic-runs';
 import { wilson } from './evolution-estimators';
 import { metricRef, usageEvents, type UsageEvent } from './cost-ledger';
@@ -77,11 +78,32 @@ export function learningCurveView(db: Database, now = Date.now(), days = 7, runL
   const byRun = new Map<string, UsageEvent[]>();
   for (const e of usageEvents(db, usageSince, until, { now }).events) if (e.run_id) byRun.set(e.run_id, [...(byRun.get(e.run_id) ?? []), e]);
 
+  type Lease = { loop_run_id: string; role: string; status: string; metadata: string };
+  const leases = safeAll<Lease>(db, `
+    SELECT loop_run_id, role, status,
+      CASE WHEN role='maker' AND json_valid(metadata) THEN json_object('diff_lines', json_extract(metadata,'$.diff_lines'),
+        'deterministic_checks', json_extract(metadata,'$.deterministic_checks')) END AS metadata FROM worker_leases
+    WHERE loop_run_id IN (SELECT value FROM json_each(?)) AND role IN ('maker','checker')
+    ORDER BY created_at DESC, rowid DESC`, JSON.stringify(latest.map((run) => run.id)));
+  const roles = new Map<string, Map<string, Lease>>();
+  for (const lease of leases) {
+    const byRole = roles.get(lease.loop_run_id) ?? new Map<string, Lease>();
+    if (!byRole.has(lease.role)) byRole.set(lease.role, lease);
+    roles.set(lease.loop_run_id, byRole);
+  }
   const runs = latest.map((r) => {
     const metadata = parse(r.metadata);
     const usage = summarizeUsage(byRun.get(r.id) ?? []);
+    const gym = metadata.gym_result as { status?: unknown; diff_ref?: unknown } | null;
+    const maker = roles.get(r.id)?.get('maker');
+    const makerMetadata = parse(maker?.metadata);
+    const checks = Array.isArray(makerMetadata.deterministic_checks) ? withoutHiddenChecks(makerMetadata.deterministic_checks) : [];
+    const evidence = { maker_lease: maker?.status ?? null, checker_lease: roles.get(r.id)?.get('checker')?.status ?? null,
+      diff_lines: typeof makerMetadata.diff_lines === 'number' ? makerMetadata.diff_lines : null,
+      checks_passed: checks.length ? checks.every((check) => check?.status === 'pass') : null,
+      gym_result: typeof gym?.status === 'string' ? gym.status : null, diff_ref: typeof gym?.diff_ref === 'string' ? gym.diff_ref : null };
     return {
-      run_id: r.id, created_at: r.created_at,
+      run_id: r.id, created_at: r.created_at, evidence,
       /** binary run status (status = completed), not a rate */
       success: r.status === 'completed',
       retries: Number(metadata.retry_count) || 0,

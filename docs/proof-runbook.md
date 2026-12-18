@@ -7,6 +7,24 @@
 - Database migrated (`npm run build && npm run dev:server` auto-migrates)
 - OpenSpec validates: `openspec validate complete-swarm-platform --strict`
 
+## Mission Control checkout
+
+Run Proof uses the server-side Git checkout for maker and checker worktrees.
+An explicit `PROOF_RUN_REPOSITORY_PATH` takes precedence over
+`LOOP_DAEMON_REPOSITORY_PATH`. Local development falls back to the server
+working directory when both are unset. Run this read-only check as the
+service user inside the running container before a real proof:
+
+```sh
+repo=${PROOF_RUN_REPOSITORY_PATH:-${LOOP_DAEMON_REPOSITORY_PATH:-$PWD}}
+git -C "$repo" rev-parse --show-toplevel HEAD
+```
+
+For the deployed loop checkout, expect the mounted repository root followed by
+the release commit. Worktree creation also needs write access to the Git
+directory and worktree root. Plan Capacity previews worker eligibility from
+leases. A successful capacity preview does not exercise this checkout.
+
 ## Step 1: Capture Pre-Run Zero-State
 
 ```bash

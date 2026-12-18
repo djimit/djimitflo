@@ -302,25 +302,29 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
     },
     async ({ apply = false }) => {
       const toolRows = getRegisteredToolRows(server);
-      const existingTools = new Set(rows(dbHandle, 'SELECT name FROM mcp_tools WHERE server_id = ?', 'djimitflo-runtime').map((row) => String(row.name)));
-      const toCreate = toolRows.filter((row) => !existingTools.has(row.name));
-      const toUpdate = toolRows.filter((row) => existingTools.has(row.name));
+      if (!toolRows.length) throw new Error('Cannot sync an empty runtime registry');
+      const missingToolNames = () => {
+        const existing = new Set(rows(dbHandle, 'SELECT name FROM mcp_tools WHERE server_id = ?', 'djimitflo-runtime').map((row) => row.name));
+        return toolRows.map((row) => row.name).filter((name) => !existing.has(name));
+      };
 
       if (!apply) {
+        const missing = missingToolNames();
         return text({
           apply: false,
           server: 'djimitflo-runtime',
-          would_create_tools: toCreate.length,
-          would_update_tools: toUpdate.length,
+          would_create_tools: missing.length,
+          would_create_tool_names: missing,
+          would_update_tools: toolRows.length - missing.length,
           tool_names: toolRows.map((row) => row.name),
-          next: 'rerun with apply=true to write mcp_servers, mcp_tools, and mcp_tool_permissions rows',
+          next: 'apply=true refreshes inventory and keeps existing catalog decisions',
         });
       }
       requireLiveMode(dbHandle);
-      // Writes the catalog the /mcp-permissions page shows; the HTTP twins (POST /mcp/servers, PATCH /mcp/permissions) need manage:config.
       requireMcpPermission('manage:config');
 
       const write = dbHandle.db.transaction(() => {
+        const created = missingToolNames().length;
         dbHandle.db.prepare(`
           INSERT INTO mcp_servers (id, name, description, status, command, args, env, version, last_ping_at, metadata, created_at, updated_at)
           VALUES (
@@ -355,48 +359,42 @@ export function registerGovernanceTools(server: McpServer, dbHandle: DbHandle) {
             id, server_id, name, description, permission, risk_level, input_schema, metadata, created_at, updated_at
           )
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-          ON CONFLICT(id) DO UPDATE SET
+          ON CONFLICT(server_id, name) DO UPDATE SET
             description = excluded.description,
-            permission = excluded.permission,
-            risk_level = excluded.risk_level,
-            input_schema = excluded.input_schema,
-            metadata = excluded.metadata,
             updated_at = datetime('now')
+          RETURNING id, permission, risk_level
         `);
         const upsertPermission = dbHandle.db.prepare(`
           INSERT INTO mcp_tool_permissions (
             id, tool_id, decision, risk_level, reason, last_seen_at, metadata, created_at, updated_at
           )
           VALUES (?, ?, ?, ?, ?, datetime('now'), ?, datetime('now'), datetime('now'))
-          ON CONFLICT(id) DO UPDATE SET
-            decision = excluded.decision,
-            risk_level = excluded.risk_level,
-            reason = excluded.reason,
-            last_seen_at = excluded.last_seen_at,
-            metadata = excluded.metadata,
-            updated_at = datetime('now')
+          ON CONFLICT(tool_id) DO UPDATE SET
+            last_seen_at = excluded.last_seen_at
         `);
 
         for (const row of toolRows) {
-          upsertTool.run(row.id, row.server_id, row.name, row.description, row.permission, row.risk_level, row.input_schema, row.metadata);
+          const tool = upsertTool.get(row.id, row.server_id, row.name, row.description, row.permission, row.risk_level, row.input_schema, row.metadata) as {
+            id: string; permission: string; risk_level: string;
+          };
           upsertPermission.run(
-            `djimitflo-runtime:${row.name}:permission`,
-            row.id,
-            row.permission,
-            row.risk_level,
-            `synced ${row.permission}/${row.risk_level} from runtime tool classification`,
+            `${tool.id}:permission`,
+            tool.id,
+            tool.permission,
+            tool.risk_level,
+            `initialized from catalogued tool classification ${tool.permission}/${tool.risk_level}`,
             JSON.stringify({ synced_from: 'djimitflo_sync_mcp_catalog' })
           );
         }
+        return created;
       });
 
-      write();
-
+      const created = write.immediate();
       return text({
         apply: true,
         server: 'djimitflo-runtime',
-        created_tools: toCreate.length,
-        updated_tools: toUpdate.length,
+        created_tools: created,
+        updated_tools: toolRows.length - created,
         synced_tools: toolRows.length,
       });
     }
