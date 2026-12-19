@@ -1,15 +1,18 @@
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, copyFileSync, createReadStream, rmSync } from 'fs';
+import {
+  constants, createReadStream, createWriteStream, existsSync, linkSync, mkdirSync, mkdtempSync,
+  readFileSync, writeFileSync, readdirSync, statSync, copyFileSync, rmSync,
+} from 'fs';
 import { join, basename } from 'path';
 import { createGzip, createGunzip } from 'zlib';
-import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import * as tar from 'tar-stream';
 import { AuditService } from './audit-service';
 import { AuditEventType, RiskLevel } from '@djimitflo/shared';
 import { getAppVersion } from '../utils/version';
 
-const BACKUP_FILENAME_REGEX = /^backup-\d{8}-\d{6}\.tar\.gz$/;
+const BACKUP_FILENAME_REGEX = /^backup-\d{8}-\d{6}(?:-[a-f0-9]{32})?\.tar\.gz$/;
 const MAX_MANIFEST_SIZE = 64 * 1024;
 const EXPECTED_ENTRIES = ['manifest.json', 'djimitflo.sqlite', 'checksums.sha256'];
 
@@ -85,12 +88,11 @@ export class BackupService {
       String(now.getHours()).padStart(2, '0') +
       String(now.getMinutes()).padStart(2, '0') +
       String(now.getSeconds()).padStart(2, '0');
-    const filename = `backup-${ts}.tar.gz`;
+    const filename = `backup-${ts}-${randomUUID().replace(/-/g, '')}.tar.gz`;
     const backupFilePath = join(this.backupDir, filename);
-    const tempDir = join(this.backupDir, `.tmp-${ts}`);
+    const tempDir = mkdtempSync(join(this.backupDir, '.tmp-'));
 
     try {
-      mkdirSync(tempDir, { recursive: true });
 
       const sqliteCopyPath = join(tempDir, 'djimitflo.sqlite');
       await this.createSqliteBackup(sqliteCopyPath);
@@ -125,7 +127,7 @@ export class BackupService {
       await this.packTarGz(backupFilePath, tempDir, EXPECTED_ENTRIES);
 
       const manifestJsonPath = join(this.backupDir, `${filename}.manifest.json`);
-      writeFileSync(manifestJsonPath, JSON.stringify(manifest, null, 2), 'utf-8');
+      writeFileSync(manifestJsonPath, JSON.stringify(manifest, null, 2), { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
 
       const sizeBytes = statSync(backupFilePath).size;
 
@@ -198,64 +200,43 @@ export class BackupService {
 
     let tempDir = '';
     try {
-      tempDir = join(this.backupDir, `.validate-${randomUUID()}`);
-      mkdirSync(tempDir, { recursive: true });
+      tempDir = mkdtempSync(join(this.backupDir, '.validate-'));
 
       const extracted = await this.extractTarGzSafe(filePath, tempDir);
 
-      const checksumsPath = join(tempDir, 'checksums.sha256');
-      if (!extracted.has('checksums.sha256')) {
-        errors.push('Missing checksums.sha256');
-      } else {
-        const expectedChecksums = readFileSync(checksumsPath, 'utf-8');
-        const actualManifestChecksum = await this.computeFileHash(join(tempDir, 'manifest.json'));
-        const actualSqliteChecksum = await this.computeFileHash(join(tempDir, 'djimitflo.sqlite'));
-
-        const expectedManifestLine = expectedChecksums.split('\n').find(l => l.includes('manifest.json'));
-        const expectedSqliteLine = expectedChecksums.split('\n').find(l => l.includes('djimitflo.sqlite'));
-
-        if (expectedManifestLine) {
-          const expectedHash = expectedManifestLine.split(/\s+/)[0];
-          if (actualManifestChecksum !== expectedHash) errors.push('Manifest checksum mismatch');
-        }
-        if (expectedSqliteLine) {
-          const expectedHash = expectedSqliteLine.split(/\s+/)[0];
-          if (actualSqliteChecksum !== expectedHash) errors.push('Database checksum mismatch');
-        }
+      for (const entry of EXPECTED_ENTRIES) {
+        if (!extracted.has(entry)) errors.push(`Missing ${entry}`);
       }
-
-      const manifestPath = join(tempDir, 'manifest.json');
       let manifest: BackupManifest | undefined;
-      if (extracted.has('manifest.json')) {
-        try {
-          const manifestContent = readFileSync(manifestPath, 'utf-8');
-          if (manifestContent.length > MAX_MANIFEST_SIZE) {
-            errors.push('Manifest exceeds maximum size');
-          } else {
-            manifest = JSON.parse(manifestContent);
-          }
-        } catch {
-          errors.push('Failed to parse manifest.json');
+      if (errors.length === 0) {
+        const manifestPath = join(tempDir, 'manifest.json');
+        const sqlitePath = join(tempDir, 'djimitflo.sqlite');
+        const checksumsPath = join(tempDir, 'checksums.sha256');
+        if (statSync(manifestPath).size > MAX_MANIFEST_SIZE || statSync(checksumsPath).size > 512) {
+          throw new Error('Backup metadata exceeds maximum size');
         }
-      } else {
-        errors.push('Missing manifest.json');
-      }
-
-      if (!extracted.has('djimitflo.sqlite')) {
-        errors.push('Missing djimitflo.sqlite');
-      }
-
-      if (manifest) {
-        const dbVersion = manifest.appVersion?.split('.')[0];
-        const currentVersion = getAppVersion().split('.')[0];
-        if (dbVersion && currentVersion && dbVersion !== currentVersion) {
-          errors.push(`App version mismatch: backup=${manifest.appVersion}, current=${getAppVersion()}`);
+        const [manifestHash, databaseHash] = await Promise.all([
+          this.computeFileHash(manifestPath), this.computeFileHash(sqlitePath),
+        ]);
+        if (readFileSync(checksumsPath, 'utf-8') !== `${manifestHash}  manifest.json\n${databaseHash}  djimitflo.sqlite\n`) {
+          errors.push('Backup checksums are incomplete or do not match');
         }
-
-        if (manifest.databaseSha256) {
-          const actualChecksum = await this.computeFileHash(join(tempDir, 'djimitflo.sqlite'));
-          if (actualChecksum !== manifest.databaseSha256) {
-            errors.push('Database SHA-256 in manifest does not match actual file');
+        const parsed = JSON.parse(readFileSync(manifestPath, 'utf-8')) as Partial<BackupManifest> | null;
+        if (parsed?.backupVersion !== '1.0' || typeof parsed.appVersion !== 'string' ||
+            !/^\d+\./.test(parsed.appVersion) || typeof parsed.createdAt !== 'string' ||
+            !Number.isFinite(Date.parse(parsed.createdAt)) || typeof parsed.databasePath !== 'string' ||
+            typeof parsed.createdBy !== 'string' || typeof parsed.hostname !== 'string' ||
+            !Array.isArray(parsed.notes) || !parsed.notes.every(note => typeof note === 'string') ||
+            !Array.isArray(parsed.warnings) || !parsed.warnings.every(note => typeof note === 'string') ||
+            !parsed.tableCounts || typeof parsed.tableCounts !== 'object' || Array.isArray(parsed.tableCounts) ||
+            !Object.values(parsed.tableCounts).every(count => Number.isSafeInteger(count) && count >= 0) ||
+            parsed.totalTables !== Object.keys(parsed.tableCounts).length ||
+            parsed.databaseSizeBytes !== statSync(sqlitePath).size || parsed.databaseSha256 !== databaseHash) {
+          errors.push('Backup manifest is incomplete or does not match the database');
+        } else {
+          manifest = parsed as BackupManifest;
+          if (manifest.appVersion.split('.')[0] !== getAppVersion().split('.')[0]) {
+            errors.push(`App version mismatch: backup=${manifest.appVersion}, current=${getAppVersion()}`);
           }
         }
       }
@@ -338,8 +319,9 @@ export class BackupService {
       throw new Error('Backup file not found');
     }
 
+    const selectedArchiveHash = await this.computeFileHash(filePath);
     const validation = await this.validateBackup(filename);
-    if (!validation.valid) {
+    if (!validation.valid || !validation.manifest) {
       throw new Error(`Backup validation failed: ${validation.errors.join(', ')}`);
     }
 
@@ -359,18 +341,23 @@ export class BackupService {
       metadata: { safetyBackupFilename: safetyBackup.filename, restoreTarget: filename },
     });
 
-    let tempDir = '';
+    const tempDir = mkdtempSync(join(this.backupDir, '.restore-'));
+    const stagedDbPath = this.dbPath + '.restore-pending';
+    let staged = false;
+    let published = false;
     try {
-      tempDir = join(this.backupDir, `.restore-${randomUUID()}`);
-      mkdirSync(tempDir, { recursive: true });
-
+      if (await this.computeFileHash(filePath) !== selectedArchiveHash) {
+        throw new Error('The selected backup archive changed');
+      }
       const extracted = await this.extractTarGzSafe(filePath, tempDir);
-      if (!extracted.has('djimitflo.sqlite')) {
-        throw new Error('Backup archive does not contain djimitflo.sqlite');
+      const selectedDb = join(tempDir, 'djimitflo.sqlite');
+      if (!EXPECTED_ENTRIES.every(entry => extracted.has(entry)) ||
+          await this.computeFileHash(selectedDb) !== validation.manifest.databaseSha256) {
+        throw new Error('The selected backup no longer matches the validated database');
       }
 
-      const stagedDbPath = this.dbPath + '.restore-pending';
-      copyFileSync(join(tempDir, 'djimitflo.sqlite'), stagedDbPath);
+      copyFileSync(selectedDb, stagedDbPath, constants.COPYFILE_EXCL);
+      staged = true;
 
       const marker = {
         stagedDbPath,
@@ -380,9 +367,12 @@ export class BackupService {
         actorId: options.actorId || 'system',
         actorEmail: options.actorEmail,
         restoreFrom: filename,
+        stagedSha256: validation.manifest.databaseSha256,
       };
-
-      writeFileSync(join(this.backupDir, 'restore-pending.json'), JSON.stringify(marker, null, 2), 'utf-8');
+      const privateMarker = join(tempDir, 'marker.json');
+      writeFileSync(privateMarker, JSON.stringify(marker, null, 2), { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
+      linkSync(privateMarker, join(this.backupDir, 'restore-pending.json'));
+      published = true;
 
       this.auditService.record({
         event_type: AuditEventType.BACKUP_RESTORE_STARTED,
@@ -406,7 +396,8 @@ export class BackupService {
         message: 'Restore staged successfully. Restart the server to complete the restore operation.',
       };
     } finally {
-      if (tempDir) this.cleanupTempDir(tempDir);
+      if (staged && !published) rmSync(stagedDbPath, { force: true });
+      this.cleanupTempDir(tempDir);
     }
   }
 
@@ -451,23 +442,13 @@ export class BackupService {
   }
 
   private async packTarGz(outputPath: string, sourceDir: string, entries: string[]): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const pack = tar.pack();
-      const gzip = createGzip();
-      const output = require('fs').createWriteStream(outputPath);
-
-      for (const name of entries) {
-        const filePath = join(sourceDir, name);
-        if (!existsSync(filePath)) continue;
-        const stat = statSync(filePath);
-        pack.entry({ name, size: stat.size, type: 'file' as const }, readFileSync(filePath));
-      }
-      pack.finalize();
-
-      Readable.from(pack).pipe(gzip).pipe(output);
-      output.on('finish', resolve);
-      output.on('error', reject);
-    });
+    const pack = tar.pack();
+    for (const name of entries) {
+      const filePath = join(sourceDir, name);
+      pack.entry({ name, type: 'file' }, readFileSync(filePath));
+    }
+    pack.finalize();
+    await pipeline(pack as unknown as NodeJS.ReadableStream, createGzip(), createWriteStream(outputPath, { flags: 'wx', mode: 0o600 }));
   }
 
   private async extractTarGzSafe(archivePath: string, targetDir: string): Promise<Set<string>> {
@@ -507,8 +488,8 @@ export class BackupService {
 
         seenEntries.add(name);
         const safePath = join(targetDir, basename(name));
-        const writeStream = require('fs').createWriteStream(safePath);
-        stream.pipe(writeStream);
+        const writeStream = createWriteStream(safePath, { flags: 'wx', mode: 0o600 });
+        (stream as unknown as NodeJS.ReadableStream).pipe(writeStream);
         writeStream.on('finish', () => {
           extracted.add(name);
           next();
