@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import page from './TextGuard.html?raw';
+import client from './textguard-client.js?raw';
 
 // Only execute the checked-in document. Input is always assigned via textarea.value.
 function createTool() {
-  const dom = new JSDOM(page, { runScripts: 'dangerously' });
+  const dom = new JSDOM(page, { runScripts: 'outside-only' });
+  dom.window.eval(client);
   const doc = dom.window.document;
   const src = doc.querySelector<HTMLTextAreaElement>('#src')!;
   const out = doc.querySelector<HTMLTextAreaElement>('#out')!;
@@ -17,6 +19,15 @@ function createTool() {
 }
 
 describe('TextGuard', () => {
+  it('uses an external script under the production script policy', () => {
+    const doc = new JSDOM(page).window.document;
+    expect(doc.scripts).toHaveLength(1);
+    expect(doc.scripts[0].getAttribute('src')).toBe('TEXTGUARD_SCRIPT_URL');
+    expect(doc.scripts[0].textContent).toBe('');
+    expect(page).toContain("script-src 'self'");
+    expect(page).toContain("connect-src 'none'");
+  });
+
   it('preserves language, emoji, direction and markup by default', () => {
     const { doc, src, out, set, close } = createTool();
     const raw = '\ufeffA\u200bB\u00ad\u00a0👩‍💻 می‌خواهم\u202e\u{e0061}“x”\n<img src=x>';

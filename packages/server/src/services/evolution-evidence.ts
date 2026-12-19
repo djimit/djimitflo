@@ -137,7 +137,10 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'EVOLUTION_FEEDBACK_MODE', acting: false },
   { name: 'COMMONS_EVIDENCE_ROOM_MODE', acting: false },
   { name: 'COMMONS_FALSIFIER_MODE', acting: false },
+  { name: 'RETENTION_REVIEW_MODE', acting: false },
+  { name: 'COMMONS_APPROVAL_CONTEXT_MODE', acting: false },
   { name: 'COMMONS_INVESTIGATION_MODE', acting: false },
+  { name: 'COMMONS_TARGET_TO_MAKER', acting: true },
   { name: 'ASG_MODE', acting: true },
   { name: 'SETTLEMENT_EXECUTION_MODE', acting: true },
   { name: 'JEV_CHALLENGER_MODEL', acting: false },
@@ -164,6 +167,7 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'SKILL_ROUTE_MODE', acting: true },
   { name: 'SKILL_VALIDATION_REQUIRES_TESTS', acting: true },
   { name: 'SKILL_ARTIFACT_EVOLUTION_MODE', acting: true },
+  { name: 'CONTENT_DRAFT_CALL_LINK_MODE', acting: false },
   { name: 'EGRESS_CLASS_MODE', acting: false },
   // re-20261105 E17 / P1-8: acting flags that were in no registry, or filed as non-evolution although they steer the loop
   { name: 'PROPOSAL_GROUNDING_REQUIRED', acting: true }, { name: 'SELF_IMPROVEMENT_GOAL_ON_APPROVE', acting: true },
@@ -171,6 +175,7 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'MUTATION_GAP_ENABLED', acting: true }, { name: 'MUTATION_GAP_MAX_PER_DAY', acting: true },
   { name: 'TEST_GAP_SOURCE_ENABLED', acting: true }, { name: 'TEST_GAP_EXPORTS_ENABLED', acting: true }, { name: 'TEST_GAP_PACKAGES_ENABLED', acting: true }, { name: 'TEST_GAP_DASHBOARD_ENABLED', acting: true }, { name: 'TEST_GAP_MAX_PER_DAY', acting: true },
   // judgmentMode() builds TYPESAFE_<judgment id>_MODE at run time (TYPESAFE_PROPOSAL_PRESCREEN_MODE is listed above)
+  { name: 'KB_CANDIDATE_EVIDENCE_MODE', acting: false },
   { name: 'TYPESAFE_KB_PASSAGE_RELEVANCE_MODE', acting: true }, { name: 'TYPESAFE_DECISION_CONTEXT_MODE', acting: true },
   { name: 'TYPESAFE_DISCOVERY_RELEVANCE_MODE', acting: true }, { name: 'TYPESAFE_REFLECTION_TRIAGE_MODE', acting: true },
   { name: 'TYPESAFE_COMMONS_CONTRIBUTION_MODE', acting: true }, { name: 'TYPESAFE_FAILURE_CAUSE_MODE', acting: true },
