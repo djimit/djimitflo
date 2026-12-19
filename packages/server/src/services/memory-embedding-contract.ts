@@ -31,7 +31,7 @@ export type CollectionState =
  * An unknown vector size is unavailable (never assumed compatible).
  */
 export async function checkCollection(base: string, collection: string, headers: Record<string, string>, dim: number, model: string): Promise<CollectionState> {
-  const res = await fetch(`${base}/collections/${collection}`, { headers, signal: AbortSignal.timeout(QDRANT_TIMEOUT_MS) });
+  const res = await fetch(`${base}/collections/${collection}`, { headers, redirect: 'error', signal: AbortSignal.timeout(QDRANT_TIMEOUT_MS) });
   if (res.status === 404) return { status: 'missing' };
   if (!res.ok) return { status: 'unavailable', reason: `collection check ${res.status}` };
   const info = (await res.json()) as { result?: { config?: { params?: { vectors?: { size?: unknown } } } } };
@@ -49,6 +49,7 @@ export async function ensureCollection(base: string, collection: string, headers
   if (state.status !== 'missing') return state;
   const res = await fetch(`${base}/collections/${collection}`, {
     method: 'PUT',
+    redirect: 'error',
     headers,
     body: JSON.stringify({ vectors: { size: dim, distance: 'Cosine' } }),
     signal: AbortSignal.timeout(QDRANT_TIMEOUT_MS),

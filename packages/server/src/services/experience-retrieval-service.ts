@@ -1,3 +1,5 @@
+import { runCertified, type LoopGate } from './loop-types';
+import { ensureCollection } from './memory-embedding-contract';
 import type { Database } from 'better-sqlite3';
 
 export interface ExperienceResult {
@@ -108,11 +110,13 @@ export class ExperienceRetrievalService {
       } catch { /* skip */ }
     }
 
+    // A re-indexed lesson is available now, never backdate it to the start of the run.
     this.db.prepare(
       'INSERT OR REPLACE INTO experience_embeddings (run_id, objective, outcome, retries, runtime, capability_id, lessons, total_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(loopRunId, objective, outcome, retries, runtime, capabilityId, JSON.stringify(options.lessons || []), totalTokens, run.created_at);
+    ).run(loopRunId, objective, outcome, retries, runtime, capabilityId, JSON.stringify(options.lessons || []), totalTokens, new Date().toISOString());
 
     try {
+      if (!this.qdrantUrl || (outcome === 'success' && !this.verifiedExamplesAt(Date.now()).includes(loopRunId))) return;
       await this.upsertToQdrant(loopRunId, objective, outcome);
     } catch { /* best-effort */ }
   }
@@ -144,21 +148,80 @@ export class ExperienceRetrievalService {
     return result.changes;
   }
 
-  private async upsertToQdrant(runId: string, objective: string, outcome: string): Promise<void> {
-    if (!this.qdrantUrl) return;
-    try {
-      const embedding = await this.embedText(objective);
-      if (!embedding) return;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2000);
-      await fetch(this.qdrantUrl + '/collections/' + this.collectionName + '/points', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ points: [{ id: runId, vector: embedding, payload: { objective, outcome, embedding_model: 'nomic-embed-text', embedding_dim: embedding.length } }] }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-    } catch { /* best-effort */ }
+  /** Only the recorded completion path can qualify an episode for learning. */
+  verifiedExamplesAt(cutoffMs: number): string[] {
+    if (!Number.isSafeInteger(cutoffMs)) throw new Error('Invalid experience cutoff');
+    const records = this.db.prepare(`
+      SELECT DISTINCT r.id, r.status, r.gates_json, r.metadata AS run_metadata, ev.metadata
+      FROM experience_embeddings e JOIN loop_runs r ON r.id=e.run_id
+      JOIN loop_events ev ON ev.loop_run_id=r.id AND ev.event_type='loop_completed'
+      WHERE e.outcome='success' AND r.status='completed' AND trim(e.objective) NOT IN ('', e.run_id)
+        AND julianday(e.created_at) <= julianday(?1)
+        AND julianday(r.completed_at) <= julianday(ev.created_at)
+        AND julianday(ev.created_at) <= julianday(?1)
+      ORDER BY r.id
+    `).all({ 1: new Date(cutoffMs).toISOString() }) as Array<{
+      id: string; status: string; gates_json: string; run_metadata: string; metadata: string;
+    }>;
+    const approved = new Set<string>();
+    for (const row of records) {
+      try {
+        const gates: LoopGate[] = JSON.parse(row.gates_json);
+        const { gates: recorded, human_approval_ref: approval } = JSON.parse(row.metadata);
+        if (typeof approval !== 'string' || !approval.trim() || approval !== JSON.parse(row.run_metadata).human_approval_ref) continue;
+        if (!Array.isArray(gates) || JSON.stringify(gates) !== JSON.stringify(recorded)) continue;
+        if (!runCertified({ status: row.status, gates })) continue;
+        if (['checker_verdict', 'tests_lint_typecheck'].every(name =>
+          gates.some(gate => gate.name === name && gate.status === 'pass'))) approved.add(row.id);
+      } catch { /* Malformed evidence cannot qualify a run. */ }
+    }
+    return [...approved];
+  }
+
+  private vectorHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const configured = process.env.QDRANT_URL?.replace(/\/$/, '');
+    if (this.qdrantUrl === configured && process.env.QDRANT_API_KEY) headers['api-key'] = process.env.QDRANT_API_KEY;
+    return headers;
+  }
+
+  /** Explicit, repeatable backfill. Failure observations stay advisory. */
+  async reindexExperiences() {
+    const rows = this.db.prepare('SELECT run_id, objective, outcome FROM experience_embeddings ORDER BY run_id')
+      .all() as Pick<ExperienceRow, 'run_id' | 'objective' | 'outcome'>[];
+    const report = { indexed: 0, skipped: 0, failed: 0 };
+    const approved = new Set(rows.some(row => row.outcome === 'success') ? this.verifiedExamplesAt(Date.now()) : []);
+    for (const row of rows) {
+      if (!row.objective.trim() || row.objective.trim() === row.run_id || (row.outcome === 'success' && !approved.has(row.run_id))) {
+        report.skipped++;
+        continue;
+      }
+      try {
+        const ok = await this.upsertToQdrant(row.run_id, row.objective, row.outcome);
+        if (ok) report.indexed++;
+        else report.failed++;
+      } catch { report.failed++; }
+    }
+    return report;
+  }
+
+  private async upsertToQdrant(runId: string, objective: string, outcome: string): Promise<boolean> {
+    if (!this.qdrantUrl || !objective.trim() || objective.trim() === runId) return false;
+    const embedding = await this.embedText(objective);
+    if (!embedding) return false;
+    const headers = this.vectorHeaders();
+    const state = await ensureCollection(this.qdrantUrl, this.collectionName, headers, embedding.length, 'nomic-embed-text');
+    if (state.status !== 'ready') return false;
+    const response = await fetch(this.qdrantUrl + '/collections/' + this.collectionName + '/points?wait=true', {
+      method: 'PUT', headers, redirect: 'error',
+      body: JSON.stringify({ points: [{ id: runId, vector: embedding, payload: {
+        objective, outcome, embedding_model: 'nomic-embed-text', embedding_dim: embedding.length,
+      } }] }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return false;
+    const reply = await response.json() as { result?: { status?: string } };
+    return reply.result?.status === 'completed';
   }
 
   private async queryQdrant(objective: string, limit: number): Promise<ExperienceResult[]> {
@@ -169,8 +232,11 @@ export class ExperienceRetrievalService {
       // STATE-03: AbortSignal.timeout bounds the body read too (a timer cleared after headers did not).
       const response = await fetch(this.qdrantUrl + '/collections/' + this.collectionName + '/points/search', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vector: embedding, limit, with_payload: true }),
+        headers: this.vectorHeaders(), redirect: 'error',
+        body: JSON.stringify({ vector: embedding, limit, with_payload: false, filter: { must: [
+          { key: 'embedding_model', match: { value: 'nomic-embed-text' } },
+          { key: 'embedding_dim', match: { value: embedding.length } },
+        ] } }),
         signal: AbortSignal.timeout(2000),
       });
       if (!response.ok) return [];
@@ -205,7 +271,7 @@ export class ExperienceRetrievalService {
       });
       if (!response.ok) return null;
       const data = await response.json() as { embedding?: number[] };
-      return data.embedding || null;
+      return Array.isArray(data.embedding) && data.embedding.length && data.embedding.every(Number.isFinite) ? data.embedding : null;
     } catch { return null; }
   }
 
