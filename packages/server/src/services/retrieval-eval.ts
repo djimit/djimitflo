@@ -18,7 +18,7 @@ export function evaluateRetrieval<Q extends LabelledQuery>(queries: Q[], retriev
     let mrr = 0;
     for (const q of qs) {
       const ranked = retrieve(q); const relevant = new Set(q.relevant);
-      for (const k of KS) recall[String(k) as keyof SourceMetrics['recall']] += relevant.size ? ranked.slice(0, k).filter((id) => relevant.has(id)).length / relevant.size : 0;
+      for (const k of KS) recall[String(k) as keyof SourceMetrics['recall']] += recallAt(ranked, relevant, k);
       const first = ranked.findIndex((id) => relevant.has(id));
       mrr += first >= 0 ? 1 / (first + 1) : 0;
     }
@@ -72,7 +72,11 @@ export function rankE1Arm(candidates: E1Candidate[], arm: E1Arm, k = 60): string
 }
 
 const reciprocalRank = (ranked: string[], relevant: Set<string>) => { const i = ranked.findIndex((id) => relevant.has(id)); return i >= 0 ? 1 / (i + 1) : 0; };
-const recallAt = (ranked: string[], relevant: Set<string>, k: number) => ranked.slice(0, k).filter((id) => relevant.has(id)).length / relevant.size;
+function recallAt(ranked: string[], relevant: Set<string>, k: number): number {
+  if (!relevant.size) return 0;
+  const hits = new Set(ranked.slice(0, k).filter(id => relevant.has(id)));
+  return hits.size / relevant.size;
+}
 
 /** Paired bootstrap over queries (percentile 95 % CI) of the mean of per-query differences; seeded mulberry32, deterministic. */
 export function pairedBootstrapCI(diffs: number[], resamples = 10_000, seed = 20261020): { mean: number; lo: number; hi: number } {
