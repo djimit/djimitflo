@@ -82,6 +82,19 @@ describe('G94: Knowledge Adapters', () => {
       expect(registry.get('nonexistent')).toBeUndefined();
     });
 
+    it('respects each result limit, in either request order', async () => {
+      const registry = new KnowledgeAdapterRegistry(db);
+      const adapter = registry.get('wikipedia')!;
+      const search = vi.spyOn(adapter, 'search').mockImplementation(async (_query, limit = 5) =>
+        Array.from({ length: limit }, (_, i) => ({ id: String(i), title: 'fixture', content: '', source: 'wikipedia', confidence: 1 })));
+      expect(await registry.search('wikipedia', 'larger first', 5)).toHaveLength(5);
+      expect(await registry.search('wikipedia', 'larger first', 1)).toHaveLength(1);
+      expect(await registry.search('wikipedia', 'smaller first', 1)).toHaveLength(1);
+      expect(await registry.search('wikipedia', 'smaller first', 5)).toHaveLength(5);
+      expect(await registry.search('wikipedia', 'smaller first', 5)).toHaveLength(5);
+      expect(search).toHaveBeenCalledTimes(4);
+    });
+
     it('search returns empty for unknown source', async () => {
       const registry = new KnowledgeAdapterRegistry(db);
       const results = await registry.search('nonexistent', 'query');

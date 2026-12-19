@@ -97,6 +97,22 @@ it('honest cockpit: tokens per verified change = maker + reviewer lease tokens /
   expect(c.scorecard).not.toHaveProperty('tokens_per_outcome_7d');
 });
 
+it('distinguishes an unmeasured token budget from a measured zero and reports partial coverage', () => {
+  proposal('verified-fixture', 'verified');
+  const lease = db.prepare("INSERT INTO worker_leases (id, loop_run_id, role, runtime, status, metadata, created_at) VALUES (?, 'r', 'maker', 'opencode', 'completed', ?, ?)");
+  lease.run('unknown', '{}', ago(2));
+  expect(operatorCockpit(db, NOW).scorecard).toMatchObject({
+    tokens_per_verified_change_7d: null, token_measurements_7d: 0, token_measurements_expected_7d: 1,
+  });
+  lease.run('known-zero', '{"runtime_usage":{"total_tokens":0}}', ago(2));
+  lease.run('known-200', '{"runtime_usage":{"total_tokens":200}}', ago(2));
+  const result = operatorCockpit(db, NOW);
+  expect(result.scorecard).toMatchObject({
+    tokens_per_verified_change_7d: 200, token_measurements_7d: 2, token_measurements_expected_7d: 3,
+  });
+  expect(result.maker_usage_7d).toMatchObject([{ tokens: 200, measured_leases: 2, leases: 3 }]);
+});
+
 it('honest cockpit: a gym species without an outcome for 72 h is stale and sorts after the active ones', () => {
   const out = db.prepare("INSERT INTO skill_outcomes (id, skill_id, success, tokens_used, duration_ms, domain, created_at) VALUES (?, ?, 1, 0, 1000, 'gym', ?)");
   for (let i = 0; i < 5; i++) out.run(`old${i}`, 'loop-maker:gym:pi', ago(80));

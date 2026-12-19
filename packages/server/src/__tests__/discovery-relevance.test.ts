@@ -55,7 +55,7 @@ it('R3: a discovery the keyword gate rejects is judged too (shadow, capped per d
   expect((db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'discovery_relevance'").get() as { n: number }).n).toBe(1); // cap
 });
 
-it('FE2: with FRONTIER_UNITS_REQUIRE_RELEVANCE a unit is created only for a relevant discovery, and a ref is judged once', async () => {
+it('FE2: with FRONTIER_UNITS_REQUIRE_RELEVANCE a judgment never admits a unit, and a ref is judged once', async () => {
   vi.stubEnv('TYPESAFE_API_KEY', 'k');
   vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'shadow');
   vi.stubEnv('FRONTIER_UNITS_REQUIRE_RELEVANCE', 'true');
@@ -65,13 +65,13 @@ it('FE2: with FRONTIER_UNITS_REQUIRE_RELEVANCE a unit is created only for a rele
   const svc = new ExpertSourceUnitsService(db);
   const units = () => db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get() as { n: number };
   expect(svc.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2609.10001', title: 'Mutation-guided test generation for coding agents', agent: 'djimitflo-scout' })).toBe('pending');
-  await vi.waitFor(() => expect(units().n).toBe(1));
-  expect(db.prepare("SELECT subject_type FROM judgments WHERE judgment = 'discovery_relevance'").get()).toEqual({ subject_type: 'expert_unit' });
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(db.prepare("SELECT subject_type FROM judgments WHERE judgment = 'discovery_relevance'").get()).toEqual({ subject_type: 'discovery_pending' }));
   expect(svc.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2609.10002', title: 'Scalable oversight for coding agents in general', agent: 'x' })).toBe('pending');
   await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   await new Promise((r) => setTimeout(r, 20));
-  expect(units().n).toBe(1); // adjacent → no unit
-  expect(svc.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2609.10002', title: 'Scalable oversight for coding agents in general', agent: 'x' })).toBe('known');
+  expect(units().n).toBe(0);
+  expect(svc.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2609.10002', title: 'Scalable oversight for coding agents in general', agent: 'x' })).toBe('pending');
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
@@ -102,8 +102,9 @@ it('JEV-BURST: FE2 — a failed judgment (queue full, timeout) is not a verdict;
   expect(svc.ingestDiscovery(event)).toBe('pending');
   await vi.waitFor(() => expect(db.prepare("SELECT decision FROM judgments WHERE judgment = 'discovery_relevance'").all()).toEqual([{ decision: 'error' }]));
   expect(svc.ingestDiscovery(event)).toBe('pending');
-  await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 1 }));
-  expect(svc.ingestDiscovery(event)).toBe('known');
+  await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE decision = 'yes'").get()).toEqual({ n: 1 }));
+  expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 0 });
+  expect(svc.ingestDiscovery(event)).toBe('pending');
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
@@ -131,6 +132,24 @@ it('JEV-SCOPE: DISCOVERY_RELEVANCE_SOURCES limits judgments and units to the lis
   expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE subject_id IN ('arxiv:2610.50002', 'arxiv:2610.50003', 'arxiv:2610.50004')").get()).toEqual({ n: 0 });
 });
 
+it('uses explicit source scope when arena admission is enabled and holds if scope is missing', async () => {
+  vi.stubEnv('ARENA_GATE_ENABLED', 'true');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', '');
+  vi.stubEnv('FRONTIER_UNITS_REQUIRE_RELEVANCE', 'false');
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'off');
+  const ev = { event_type: 'discovery.paper', ref: 'arxiv:2610.50007', title: 'Mutation-guided test generation for coding agents', agent: 'operator-scout' };
+  const service = new ExpertSourceUnitsService(db);
+  expect(service.ingestDiscovery(ev)).toBe('pending');
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'shadow');
+  expect(service.ingestDiscovery(ev)).toBe('pending');
+  expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 0 });
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'off');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', 'other');
+  expect(service.ingestDiscovery(ev)).toBe('irrelevant');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', 'operator-scout');
+  expect(service.ingestDiscovery(ev)).toBe('unit');
+});
+
 const meta = (ref: string) => JSON.parse((db.prepare(`SELECT e.metadata_json m FROM expert_evidence e JOIN expert_identities i ON i.id = e.expert_id
   WHERE i.aliases_json LIKE ?`).get(`%"${ref}"%`) as { m: string }).m) as Record<string, unknown>;
 const busEvent = (ref: string, title: string, agent = 'djimitflo-scout', note = '') => {
@@ -149,7 +168,7 @@ it('KE-1: a discovery note that carries an abstract is stored as the unit\'s abs
   expect(meta('arxiv:2610.60002').abstract).toBeUndefined();
 });
 
-it('KE-2: under FRONTIER_UNITS_REQUIRE_RELEVANCE a gate-rejected discovery that jev calls relevant becomes a unit (taxonomy_override:jev)', async () => {
+it('KE-2: under FRONTIER_UNITS_REQUIRE_RELEVANCE a gate-rejected discovery is not promoted by a positive judgment', async () => {
   vi.stubEnv('TYPESAFE_API_KEY', 'k');
   vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'shadow');
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ model: 'jev-test', answers: ans('lane_technique', 0.9, 0.7) }) }));
@@ -162,14 +181,11 @@ it('KE-2: under FRONTIER_UNITS_REQUIRE_RELEVANCE a gate-rejected discovery that 
   expect(units()).toBe(0);
   vi.stubEnv('FRONTIER_UNITS_REQUIRE_RELEVANCE', 'true');
   expect(svc.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2610.61002', title: 'Trapped-ion qubit calibration II', agent: 'djimitflo-scout' })).toBe('irrelevant');
-  await vi.waitFor(() => expect(units()).toBe(1));
-  expect(meta('arxiv:2610.61002')).toMatchObject({ derived: 'taxonomy_override:jev', agent: 'djimitflo-scout' });
-  const unit = db.prepare("SELECT id, lifecycle_state AS state FROM expert_identities WHERE kind = 'paper'").get() as { id: string; state: string };
-  expect(unit.state).toBe('EVIDENCE_COLLECTED'); // no taxonomy capability: it stops before CAPABILITY_INFERRED
-  expect(db.prepare("SELECT subject_type, subject_id FROM judgments WHERE decision = 'yes' AND subject_id = ?").get(unit.id)).toEqual({ subject_type: 'expert_unit', subject_id: unit.id });
+  await vi.waitFor(() => expect(db.prepare("SELECT decision FROM judgments WHERE subject_id = 'arxiv:2610.61002'").get()).toEqual({ decision: 'yes' }));
+  expect(units()).toBe(0);
 });
 
-it('KE-2: backfillRejectedOverrides turns existing rejected-but-yes verdicts into units once (not auto-run)', () => {
+it('KE-2: backfillRejectedOverrides diagnoses legacy rows but creates no units', () => {
   busEvent('arxiv:2610.62001', 'Trapped-ion qubit calibration');
   busEvent('arxiv:2610.62004', 'Trapped-ion qubit readout');
   const j = db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at, provenance_json)
@@ -182,11 +198,9 @@ it('KE-2: backfillRejectedOverrides turns existing rejected-but-yes verdicts int
   j.run('j4', 'arxiv:2610.62004', 'yes', JSON.stringify(ans('open_problem', 0.9, 0.8)), new Date().toISOString(), null);
   db.prepare("UPDATE judgments SET provenance_json = NULL WHERE id = 'j4'").run();
   const svc = new ExpertSourceUnitsService(db);
-  expect(svc.backfillRejectedOverrides()).toEqual({ candidates: 3, created: 1, missing_event: 1, known: 0, no_provenance: 1 });
-  expect(meta('arxiv:2610.62001')).toMatchObject({ derived: 'taxonomy_override:jev', backfill: true });
-  expect(db.prepare('SELECT COUNT(*) n FROM expert_identities WHERE aliases_json LIKE ?').get('%"arxiv:2610.62004"%')).toEqual({ n: 0 });
-  expect(db.prepare("SELECT subject_type FROM judgments WHERE id = 'j1'").get()).toEqual({ subject_type: 'expert_unit' });
-  expect(svc.backfillRejectedOverrides()).toEqual({ candidates: 2, created: 0, missing_event: 1, known: 0, no_provenance: 1 });
+  expect(svc.backfillRejectedOverrides()).toMatchObject({ candidates: 3, created: 0, disabled: true });
+  expect(db.prepare("SELECT subject_type FROM judgments WHERE id = 'j1'").get()).toEqual({ subject_type: 'discovery_rejected' });
+  expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 0 });
 });
 
 it('KE-5: errored discovery_relevance judgments are retried once by the tick (bounded), and the retry is recorded', async () => {
@@ -208,7 +222,8 @@ it('KE-5: errored discovery_relevance judgments are retried once by the tick (bo
   fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ model: 'jev-test', answers: ans('lane_technique', 0.9, 0.7) }) });
   expect(svc.retryErroredRelevance(2)).toEqual({ retried: 2 }); // bounded per tick
   expect(svc.retryErroredRelevance(50)).toEqual({ retried: 1 });
-  await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 3 }));
+  await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE decision = 'yes'").get()).toEqual({ n: 3 }));
+  expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 0 });
   expect(db.prepare("SELECT DISTINCT reason FROM judgments WHERE decision = 'error'").all()).toEqual([{ reason: 'retry=1' }]);
   expect(svc.retryErroredRelevance(50)).toEqual({ retried: 0 }); // a verdict now exists
   // a retry that errors again is not retried a second time
@@ -220,7 +235,7 @@ it('KE-5: errored discovery_relevance judgments are retried once by the tick (bo
   expect(svc.retryErroredRelevance(50)).toEqual({ retried: 0 });
 });
 
-it('AUTHZ-F2: a verdict re-pointed at the unit it created keeps provenance consistent: evidence_reference names the judged discovery, subject_rewrite names the move', async () => {
+it('AUTHZ-F2: shadow provenance remains bound to the discovery and is never repointed to an admitted unit', async () => {
   vi.stubEnv('TYPESAFE_API_KEY', 'k');
   vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'shadow');
   vi.stubEnv('FRONTIER_UNITS_REQUIRE_RELEVANCE', 'true');
@@ -228,15 +243,34 @@ it('AUTHZ-F2: a verdict re-pointed at the unit it created keeps provenance consi
   const svc = new ExpertSourceUnitsService(db);
   expect(svc.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2610.63001', title: 'Mutation-guided test generation for coding agents', agent: 'djimitflo-scout' })).toBe('pending');
   expect(svc.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2610.63002', title: 'Trapped-ion qubit calibration III', agent: 'djimitflo-scout' })).toBe('irrelevant'); // KE-2 override
-  await vi.waitFor(() => expect((db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get() as { n: number }).n).toBe(2));
+  await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'discovery_relevance'").get()).toEqual({ n: 2 }));
+  expect(db.prepare("SELECT COUNT(*) n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 0 });
   const rows = db.prepare("SELECT subject_type, subject_id, provenance_json FROM judgments WHERE judgment = 'discovery_relevance' ORDER BY created_at, rowid").all() as Array<{ subject_type: string; subject_id: string; provenance_json: string }>;
   expect(rows).toHaveLength(2);
   const from = ['discovery_pending:arxiv:2610.63001', 'discovery_rejected:arxiv:2610.63002'];
   rows.forEach((row, i) => {
-    expect(row.subject_type).toBe('expert_unit');
+    expect(`${row.subject_type}:${row.subject_id}`).toBe(from[i]);
     const p = JSON.parse(row.provenance_json);
     expect(p.status).toBe('recorded');
     expect(p.evidence_reference.startsWith(`${from[i]}#state=`)).toBe(true);
-    expect(p.subject_rewrite).toMatchObject({ from: { type: from[i].split(':')[0], id: from[i].slice(from[i].indexOf(':') + 1) }, to: { type: 'expert_unit', id: row.subject_id }, reason: 'expert_unit_created' });
+    expect(p.subject_rewrite).toBeUndefined();
   });
+});
+
+it('records shadow judgments without making a different admission decision from off', async () => {
+  const match = (ref: string) => ({ event_type: 'discovery.paper', ref, title: 'Mutation-guided test generation for coding agents' });
+  vi.stubEnv('TYPESAFE_API_KEY', 'k');
+  vi.stubEnv('FRONTIER_UNITS_REQUIRE_RELEVANCE', 'true');
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'off');
+  const service = new ExpertSourceUnitsService(db);
+  const off = service.ingestDiscovery(match('arxiv:2612.41231'));
+  vi.stubEnv('TYPESAFE_DISCOVERY_RELEVANCE_MODE', 'shadow');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    ok: true, status: 200, json: async () => ({ model: 'jev-test', answers: ans('lane_technique', 0.9, 0.2) }),
+  }));
+  const shadow = service.ingestDiscovery(match('arxiv:2612.41232'));
+  await vi.waitFor(() => expect(db.prepare("SELECT decision FROM judgments WHERE subject_id = 'arxiv:2612.41232'").get()).toEqual({ decision: 'no' }));
+  expect(off).toBe('pending');
+  expect(shadow).toBe(off);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM expert_identities WHERE kind = 'paper'").get()).toEqual({ n: 0 });
 });

@@ -85,22 +85,27 @@ export class ContinuousLearningLoop {
   async runCycle(opts: { skipEmpty?: boolean } = {}): Promise<LearningCycleResult> {
     const start = Date.now();
     const id = randomUUID();
-    const pendingEpisodes = this.collectPendingEpisodes();
+    const episodesIngested = this.db.transaction(() => {
+      const episodes = this.collectPendingEpisodes();
+      for (const episode of episodes) this.curator.curate(episode);
+      return episodes.length;
+    }).immediate();
     const outcomeLearning = this.outcomeLearning.process();
-    let episodesIngested = 0;
-    for (const episode of pendingEpisodes) { this.curator.curate(episode); episodesIngested++; }
-    const recentRuns = this.getUnlearnedCompletedRuns(10);
-    let reflectionsGenerated = 0;
-    let proposalsGenerated = 0;
-    for (const run of recentRuns) {
-      const reflection = this.reflections.reflectOnRun(run.id);
-      reflectionsGenerated++;
-      proposalsGenerated += this.improvements.generateFromReflection({
-        ...reflection,
-        reflectionId: reflection.id,
-      }).length;
-    }
-    const patternReport = this.reflections.analyzeReflectionPatterns(50);
+    const { reflectionsGenerated, proposalsGenerated, patternsDetected } = this.db.transaction(() => {
+      const before = new Set(this.reflections.analyzeReflectionPatterns(50).recurringPatterns.map(pattern => pattern.lesson));
+      const recentRuns = this.getUnlearnedCompletedRuns(10, 'reflection');
+      let proposalsGenerated = 0;
+      for (const run of recentRuns) {
+        const reflection = this.reflections.reflectOnRun(run.id);
+        proposalsGenerated += this.improvements.generateFromReflection({
+          ...reflection,
+          reflectionId: reflection.id,
+        }).length;
+      }
+      const patternsDetected = this.reflections.analyzeReflectionPatterns(50).recurringPatterns
+        .filter(pattern => !before.has(pattern.lesson)).length;
+      return { reflectionsGenerated: recentRuns.length, proposalsGenerated, patternsDetected };
+    }).immediate();
     const goalsGenerated = this.goals.generateFromSelfImprovements();
     // Legacy dream ranking produced only "Evaluate capability X" at score < 0.25 (232 proposals, none acted on); replaced by
     // the outcome-driven dream state (plan E11). DREAM_CYCLE_LEGACY_ENABLED=true restores it.
@@ -122,7 +127,7 @@ export class ContinuousLearningLoop {
       timestamp: new Date().toISOString(),
       episodesIngested,
       reflectionsGenerated,
-      patternsDetected: patternReport.recurringPatterns.length,
+      patternsDetected,
       proposalsGenerated,
       goalsGenerated,
       dreamOpportunitiesGenerated,
@@ -164,7 +169,7 @@ export class ContinuousLearningLoop {
   private collectPendingEpisodes(): Array<{ id: string; type: string; content: string; source: string; timestamp: string }> {
     const episodes: Array<{ id: string; type: string; content: string; source: string; timestamp: string }> = [];
     try {
-      const runs = this.getUnlearnedCompletedRuns(5);
+      const runs = this.getUnlearnedCompletedRuns(5, 'episode');
       for (const run of runs) {
         let content = 'Completed ' + run.loop_name;
         // Enrich with trajectory summary when available
@@ -180,7 +185,7 @@ export class ContinuousLearningLoop {
     return episodes;
   }
 
-  private getUnlearnedCompletedRuns(limit: number): Array<{ id: string; loop_name: string; status: string; created_at: string }> {
+  private getUnlearnedCompletedRuns(limit: number, stage: 'episode' | 'reflection'): Array<{ id: string; loop_name: string; status: string; created_at: string }> {
     return this.db.prepare(`
       SELECT lr.id, lr.loop_name, lr.status, lr.created_at
       FROM loop_runs lr
@@ -191,8 +196,16 @@ export class ContinuousLearningLoop {
           SELECT 1 FROM worker_leases wl
           WHERE wl.loop_run_id = lr.id AND wl.role = 'maker' AND wl.status = 'completed'
         )
-        AND NOT EXISTS (SELECT 1 FROM reflections r WHERE r.loop_run_id = lr.id)
-      ORDER BY COALESCE(lr.completed_at, lr.updated_at, lr.created_at) DESC
+        AND ${stage === 'reflection'
+          ? 'NOT EXISTS (SELECT 1 FROM reflections r WHERE r.loop_run_id = lr.id)'
+          : `NOT EXISTS (
+              SELECT 1 FROM central_memories m
+              WHERE m.source = 'loop-daemon' AND m.type = 'episode' AND
+                (json_extract(CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json ELSE '{}' END, '$.originalId') = 'episode-' || lr.id OR
+                 EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json ELSE '{}' END, '$.episodeIds')
+                         WHERE value = 'episode-' || lr.id))
+            )`}
+      ORDER BY COALESCE(lr.completed_at, lr.updated_at, lr.created_at) DESC, lr.id
       LIMIT ?
     `).all(limit) as Array<{ id: string; loop_name: string; status: string; created_at: string }>;
   }

@@ -12,7 +12,7 @@ import { checkCollection, memoryEmbedModel, SWARM_MEMORY_COLLECTION } from './me
 const qdrantUrl = (): string => process.env.QDRANT_URL || '';
 const OLLAMA_URL = (process.env.OLLAMA_URL || process.env.OLLAMA_HOST || 'http://localhost:11434').replace(/\/$/, '');
 const OKF_COLLECTION = 'djimit_okf';
-const qdrantApiKey = process.env.QDRANT_API_KEY ?? '';
+const qdrantApiKey = () => process.env.QDRANT_API_KEY ?? '';
 // Qdrant enforces auth (QDRANT__SERVICE__API_KEY). Without the key, both retrieval
 // paths 401 and injectContext silently returns empty. Send the key when configured.
 // Bounded fetch: never let a slow/unreachable RAG source (djimitkb-mcp/ollama/qdrant) hang the
@@ -35,7 +35,7 @@ const fetchJsonWithTimeout = async <T>(url: string, init: RequestInit, ms: numbe
 
 const qdrantHeaders = (extra: Record<string, string> = {}): Record<string, string> => ({
   'Content-Type': 'application/json',
-  ...(qdrantApiKey ? { 'api-key': qdrantApiKey } : {}),
+  ...(qdrantApiKey() ? { 'api-key': qdrantApiKey() } : {}),
   ...extra,
 });
 const MAX_CONTEXT_TOKENS = 1500;
@@ -63,6 +63,7 @@ export interface ContextResult {
  * (Qdrant cosine, OKF/KB search scores, experience retrieval), whose scales differ, and the trust tier outranks relevance
  * entirely. RETRIEVAL_NORMALISE_SCORES=true (default off) min-max normalises the score within each source before the
  * within-tier comparison; off keeps today's order exactly. The tier-first rule is unchanged either way.
+ * Numeric trust_score and contradictory-evidence labels are explanatory metadata, not admission or ranking signals.
  */
 export function rankContextResults(results: ContextResult[], env: NodeJS.ProcessEnv = process.env): ContextResult[] {
   const trustOrder: Record<string, number> = { approved: 0, validated: 1, agent_generated: 2 };
@@ -75,6 +76,9 @@ export function rankContextResults(results: ContextResult[], env: NodeJS.Process
   }
   return results.sort((a, b) => (tier(a) !== tier(b) ? tier(a) - tier(b) : score(b) - score(a)));
 }
+
+type SourceSearch = { results: ContextResult[]; unavailable?: string };
+const httpSourceFailure = (status: number) => status === 401 || status === 403 ? 'access_denied' : `http_${status}`;
 
 export interface ContextSnapshot {
   text: string;
@@ -159,16 +163,25 @@ export class ContextInjectionService {
         results.push(...r.results);
         if (r.unavailable) unavailable.push({ source: 'qdrant_swarm', reason: r.unavailable });
       }),
-      this.searchOkfMcp(taskDescription).then((r) => results.push(...r)),
-      this.searchDjimitKB(taskDescription).then((r) => results.push(...r)),
+      this.searchOkfMcp(taskDescription).then((r) => {
+        results.push(...r.results);
+        if (r.unavailable) unavailable.push({ source: 'okf_search', reason: r.unavailable });
+      }),
+      this.searchDjimitKB(taskDescription).then((r) => {
+        results.push(...r.results);
+        if (r.unavailable) unavailable.push({ source: 'djimitkb_search', reason: r.unavailable });
+      }),
     ];
     if (this.experienceRetrieval) {
-      searches.push(this.experienceRetrieval.retrieveRelevantRuns(taskDescription, 5).then((expResults) => {
+      searches.push(this.experienceRetrieval.retrieveWithProvenance(taskDescription, 5).then(({ results: expResults, vector }) => {
+        if (vector === 'denied' || vector === 'unavailable') {
+          unavailable.push({ source: 'experience_retrieval', reason: `vector ${vector}${expResults.length ? '; lexical fallback' : ''}` });
+        }
         if (expResults.length > 0) {
           results.push({
             source: 'experience_retrieval',
             excerpt: this.experienceRetrieval!.formatExperienceContext(expResults),
-            score: expResults[0].similarity,
+            ...(expResults[0].similarity === null ? {} : { score: expResults[0].similarity }),
             store: 'episodic',
           });
         }
@@ -206,6 +219,7 @@ export class ContextInjectionService {
       const searchRes = await fetchJsonWithTimeout<{ result: any[] }>(`${qdrantUrl()}/collections/${SWARM_MEMORY_COLLECTION}/points/search`, {
         method: 'POST',
         headers: qdrantHeaders(),
+        redirect: 'error',
         body: JSON.stringify({ vector, limit: 3, with_payload: true, score_threshold: MIN_SCORE, filter: { must } }),
       }, this.fetchTimeoutMs);
       if (!searchRes.ok) return { results: [], unavailable: `search ${searchRes.status}` };
@@ -242,9 +256,9 @@ export class ContextInjectionService {
     }
   }
 
-  private async searchOkfMcp(query: string): Promise<ContextResult[]> {
+  private async searchOkfMcp(query: string): Promise<SourceSearch> {
     const results: ContextResult[] = [];
-    if (!qdrantUrl()) return results;
+    if (!qdrantUrl()) return { results };
 
     try {
       const embedRes = await fetchJsonWithTimeout<{ embedding: number[] }>(`${OLLAMA_URL}/api/embeddings`, {
@@ -252,16 +266,19 @@ export class ContextInjectionService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: 'nomic-embed-text:latest', prompt: query }),
       }, this.fetchTimeoutMs);
-      if (!embedRes.ok) return [];
+      if (!embedRes.ok) return { results, unavailable: httpSourceFailure(embedRes.status) };
       const vector = embedRes.json?.embedding;
+      if (!Array.isArray(vector) || vector.length === 0) return { results, unavailable: 'invalid_embedding' };
 
       const searchRes = await fetchJsonWithTimeout<{ result: any[] }>(`${qdrantUrl()}/collections/${OKF_COLLECTION}/points/search`, {
         method: 'POST',
         headers: qdrantHeaders(),
+        redirect: 'error',
         body: JSON.stringify({ vector, limit: 3, with_payload: true, score_threshold: MIN_SCORE }),
       }, this.fetchTimeoutMs);
-      if (!searchRes.ok) return [];
-      const hits = searchRes.json?.result || [];
+      if (!searchRes.ok) return { results, unavailable: httpSourceFailure(searchRes.status) };
+      const hits = searchRes.json?.result;
+      if (!Array.isArray(hits)) return { results, unavailable: 'invalid_response' };
 
       for (const h of hits) {
         results.push({
@@ -290,43 +307,54 @@ export class ContextInjectionService {
         }
       }
     } catch {
-      // OKF search failed, return empty
+      return { results: [], unavailable: 'request_or_body_failed' };
     }
 
-    return results;
+    return { results };
   }
 
   private readOkfConcept(conceptId: string): string | null {
-    const mdPath = path.join(KnowledgeRuntimeService.resolveCanonicalOkfBase({ allowMissing: true }), `${conceptId}.md`);
-    if (!fs.existsSync(mdPath)) return null;
-    const content = fs.readFileSync(mdPath, 'utf-8');
-    const bodyStart = content.indexOf('---', 3);
-    if (bodyStart < 0) return content.slice(0, 300);
-    const body = content.slice(bodyStart + 3).trim();
-    return body.slice(0, 300);
+    if (typeof conceptId !== 'string' || conceptId.length > 240 ||
+        !conceptId.split('/').every(segment => /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(segment))) return null;
+    let fd: number | undefined;
+    try {
+      const base = fs.realpathSync(KnowledgeRuntimeService.resolveCanonicalOkfBase({ allowMissing: true }));
+      const mdPath = fs.realpathSync(path.join(base, `${conceptId}.md`));
+      const relative = path.relative(base, mdPath);
+      if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) ||
+          !fs.lstatSync(mdPath).isFile()) return null;
+
+      fd = fs.openSync(mdPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      if (!fs.fstatSync(fd).isFile()) return null;
+      const prefix = Buffer.alloc(8192);
+      const content = prefix.toString('utf8', 0, fs.readSync(fd, prefix, 0, prefix.length, null));
+      const bodyStart = content.indexOf('---', 3);
+      if (bodyStart < 0) return content.slice(0, 300);
+      return content.slice(bodyStart + 3).trim().slice(0, 300);
+    } catch { return null; }
+    finally { if (fd !== undefined) fs.closeSync(fd); }
   }
 
-
-
-  private async searchDjimitKB(query: string): Promise<ContextResult[]> {
-    if (!djimitkbMcpUrl()) return [];
+  private async searchDjimitKB(query: string): Promise<SourceSearch> {
+    if (!djimitkbMcpUrl()) return { results: [] };
     try {
       const res = await fetchJsonWithTimeout<{ results: Array<{
         title: string; path: string; type: string; score: number;
         tags: string[]; date: string; excerpt: string; chunk_index: number;
-      }> }>(`${djimitkbMcpUrl()}/search?q=${encodeURIComponent(query)}&limit=3`, {}, this.fetchTimeoutMs);
-      if (!res.ok) return [];
+      }> }>(`${djimitkbMcpUrl()}/search?q=${encodeURIComponent(query)}&limit=3`, { redirect: 'error' }, this.fetchTimeoutMs);
+      if (!res.ok) return { results: [], unavailable: httpSourceFailure(res.status) };
+      if (!Array.isArray(res.json?.results)) return { results: [], unavailable: 'invalid_response' };
 
-      return (res.json?.results || []).map((r: any) => ({
+      return { results: res.json.results.map((r) => ({
         source: 'djimitkb_search' as const,
         title: r.title,
         type: r.type,
         score: r.score,
         excerpt: r.excerpt || '',
         trust_level: r.type === 'entity' ? 'approved' : r.type === 'report' ? 'validated' : 'agent_generated',
-      }));
+      })) };
     } catch {
-      return [];
+      return { results: [], unavailable: 'request_or_body_failed' };
     }
   }
 

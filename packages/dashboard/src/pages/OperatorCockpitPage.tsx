@@ -8,6 +8,12 @@ import { fmt, since } from '../lib/format';
 import { DataTable, Section, StatusPill } from '../components/ui';
 import { needsYouItems, type NeedsYouCounts } from '../lib/needs-you';
 
+const TOKEN_METRICS: Record<string, string> = {
+  tokens_per_verified_change_7d: 'token_measurements',
+  spend_per_verified_change_7d: 'token_measurements',
+  direct_tokens_per_verified_change_7d: 'direct_token_measurements',
+};
+
 const LABELS: Record<string, string> = {
   verified_7d: 'Verified (7 d)', regressed_7d: 'Regressed (7 d)', infra_failed_7d: 'Infra failed (7 d)', approvals_pending: 'Approvals pending',
   approvals_decided_7d: 'Approvals decided (7 d)', approvals_expired_7d: 'Approvals expired (7 d)', runs_failed_7d: 'Runs failed/interrupted (7 d)',
@@ -335,12 +341,19 @@ export function OperatorCockpitPage() {
 
           <Disclose id="scorecard" title="Scorecard">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {Object.entries(data.scorecard).map(([k, v]) => (
-                <div key={k} className="p-3 rounded-lg border border-border bg-background-elevated">
-                  <div className="text-xs text-foreground-tertiary">{LABELS[k] ?? k}</div>
-                  <div className="text-xl font-semibold">{fmt(v)}</div>
-                </div>
-              ))}
+              {Object.entries(data.scorecard).map(([k, v]) => {
+                const metric = TOKEN_METRICS[k];
+                const measured = metric ? data.scorecard[`${metric}_7d`] : null;
+                const expected = metric ? data.scorecard[`${metric}_expected_7d`] : null;
+                const hasCoverage = typeof measured === 'number' && typeof expected === 'number';
+                return (
+                  <div key={k} className="p-3 rounded-lg border border-border bg-background-elevated">
+                    <div className="text-xs text-foreground-tertiary">{LABELS[k] ?? k}</div>
+                    <div className="text-xl font-semibold">{v !== null && hasCoverage && measured < expected ? '≥' : ''}{fmt(v)}</div>
+                    {hasCoverage && <div className="text-xs text-foreground-secondary">{measured}/{expected} measured</div>}
+                  </div>
+                );
+              })}
             </div>
           </Disclose>
 
@@ -395,7 +408,7 @@ export function OperatorCockpitPage() {
                   { key: 'role', label: 'Role', render: (u) => u.role },
                   { key: 'runtime', label: 'Runtime / model', render: (u) => `${u.runtime}${u.model ? ` · ${u.model}` : ''}` },
                   { key: 'leases', label: 'Leases', render: (u) => u.leases },
-                  { key: 'tokens', label: 'Tokens', render: (u) => fmt(u.tokens) },
+                  { key: 'tokens', label: 'Tokens', render: (u) => u.tokens === null ? 'Unknown' : `${u.measured_leases < u.leases ? '≥' : ''}${fmt(u.tokens)} (${u.measured_leases}/${u.leases} measured)` },
                 ]} />
             </Disclose>
             <Disclose id="judgments" title="Judgments (jev, 7 d)">
@@ -404,7 +417,7 @@ export function OperatorCockpitPage() {
                   { key: 'judgment', label: 'Judgment', render: (j) => j.judgment },
                   { key: 'calls', label: 'Calls', render: (j) => j.calls },
                   { key: 'errors', label: 'Errors', render: (j) => j.errors, cellClassName: (j) => (j.errors > j.calls * 0.3 ? 'text-status-error' : undefined) },
-                  { key: 'tokens', label: 'Input tokens', render: (j) => fmt(j.input_tokens) },
+                  { key: 'tokens', label: 'Input tokens', render: (j) => j.input_tokens === null ? 'Unknown' : `${j.measured_calls < j.calls ? '≥' : ''}${fmt(j.input_tokens)} (${j.measured_calls}/${j.calls} measured)` },
                 ]} />
             </Disclose>
           </div>

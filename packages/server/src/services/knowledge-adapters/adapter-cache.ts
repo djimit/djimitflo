@@ -58,6 +58,6 @@ export class AdapterCache {
   }
 
   private hashQuery(query: string): string {
-    return createHash('sha256').update(query.toLowerCase().trim()).digest('hex').slice(0, 16);
+    return createHash('sha256').update(query).digest('hex');
   }
 }

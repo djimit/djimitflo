@@ -1,10 +1,11 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { KnowledgeRuntimeService } from './knowledge-runtime-service';
 import { yamlScalar } from '../utils/yaml-scalar';
 import { findTemplateMatches, memoryTemplateDedupMode, recordTemplateDedupError, recordTemplateDuplicate, templateFingerprint } from './memory-template-dedup';
+import { qdrantIntentHash } from './memory-delivery-receipts';
 import { ensureCollection, memoryEmbedModel, SWARM_MEMORY_COLLECTION } from './memory-embedding-contract';
 
 type MemoryType = 'operational_memory' | 'engineering_rule' | 'policy_rule';
@@ -219,10 +220,36 @@ export class MemoryCandidateService {
     return this.get(id);
   }
 
+  private deliverySinks(candidate: MemoryCandidateRecord): Array<Record<string, unknown>> {
+    return Array.isArray(candidate.metadata.promoted_sinks) ? candidate.metadata.promoted_sinks as Array<Record<string, unknown>> : [];
+  }
+
+  private deliveryState(sinks: Array<Record<string, unknown>>): Record<string, unknown> {
+    const confirmed = sinks.filter(sink => sink.status === 'pass' && sink.read_back === true).length;
+    return {
+      promoted_sinks: sinks,
+      delivery_state: confirmed && confirmed === sinks.length ? 'read_back'
+        : confirmed ? 'partial' : sinks.some(sink => ['pending_async', 'unknown'].includes(String(sink.status))) ? 'pending' : 'not_delivered',
+      usage_state: 'not_measured',
+    };
+  }
+
+  private storeDelivery(candidate: MemoryCandidateRecord, sinks: Array<Record<string, unknown>>): MemoryCandidateRecord {
+    this.db.prepare("UPDATE memory_candidates SET metadata = ?, updated_at = ? WHERE id = ? AND promotion_status = 'promoted'")
+      .run(JSON.stringify({ ...candidate.metadata, ...this.deliveryState(sinks) }), new Date().toISOString(), candidate.id);
+    return this.get(candidate.id);
+  }
+
   promote(id: string, input: MemoryPromotionInput = {}): { candidate: MemoryCandidateRecord; sinks: Array<Record<string, unknown>> } {
     const candidate = this.get(id);
     if (candidate.promotion_status === 'promoted') {
-      return { candidate, sinks: [] };
+      const previous = this.deliverySinks(candidate);
+      if (previous.length === 0) return { candidate, sinks: previous }; // historical destination not proven
+      const requested = input.sinks ?? previous.map(row => row.sink);
+      const sinks = previous.map(row => row.sink === 'okf' && (row.status !== 'pass' || row.read_back !== true) && requested.includes('okf')
+        ? this.writeSink('okf', candidate, { approved_by: String(candidate.metadata.promoted_by || 'system') })
+        : row);
+      return { candidate: this.storeDelivery(candidate, sinks), sinks };
     }
     if (candidate.promotion_status === 'rejected' || candidate.status === 'rejected') {
       throw new Error('MEMORY_PROMOTION_REJECTED_CANDIDATE');
@@ -235,14 +262,9 @@ export class MemoryCandidateService {
       throw new Error('MEMORY_PROMOTION_REVIEW_REQUIRED');
     }
 
-    const sinks = input.sinks && input.sinks.length > 0 ? input.sinks : ['okf' as const];
+    const sinks = [...new Set(input.sinks && input.sinks.length > 0 ? input.sinks : ['okf' as const])];
     const results = sinks.map((sink) => this.writeSink(sink, candidate, input));
     const now = new Date().toISOString();
-    const ok = results.every((result) => result.status === 'pass' || result.status === 'skipped' || result.status === 'pending_async');
-    if (!ok) {
-      throw new Error('MEMORY_PROMOTION_SINK_FAILED');
-    }
-
     const metadata = {
       ...candidate.metadata,
       promoted_at: now,
@@ -250,7 +272,7 @@ export class MemoryCandidateService {
       // P0-9: who approved, by kind — a machine approved_by string is never recorded as a human approval
       approver_type: humanApproval ? 'human' : 'machine',
       ...(humanApproval ? { approver_user_id: input.approver_user_id } : {}),
-      promoted_sinks: results,
+      ...this.deliveryState(results),
       trust_level: 'validated',
       candidate_only: false,
     };
@@ -327,7 +349,35 @@ export class MemoryCandidateService {
    * key / ollama or qdrant down / dimension mismatch just skips — never fails the proof. Creates
    * the collection only when it is absent (404); never deletes or recreates one (CODE-001).
    */
+  private readonly deliveryInFlight = new Map<string, Promise<{ ok: boolean; reason?: string }>>();
+
   async upsertToSwarmMemory(candidateId: string): Promise<{ ok: boolean; reason?: string }> {
+    const previous = this.deliveryInFlight.get(candidateId);
+    if (previous) return previous;
+    const delivery = this.checkedVectorDelivery(candidateId);
+    this.deliveryInFlight.set(candidateId, delivery);
+    try { return await delivery; }
+    finally { this.deliveryInFlight.delete(candidateId); }
+  }
+
+  private async checkedVectorDelivery(candidateId: string): Promise<{ ok: boolean; reason?: string }> {
+    let candidate: MemoryCandidateRecord;
+    try { candidate = this.get(candidateId); }
+    catch { return { ok: false, reason: 'exception:MEMORY_CANDIDATE_NOT_FOUND' }; }
+    if (candidate.promotion_status !== 'promoted') return { ok: false, reason: 'candidate_not_found_or_not_promoted' };
+    const prior = this.deliverySinks(candidate).find(row => row.sink === 'qdrant');
+    if (!prior) return { ok: false, reason: 'qdrant_delivery_not_approved' };
+    if (prior.status === 'pass' && prior.read_back === true) return { ok: true };
+    const result = await this.writeVector(candidateId);
+    const fresh = this.get(candidateId);
+    const sinks = this.deliverySinks(fresh).map(row => row.sink !== 'qdrant' ? row : result.ok
+      ? { sink: 'qdrant', status: 'pass', read_back: true }
+      : { sink: 'qdrant', status: 'unknown', reason: result.reason ?? 'unconfirmed' });
+    this.storeDelivery(fresh, sinks);
+    return result;
+  }
+
+  private async writeVector(candidateId: string): Promise<{ ok: boolean; reason?: string }> {
     if (process.env.PROOF_RUN_MEMORY_FLYWHEEL === 'false') return { ok: false, reason: 'flywheel_disabled_by_env' };
     try {
       const candidate = this.get(candidateId);
@@ -340,7 +390,7 @@ export class MemoryCandidateService {
       // the proof-run-service tests. Fail fast (<=5s) and skip the write-back on any timeout/error.
       // STATE-03: AbortSignal.timeout keeps the deadline on the body read too (a cleared timer did not).
       const fetchTO = (url: string, init: RequestInit, ms = 5_000): Promise<Response> =>
-        fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+        fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(ms) });
       const auth: Record<string, string> = qdrantApiKey ? { 'api-key': qdrantApiKey } : {};
       const COLLECTION = SWARM_MEMORY_COLLECTION;
       const model = memoryEmbedModel(); // CODE-002: same model as memory-sync writes and context injection reads
@@ -359,7 +409,8 @@ export class MemoryCandidateService {
       const state = await ensureCollection(QDRANT_URL, COLLECTION, { ...json, ...auth }, vector.length, model);
       if (state.status !== 'ready') return { ok: false, reason: `qdrant_unavailable:${state.reason}` };
 
-      const upsertRes = await fetchTO(`${QDRANT_URL}/collections/${COLLECTION}/points`, {
+      const intent = qdrantIntentHash(candidate.id, `${candidate.title}. ${candidate.content}`, candidate.source_ref || '', candidate.store, model);
+      const upsertRes = await fetchTO(`${QDRANT_URL}/collections/${COLLECTION}/points?wait=true`, {
         method: 'PUT',
         headers: { ...json, ...auth },
         body: JSON.stringify({
@@ -368,6 +419,7 @@ export class MemoryCandidateService {
             vector,
             payload: {
               task_id: candidate.id,
+              intent_sha256: intent,
               content_excerpt: candidate.content.slice(0, 500),
               agent_type: 'memory_curator',
               trust_level: 'validated',
@@ -392,7 +444,11 @@ export class MemoryCandidateService {
         }),
       });
       if (!upsertRes.ok) return { ok: false, reason: `qdrant_upsert_failed:${upsertRes.status}` };
-      return { ok: true };
+      const readBack = await fetchTO(`${QDRANT_URL}/collections/${COLLECTION}/points/${encodeURIComponent(candidate.id)}`, { headers: auth });
+      if (!readBack.ok) return { ok: false, reason: 'qdrant_read_back_unavailable' };
+      const proof = await readBack.json() as { result?: { id?: string; payload?: { intent_sha256?: string } } };
+      return proof.result?.id === candidate.id && proof.result.payload?.intent_sha256 === intent
+        ? { ok: true } : { ok: false, reason: 'qdrant_read_back_mismatch' };
     } catch (e) {
       // best-effort: fail-closed — surface the reason so callers can flag degraded state
       const reason = e instanceof Error ? e.message : String(e);
@@ -404,8 +460,11 @@ export class MemoryCandidateService {
     if (sink === 'okf') {
       try {
       const okfBase = KnowledgeRuntimeService.resolveCanonicalOkfBase({ allowMissing: true });
-      const memoryDir = path.join(okfBase, 'memory');
+      if (!/^[a-zA-Z0-9_-]+$/.test(candidate.id)) throw new Error('Invalid candidate id');
+      fs.mkdirSync(okfBase, { recursive: true });
+      const memoryDir = path.join(fs.realpathSync(okfBase), 'memory');
       fs.mkdirSync(memoryDir, { recursive: true });
+      if (fs.realpathSync(memoryDir) !== memoryDir) throw new Error('OKF directory is not bound to the configured root');
       const filePath = path.join(memoryDir, `${candidate.id}.md`);
       const frontmatter = [
         '---',
@@ -415,16 +474,26 @@ export class MemoryCandidateService {
         'trust_level: validated',
         `source_ref: ${yamlScalar(candidate.source_ref)}`,
         `approved_by: ${yamlScalar(input.approved_by || input.actor || 'system')}`,
-        `timestamp: ${new Date().toISOString()}`,
+        `timestamp: ${candidate.created_at}`,
         '---',
         '',
       ].join('\n');
-      fs.writeFileSync(filePath, `${frontmatter}# ${candidate.title}\n\n${candidate.content}\n`, 'utf8');
-        return { sink, status: 'pass', path: filePath };
-      } catch (e) {
-        // Wiki transfer is best-effort: never fail promote when the OKF memory dir is
-        // unwritable/missing (e.g. mocked worktrees in tests). Skip and continue.
-        return { sink, status: 'skipped', reason: `okf_write_failed: ${(e as Error).message}` };
+      const bytes = `${frontmatter}# ${candidate.title}\n\n${candidate.content}\n`;
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      const tempPath = path.join(memoryDir, `.${candidate.id}.${randomUUID()}.tmp`);
+      try {
+        fs.writeFileSync(tempPath, bytes, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        fs.renameSync(tempPath, filePath);
+        const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        try {
+          if (!fs.fstatSync(fd).isFile() || createHash('sha256').update(fs.readFileSync(fd)).digest('hex') !== digest) {
+            return { sink, status: 'unknown', reason: 'okf_read_back_mismatch' };
+          }
+        } finally { fs.closeSync(fd); }
+        return { sink, status: 'pass', path: filePath, read_back: true, sha256: digest };
+      } finally { fs.rmSync(tempPath, { force: true }); }
+      } catch {
+        return { sink, status: 'failed', reason: 'okf_write_or_read_back_failed' };
       }
     }
     if (sink === 'qdrant') {

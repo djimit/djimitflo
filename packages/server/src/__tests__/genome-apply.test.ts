@@ -15,7 +15,6 @@ import { GoalService } from '../services/goal-service';
 import { EVOLUTION_FLAGS, buildEvolutionEvidence } from '../services/evolution-evidence';
 import { unknownEnvFlags } from '../services/env-flags';
 import { recordTreatmentEnvBoundaries } from '../services/experiment-registry';
-import { detectStallsWithHealth } from '../services/stall-watch';
 import {
   GENOME_APPLY_HOLDOUT_RATE, applyGenomeToLease, genomeApplyArm, genomeApplyEvidence, genomeApplyMode, genomeApplyRetireCheck, genomeLinesSha256, planGenomeApply,
 } from '../services/genome-apply';
@@ -249,23 +248,18 @@ describe('auto-retire (never promotes)', () => {
   const status = (id: string) => (db.prepare('SELECT status FROM maker_genomes WHERE id = ?').get(id) as { status: string }).status;
   beforeEach(() => { vi.stubEnv('GENOME_APPLY_MODE', 'on'); });
 
-  it('≥ 20 delivered outcomes whose Wilson upper bound is below the holdout rate → retired, with an evidence row and a stall', () => {
-    const id = promoted(); seed(id, [6, 20], [9, 10]); // 0.30 (Wilson upper ≈ 0.52) vs 0.90
-    const decisions = genomeApplyRetireCheck(db);
-    expect(decisions).toEqual([expect.objectContaining({ genome_id: id, retired: true })]);
-    expect(status(id)).toBe('retired');
-    const ev = db.prepare("SELECT decision, subject_id, answers_json FROM judgments WHERE judgment = 'genome_apply_retire'").all() as Array<{ decision: string; subject_id: string; answers_json: string }>;
-    expect(ev).toEqual([expect.objectContaining({ decision: 'retired', subject_id: id })]);
-    expect(JSON.parse(ev[0].answers_json)).toMatchObject({ treatment: { n: 20, verified: 6 }, holdout: { n: 10, verified: 9 } });
-    expect(db.prepare("SELECT decision FROM judgments WHERE judgment = 'stall' AND subject_id = ?").get(`genome_apply:${id}`)).toEqual({ decision: 'open' });
-    expect(detectStallsWithHealth(db, Date.now(), process.env).stalls.map((s) => s.subsystem)).toContain(`genome_apply:${id}`);
-    expect(genomeApplyRetireCheck(db)).toEqual([]); // once
+  it('keeps an active genome when both intervals separate and reports only a diagnostic', () => {
+    const id = promoted(); seed(id, [6, 20], [9, 10]);
+    expect(genomeApplyRetireCheck(db)).toEqual([expect.objectContaining({ genome_id: id, retired: false })]);
+    expect(status(id)).toBe('active');
+    expect(db.prepare("SELECT COUNT(*) AS n FROM judgments WHERE judgment = 'genome_apply_retire'").get()).toEqual({ n: 0 });
+    expect(genomeApplyEvidence(db)).toMatchObject({ auto_retirement: 'disabled_pending_preregistration' });
   });
-  it('19 delivered outcomes is not enough; a gap inside the Wilson CI keeps it; a small holdout is insufficient', () => {
-    const a = promoted('g-a'); seed(a, [5, 19], [9, 10]);
-    expect(genomeApplyRetireCheck(db)).toEqual([]); expect(status(a)).toBe('active');
-    outcome('treatment', a, true); // n = 20, 6/20: upper ≈ 0.52 < 0.90 → now it retires
-    expect(genomeApplyRetireCheck(db)[0]).toMatchObject({ genome_id: a, retired: true });
+  it('does not turn a noisy 4 of 5 control into a retirement signal against 23 of 45', () => {
+    const a = promoted('g-a'); seed(a, [23, 45], [4, 5]);
+    expect(genomeApplyRetireCheck(db)).toEqual([]);
+    expect(status(a)).toBe('active');
+    expect(genomeApplyEvidence(db).genomes?.find(g => g.genome_id === a)).toMatchObject({ decision: 'keep' });
   });
   it('within the CI → kept; holdout below 5 → insufficient (kept)', () => {
     const a = promoted('g-a'); seed(a, [12, 20], [7, 10]); // 0.60 (upper ≈ 0.78) vs 0.70
@@ -286,8 +280,8 @@ describe('auto-retire (never promotes)', () => {
     seed('g-t', [20, 20], [0, 10]);
     vi.stubEnv('GENOME_APPLY_MODE', 'shadow'); expect(genomeApplyRetireCheck(db)).toEqual([]); expect(status(a)).toBe('active');
     vi.stubEnv('GENOME_APPLY_MODE', 'on'); genomeApplyRetireCheck(db);
-    expect(status(a)).toBe('retired'); expect(status('g-t')).toBe('trial');
-    expect((db.prepare("SELECT COUNT(*) AS n FROM maker_genomes WHERE status = 'active'").get() as { n: number }).n).toBe(1); // the baseline only
+    expect(status(a)).toBe('active'); expect(status('g-t')).toBe('trial');
+    expect((db.prepare("SELECT COUNT(*) AS n FROM maker_genomes WHERE status = 'active'").get() as { n: number }).n).toBe(2); // baseline and the existing active genome
   });
 });
 

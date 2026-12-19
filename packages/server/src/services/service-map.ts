@@ -113,17 +113,24 @@ const WINDOW_MS = 24 * 3_600_000;
 export function integrationState(probe: { http: number | null; error: string | null }, ev: { source: string | null; ok_at: string | null; fail_at: string | null },
   now: number, disabled: string | null = null): { state: IntegrationState; state_evidence: string } {
   if (disabled) return { state: 'DISABLED', state_evidence: disabled };
-  const recent = (at: string | null) => at !== null && now - Date.parse(at) <= WINDOW_MS;
-  const failedLast = ev.fail_at !== null && (ev.ok_at === null || ev.fail_at > ev.ok_at);
+  const knownSource = ev.source !== null && ['event_outbox', 'registry_agents', 'llm_model_calls'].includes(ev.source);
+  const instant = (at: string | null) => {
+    const value = at === null ? NaN : Date.parse(at);
+    return knownSource && Number.isFinite(value) && value <= now + 60_000 ? value : null;
+  };
+  const lastOk = instant(ev.ok_at);
+  const lastFail = instant(ev.fail_at);
+  const recent = (at: number | null) => at !== null && now - at <= WINDOW_MS;
+  const failedLast = lastFail !== null && (lastOk === null || lastFail > lastOk);
   const transport = probe.http === null ? `probe failed (${probe.error ?? 'unreachable'})` : `probe HTTP ${probe.http}`;
-  const business = !ev.source ? 'no durable business evidence: business health UNKNOWN'
-    : failedLast ? `last business failure ${ev.fail_at}${ev.ok_at ? `, last success ${ev.ok_at}` : ', no success in 7 d'} (${ev.source})`
-      : ev.ok_at ? `last business success ${ev.ok_at} (${ev.source})` : `no business operation in 7 d (${ev.source})`;
+  const business = !knownSource ? 'no durable business evidence: business health UNKNOWN'
+    : failedLast ? `last business failure ${ev.fail_at}${lastOk !== null ? `, last success ${ev.ok_at}` : ', no verified success'} (${ev.source})`
+      : lastOk !== null ? `last business success ${ev.ok_at} (${ev.source})` : `no verified business operation (${ev.source})`;
   const evidence = `${transport}; ${business}`;
   if (probe.http === null) return { state: 'FAILED', state_evidence: evidence };
-  if (probe.http >= 500 || (failedLast && recent(ev.fail_at))) return { state: 'DEGRADED', state_evidence: evidence };
+  if (probe.http >= 500 || (failedLast && recent(lastFail))) return { state: 'DEGRADED', state_evidence: evidence };
   if (probe.http < 200 || probe.http >= 300) return { state: 'CONFIGURED', state_evidence: evidence };
-  return { state: !failedLast && recent(ev.ok_at) ? 'HEALTHY' : 'CONNECTED', state_evidence: evidence };
+  return { state: !failedLast && recent(lastOk) ? 'HEALTHY' : 'CONNECTED', state_evidence: evidence };
 }
 
 export async function serviceMap(env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch, now = Date.now(), db: Database | null = null): Promise<ServiceStatus[]> {

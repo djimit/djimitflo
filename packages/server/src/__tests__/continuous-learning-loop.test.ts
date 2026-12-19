@@ -220,3 +220,17 @@ describe('G127: Continuous Learning Loop', () => {
     expect(true).toBe(true);
   });
 });
+
+it('drains independent episode and reflection batches without claiming that completion proved success', async () => {
+  const persistRun = db.prepare("INSERT INTO loop_runs (id,loop_name,mode,status,gates_json) VALUES (?, 'repo-maintenance-loop', 'closed', 'completed', '[]')");
+  const persistMaker = db.prepare("INSERT INTO worker_leases (id,loop_run_id,role,runtime,status,capability_id) VALUES (?, ?, 'maker', 'mock', 'completed', 'fixture')");
+  for (let i = 0; i < 10; i++) {
+    persistRun.run(`job-${i}`);
+    persistMaker.run(`maker-${i}`, `job-${i}`);
+  }
+  expect(await loop.runCycle()).toMatchObject({ episodesIngested: 5, reflectionsGenerated: 10 });
+  expect(await loop.runCycle()).toMatchObject({ episodesIngested: 5, reflectionsGenerated: 0 });
+  expect(await loop.runCycle()).toMatchObject({ episodesIngested: 0, reflectionsGenerated: 0, patternsDetected: 0 });
+  expect(db.prepare('SELECT what_worked_json AS worked, lessons_learned_json AS lessons FROM reflections').all())
+    .toEqual(Array.from({ length: 10 }, () => ({ worked: '[]', lessons: '[]' })));
+});

@@ -84,7 +84,7 @@ describe('integrationState', () => {
   it('returns CONNECTED when there is a source but no business operation in the lookback', () => {
     const r = integrationState({ http: 200, error: null }, { source: 'event_outbox', ok_at: null, fail_at: null }, NOW);
     expect(r.state).toBe('CONNECTED');
-    expect(r.state_evidence).toContain('no business operation in 7 d');
+    expect(r.state_evidence).toContain('no verified business operation');
   });
 
   it('returns HEALTHY when a success follows a failure (both recent)', () => {

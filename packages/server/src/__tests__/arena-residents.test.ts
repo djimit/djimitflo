@@ -56,7 +56,7 @@ it('AR-W5 gate: a resident that talks without measurable calls, or forecasts wor
   db.close();
 });
 
-it('AR-W6: a fleet source with 50+ judged discoveries and none relevant is not processed further; productive sources are', async () => {
+it('AR-W6: historical shadow yields remain diagnostic and cannot decide fleet source admission', async () => {
   const { fleetSourceGate } = await import('../services/committee-swarm');
   const { ExpertSourceUnitsService } = await import('../services/expert-source-units-service');
   const db = new Database(':memory:'); db.pragma('foreign_keys = OFF'); db.exec(schema); runMigrations(db);
@@ -72,8 +72,14 @@ it('AR-W6: a fleet source with 50+ judged discoveries and none relevant is not p
   expect(fleetSourceGate(db, 'scout').allowed).toBe(true);
   expect(fleetSourceGate(db, 'newcomer').allowed).toBe(true);
   vi.stubEnv('ARENA_GATE_ENABLED', 'true');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', '');
   const units = new ExpertSourceUnitsService(db);
-  expect(units.ingestDiscovery({ event_type: 'discovery.paper', ref: 'arxiv:2610.00001', title: 'Agent evaluation with mutation testing', agent: 'hermes-noise' })).toBe('irrelevant');
+  const event = { event_type: 'discovery.paper', ref: 'arxiv:2610.00001', title: 'Agent evaluation with mutation testing', agent: 'hermes-noise' };
+  expect(units.ingestDiscovery(event)).toBe('pending');
+  expect(units.ingestDiscovery({ ...event, agent: 'scout' })).toBe('pending');
+  vi.stubEnv('DISCOVERY_RELEVANCE_SOURCES', 'scout');
+  expect(units.ingestDiscovery(event)).toBe('irrelevant');
+  expect(units.ingestDiscovery({ ...event, agent: 'scout' })).toBe('unit');
   db.close();
 });
 
