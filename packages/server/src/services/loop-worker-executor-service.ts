@@ -330,7 +330,8 @@ export class LoopWorkerExecutorService {
         `MAKER_WARM_DEPS: dependencies ${prep.warm_deps ? `from ${prep.warm_deps.deps_source}` : 'already present'} before the maker started (shared_built=${prep.shared_built}${prep.install_failed || prep.shared_failed ? '; failed, the maker runs without them' : ''}).`,
         { maker_lease_id: makerLease.id, ...prep });
     }
-    const timeoutMs = Math.max(1_000, Math.min(input.timeout_ms || 120_000, 600_000));
+    // the maker cap is 600 s unless MUTATION_MAKER_TIMEOUT_MS raises it (max 900 s; only the mutation lane asks for more than 600)
+    const timeoutMs = Math.max(1_000, Math.min(input.timeout_ms || 120_000, Math.max(600_000, Math.min(Number(process.env.MUTATION_MAKER_TIMEOUT_MS) || 0, 900_000))));
     // MAKER_FORECAST_MODE=shadow: goal-run makers (never the gym) are asked for a self-forecast; LOOP_WORK.md itself is unchanged
     const forecastOn = makerForecastMode() === 'shadow' && Boolean(run.goal_id) && run.loop_name !== 'evolution-gym';
     const prompt = fs.readFileSync(this.loopService.resolveWorkAssignmentPath(makerLease), 'utf8') + (forecastOn ? FORECAST_REQUEST : '');

@@ -57,9 +57,11 @@ export function daemonCheckOptions(env: NodeJS.ProcessEnv = process.env, repo: E
 /**
  * Maker timeout. Prod 2026-09-25: the first mutation-lane maker (npm ci + two Stryker runs) hit the fixed 300 s; that lane
  * gets the executor maximum (600 s), others LOOP_MAKER_TIMEOUT_MS (default 300 000).
+ * MUTATION_MAKER_TIMEOUT_MS (default 600 000, max 900 000): prod 2026-12-01..19, about 22 of 36 timed-out makers were killed
+ * mid-Stryker run — the assignment tells them to run it and budgets "<= 15 minutes", the cap was 10.
  */
 export function daemonMakerTimeoutMs(mutationLane: boolean, env: NodeJS.ProcessEnv = process.env): number {
-  if (mutationLane) return 600_000;
+  if (mutationLane) return Math.max(600_000, Math.min(Number(env.MUTATION_MAKER_TIMEOUT_MS) || 0, 900_000));
   const timeout = Number(env.LOOP_MAKER_TIMEOUT_MS);
   return Number.isFinite(timeout) && timeout >= 1000 ? Math.min(timeout, 600_000) : 300_000;
 }
@@ -783,7 +785,7 @@ export class LoopDaemon {
                 if (this.blockForApproval(goal, run.id, 'maker', retryMaker.id)) return;
                 throw error;
               }
-              await this.loops.awaitWorkerExecution(retryMaker.id);
+              await this.loops.awaitWorkerExecution(retryMaker.id, Math.max(660_000, makerTimeout + 60_000));
               await this.loops.executeWorker(run.id, retryInput);
             }
             await this.loops.runDeterministicChecks(run.id, {
