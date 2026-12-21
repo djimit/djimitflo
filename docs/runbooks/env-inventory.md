@@ -575,7 +575,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `REMOTE_MAKER_ENABLED` | yes | yes | `services/remote-maker-queue.ts` |
 | `REMOTE_MAKER_QUEUE_TIMEOUT_MS` | no | no | `execution/executors/remote-maker-executor.ts` |
 | `REMOTE_MAKER_TIMEOUT_MS` | no | no | `execution/executors/remote-maker-executor.ts` |
-| `REPAIR_ROUTING_MODE` | yes | yes | `services/task-router.ts` |
+| `REPAIR_ROUTING_MODE` | yes | yes | `services/repair-evidence.ts`, `services/task-router.ts` |
 | `REQUEUE_AUTO_MAX_PER_TICK` | yes | yes | `services/requeue-policy.ts` |
 | `REQUEUE_AUTO_MODE` | yes | yes | `services/requeue-policy.ts` |
 | `RESOURCE_LEDGER_ENABLED` | yes | yes | `services/resource-ledger.ts` |
