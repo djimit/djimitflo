@@ -101,6 +101,12 @@ export class TaskRouter {
   /** Advisory only. Caller-supplied failures are never evidence of a successful run. */
   previewRepair(input: TaskInput, repair: unknown) {
     if (process.env.REPAIR_ROUTING_MODE !== 'shadow' || !repair || typeof repair !== 'object') return;
+    // Keep legacy classification compatible, but never infer a repair from malformed constraints.
+    if (input.risk_class !== undefined && !['low', 'medium', 'high', 'critical'].includes(input.risk_class)) return;
+    if (input.budget_constraint !== undefined && !['low', 'medium', 'high'].includes(input.budget_constraint)) return;
+    if (input.realtime !== undefined && typeof input.realtime !== 'boolean') return;
+    if (input.privacy_sensitive !== undefined && typeof input.privacy_sensitive !== 'boolean') return;
+    if (input.domains !== undefined && (!Array.isArray(input.domains) || input.domains.some(d => typeof d !== 'string'))) return;
     const { failure, retries } = repair as Record<string, unknown>;
     if (failure !== 'test' && failure !== 'typecheck' && failure !== 'timeout') return;
     if (typeof retries !== 'number' || !Number.isSafeInteger(retries) || retries < 0) return;

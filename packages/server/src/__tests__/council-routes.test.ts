@@ -98,6 +98,10 @@ describe('Council routes', () => {
         { repair: { failure: 'test', retries: 1 } }]) {
         expect((await classify(extra)).repair_preview.action).toBe('defer');
       }
+      for (const extra of [{ risk_class: '' }, { risk_class: false }, { risk_class: null }, { risk_class: 0 },
+        { budget_constraint: 'unknown' }, { realtime: 0 }, { privacy_sensitive: 'false' }, { domains: [1] }]) {
+        expect(await classify(extra)).not.toHaveProperty('repair_preview');
+      }
       for (const repair of [null, {}, { failure: 'test' }, { failure: 'test', retries: -1 },
         { failure: 'test', retries: '0' }, { failure: 'other', retries: 0 }]) {
         expect(await classify({ repair })).not.toHaveProperty('repair_preview');
