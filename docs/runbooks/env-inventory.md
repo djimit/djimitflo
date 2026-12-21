@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 684
-- In the registry: 195
-- In the runbook: 246
+- Read by the server: 685
+- In the registry: 196
+- In the runbook: 247
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -574,6 +574,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `REMOTE_MAKER_ENABLED` | yes | yes | `services/remote-maker-queue.ts` |
 | `REMOTE_MAKER_QUEUE_TIMEOUT_MS` | no | no | `execution/executors/remote-maker-executor.ts` |
 | `REMOTE_MAKER_TIMEOUT_MS` | no | no | `execution/executors/remote-maker-executor.ts` |
+| `REPAIR_ROUTING_MODE` | yes | yes | `services/task-router.ts` |
 | `REQUEUE_AUTO_MAX_PER_TICK` | yes | yes | `services/requeue-policy.ts` |
 | `REQUEUE_AUTO_MODE` | yes | yes | `services/requeue-policy.ts` |
 | `RESOURCE_LEDGER_ENABLED` | yes | yes | `services/resource-ledger.ts` |

@@ -98,6 +98,29 @@ export class TaskRouter {
     };
   }
 
+  /** Advisory only. Caller-supplied failures are never evidence of a successful run. */
+  previewRepair(input: TaskInput, repair: unknown) {
+    if (process.env.REPAIR_ROUTING_MODE !== 'shadow' || !repair || typeof repair !== 'object') return;
+    const { failure, retries } = repair as Record<string, unknown>;
+    if (failure !== 'test' && failure !== 'typecheck' && failure !== 'timeout') return;
+    if (typeof retries !== 'number' || !Number.isSafeInteger(retries) || retries < 0) return;
+
+    const inferred = this.inferRisk(input.description);
+    const complexity = this.assessComplexity(input.description);
+    const decision = (action: 'defer' | 'diagnose' | 'repair', reason: string, model: string | null = null) => ({
+      action, reason, model, complexity, mode: 'shadow', promote: false,
+      checks: ['development', 'held_out', 'independent_review'],
+    });
+    if (inferred === 'high' || input.risk_class === 'high' || input.risk_class === 'critical' || complexity === 'high') {
+      return decision('defer', 'operator_review');
+    }
+    if (retries > 0) return decision('defer', 'retry_limit');
+    if (input.realtime || input.budget_constraint === 'low') return decision('defer', 'resource_limit');
+    if (failure === 'timeout') return decision('diagnose', 'check_capacity');
+    if (complexity === 'low') return decision('diagnose', 'reproduce_failure', 'openmythos-r16:latest');
+    return decision('repair', 'isolated_patch', 'qwen2.5:32b-instruct-q4_K_M');
+  }
+
   private inferRisk(description: string): RiskClass {
     const lower = description.toLowerCase();
     if (/\b(critical|kritiek|security|beveiliging|production|productie|live|gdpr|privacy|pii)\b/.test(lower)) {

@@ -183,6 +183,7 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'FLEET_SHELL_ENABLED', acting: true },
   { name: 'OPENCODE_BRAKE_CACHE_READ_WEIGHT', acting: true },
   { name: 'BENCHMARK_SCHEDULE_MODE', acting: false },
+  { name: 'REPAIR_ROUTING_MODE', acting: false },
   { name: 'LOOP_STOP_CONDITIONS_MODE', acting: false }, // M2: shadow evaluation of loop contracts' stop_conditions; records only, stops nothing
 ];
 
