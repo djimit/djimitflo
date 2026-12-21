@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { ExperienceRetrievalService } from '../services/experience-retrieval-service';
 import { schema } from '../database/schema';
@@ -16,6 +16,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   db?.close();
 });
 
@@ -170,4 +172,59 @@ describe('G36: Experience Retrieval', () => {
     const results = await experience.retrieveRelevantRuns('TypeScript', 3);
     expect(results.length).toBeLessThanOrEqual(3);
   });
+});
+
+describe('experience recovery', () => {
+  it('requires recorded completion and independent checks before learning, respecting the cutoff', async () => {
+    insertGoal('goal', 'Verify archive recovery');
+    insertLoopRun('run', 'goal', 'completed');
+    insertMakerLease('run', 'codex', 'backup');
+    await experience.indexRun('run', { certified: true });
+    expect(await experience.reindexExperiences()).toEqual({ indexed: 0, skipped: 1, failed: 0 });
+    const cutoff = Date.now() + 10_000;
+    expect(experience.verifiedExamplesAt(cutoff)).toEqual([]);
+    const gates = ['checker_verdict', 'tests_lint_typecheck'].map(name => ({ name, status: 'pass' }));
+    db.prepare('UPDATE loop_runs SET gates_json=?, completed_at=?').run(JSON.stringify(gates), new Date().toISOString());
+    expect(experience.verifiedExamplesAt(cutoff)).toEqual([]);
+    db.prepare(`INSERT INTO loop_events (id,loop_run_id,event_type,level,message,metadata,created_at)
+      VALUES ('event','run','loop_completed','info','verified',?,?)`).run(
+      JSON.stringify({ gates, human_approval_ref: 'approval' }), new Date().toISOString());
+    db.prepare('UPDATE loop_runs SET metadata=?').run(JSON.stringify({human_approval_ref:'approval'}));
+    expect(experience.verifiedExamplesAt(cutoff)).toEqual(['run']);
+    expect(experience.verifiedExamplesAt(0)).toEqual([]);
+    db.prepare('UPDATE experience_embeddings SET created_at=?').run(new Date(cutoff + 1).toISOString());
+    expect(experience.verifiedExamplesAt(cutoff)).toEqual([]);
+    db.exec("UPDATE experience_embeddings SET created_at=datetime('now')");
+    db.exec("UPDATE experience_embeddings SET outcome='failure'");
+    expect(experience.verifiedExamplesAt(cutoff)).toEqual([]);
+    db.exec("UPDATE experience_embeddings SET outcome='success'");
+    db.prepare('UPDATE loop_runs SET gates_json=?').run(JSON.stringify([...gates, { name: 'scope', status: 'unknown' }]));
+    expect(experience.verifiedExamplesAt(cutoff)).toEqual([]);
+  });
+});
+
+it('authenticates Qdrant only, refuses dimension drift and counts only completed writes', async () => {
+  vi.stubEnv('QDRANT_URL', 'http://vectors/');
+  vi.stubEnv('QDRANT_API_KEY', 'test-key');
+  vi.stubEnv('OLLAMA_URL', 'http://embed');
+  const service = new ExperienceRetrievalService(db);
+  db.exec("INSERT INTO experience_embeddings(run_id,objective,outcome,runtime) VALUES ('r','Check archive','failure','local'),('id','id','failure','local')");
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ embedding: [1, 2] }))
+    .mockResolvedValueOnce(Response.json({ result: { config: { params: { vectors: { size: 3 } } } } }));
+  vi.stubGlobal('fetch', request);
+  expect(await service.reindexExperiences()).toEqual({ indexed: 0, skipped: 1, failed: 1 });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[0][1].headers).not.toHaveProperty('api-key');
+  expect(request.mock.calls[1][1].headers['api-key']).toBe('test-key');
+  for (const status of ['acknowledged', 'completed']) {
+    request.mockResolvedValueOnce(Response.json({ embedding: [1, 2] }))
+      .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ result: { status } }));
+    const count = Number(status === 'completed');
+    expect(await service.reindexExperiences()).toEqual({ indexed: count, skipped: 1, failed: 1 - count });
+    expect(request).toHaveBeenLastCalledWith('http://vectors/collections/djimitflo_experience/points?wait=true',
+      expect.objectContaining({ headers: expect.objectContaining({ 'api-key': 'test-key' }) }));
+  }
 });

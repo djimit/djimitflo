@@ -191,3 +191,19 @@ describe('FINDING_FIX_AUTO_APPROVE: a finding-fix maker approved by autonomy:fin
     expect(scopeGate({ changed_files: [file], diff_lines: undefined })).toBe('fail');
   });
 });
+
+it('admits a real completion to the verified set only after its evidence exists', () => {
+  vi.mocked(ExperienceRetrievalService.prototype.indexRun).mockRestore();
+  vi.stubEnv('QDRANT_URL', '');
+  try {
+    db.exec("INSERT INTO goals (id, objective, status, risk_class) VALUES ('g','Check archive recovery','completed','low')");
+    db.exec("UPDATE loop_runs SET goal_id='g' WHERE id='run'");
+    const service = new ExperienceRetrievalService(db, '');
+    const before = Date.now() - 1;
+    loops.completeLoopRun('run', { human_approval_ref: 'fixture' });
+    expect(service.verifiedExamplesAt(before)).toEqual([]);
+    expect(service.verifiedExamplesAt(Date.now())).toEqual(['run']);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
