@@ -1,3 +1,4 @@
+import { repairEvidence, repairShadow } from './repair-evidence';
 import { historyReport, historyShadow } from './learning-history';
 import { postGoalForecastScores } from './forecast-post-goal';
 import { makerForecastScore } from './maker-forecast';
@@ -284,6 +285,7 @@ export function inferenceEvidence(db: Database, since: string, env: NodeJS.Proce
       quarantined: count('SELECT COUNT(*) AS n FROM specialist_review_quarantine WHERE model LIKE ? AND created_at >= ?'),
       note: `fallback reviews (model ${PANEL_FALLBACK_PREFIX}<model>, reviewer ':panel_fallback') pass the same validation/quarantine and are excluded from panel calibration` },
     budget: budgetEvidence(db, env, now),
+    ...(repairShadow(env) ? { repair_preview: repairEvidence(db, since, env, now) } : {}),
   };
 }
 
@@ -664,7 +666,7 @@ export const EVIDENCE_CACHE_MS = 5 * 60_000;
 const evidenceCache = new WeakMap<Database, Map<string, { at: number; value: ReturnType<typeof buildEvolutionEvidence> }>>();
 export function cachedEvolutionEvidence(db: Database, env: NodeJS.ProcessEnv = process.env, now = Date.now(), days = 30,
   opts: { ope?: boolean; fresh?: boolean } = {}): ReturnType<typeof buildEvolutionEvidence> {
-  const key = `${Math.min(90, Math.max(1, Math.floor(days) || 30))}|${opts.ope ? 1 : 0}|${historyShadow(env) ? 1 : 0}`;
+  const key = `${Math.min(90, Math.max(1, Math.floor(days) || 30))}|${opts.ope ? 1 : 0}|${historyShadow(env) ? 1 : 0}|${repairShadow(env) ? 1 : 0}`;
   let byKey = evidenceCache.get(db);
   if (!byKey) { byKey = new Map(); evidenceCache.set(db, byKey); }
   const hit = byKey.get(key);
