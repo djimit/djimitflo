@@ -99,6 +99,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   KB_CONTEXT_ENABLED: 'off',
   KNOWLEDGE_GAP_MODE: 'off (`shadow`)',
   LANE_POLICY_MODE: 'off (`shadow`)',
+  LEARNING_HISTORY_MODE: 'off (`shadow`)',
   LOOP_AUTO_APPROVE_TEST_GAP: 'off',
   LOOP_AUTO_DRAFT_PR_ENABLED: 'off',
   LOOP_AUTO_MERGE_FINDING_FIX: 'off (`shadow` records `would_merge` with reason `finding_fix: …`; `act` merges like test-only)',
