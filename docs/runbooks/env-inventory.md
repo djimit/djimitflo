@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 685
-- In the registry: 196
-- In the runbook: 247
+- Read by the server: 686
+- In the registry: 197
+- In the runbook: 248
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -373,6 +373,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `LANE_FEEDBACK_DAYS` | no | no | `services/lane-feedback.ts` |
 | `LANE_PAUSE_MIN_DOWN` | no | no | `services/lane-feedback.ts` |
 | `LANE_POLICY_MODE` | yes | yes | `services/lane-policy.ts` |
+| `LEARNING_HISTORY_MODE` | yes | yes | `services/learning-history.ts` |
 | `LITELLM_API_KEY` | no | no | `config/env.ts`, `services/council-orchestrator.ts` +1 |
 | `LITELLM_BASE_URL` | no | no | `routes/health.ts` |
 | `LITELLM_OPENCODE_KEY` | no | no | `services/council-orchestrator.ts` |

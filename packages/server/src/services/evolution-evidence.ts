@@ -1,3 +1,4 @@
+import { historyReport, historyShadow } from './learning-history';
 import { postGoalForecastScores } from './forecast-post-goal';
 import { makerForecastScore } from './maker-forecast';
 import type { Database } from 'better-sqlite3';
@@ -184,6 +185,7 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'OPENCODE_BRAKE_CACHE_READ_WEIGHT', acting: true },
   { name: 'BENCHMARK_SCHEDULE_MODE', acting: false },
   { name: 'REPAIR_ROUTING_MODE', acting: false },
+  { name: 'LEARNING_HISTORY_MODE', acting: false },
   { name: 'LOOP_STOP_CONDITIONS_MODE', acting: false }, // M2: shadow evaluation of loop contracts' stop_conditions; records only, stops nothing
 ];
 
@@ -607,6 +609,7 @@ export function buildEvolutionEvidence(db: Database, env: NodeJS.ProcessEnv = pr
     experiments,
     // G3.5: per learning mechanism the effect + CI its experiment's evidence already computes, status, 'loops closed k/N' (read-only)
     learning_ledger: ledger,
+    ...(historyShadow(env) ? { learning_history: historyReport(db) } : {}),
     // P0-3 (FLEET_EVENT_SIGNATURES): agent.outcome signature verdicts per host (window) and the host key list, no secrets (read-only)
     fleet_signatures: fleetSignatureEvidence(db, env, since),
     // AR5 (COMMONS_FALSIFIER_MODE, shadow): evidence-room tests red at base → green on a later main, per agent; insufficient below n 5
@@ -654,14 +657,14 @@ export function buildEvolutionEvidence(db: Database, env: NodeJS.ProcessEnv = pr
 }
 
 /**
- * The evidence route's cache: one build per (db, window, ope) for EVIDENCE_CACHE_MS. A build reads ~2 500 statements and
+ * The evidence route's cache: one build per (db, window, ope, history mode) for EVIDENCE_CACHE_MS. A build reads ~2 500 statements and
  * blocks the event loop for seconds; the page polls, the numbers move on the scale of minutes. `fresh` rebuilds now.
  */
 export const EVIDENCE_CACHE_MS = 5 * 60_000;
 const evidenceCache = new WeakMap<Database, Map<string, { at: number; value: ReturnType<typeof buildEvolutionEvidence> }>>();
 export function cachedEvolutionEvidence(db: Database, env: NodeJS.ProcessEnv = process.env, now = Date.now(), days = 30,
   opts: { ope?: boolean; fresh?: boolean } = {}): ReturnType<typeof buildEvolutionEvidence> {
-  const key = `${Math.min(90, Math.max(1, Math.floor(days) || 30))}|${opts.ope ? 1 : 0}`;
+  const key = `${Math.min(90, Math.max(1, Math.floor(days) || 30))}|${opts.ope ? 1 : 0}|${historyShadow(env) ? 1 : 0}`;
   let byKey = evidenceCache.get(db);
   if (!byKey) { byKey = new Map(); evidenceCache.set(db, byKey); }
   const hit = byKey.get(key);
