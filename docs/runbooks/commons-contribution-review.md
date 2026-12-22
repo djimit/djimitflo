@@ -39,3 +39,37 @@ Use **Where recent proposals stopped** before inspecting the independent backlog
 5. Where no question was observed in the window, check agenda selection and file coverage. Earlier history can still exist.
 
 Each group counts all matching proposals and exposes safe inspection IDs among its oldest eight. Missing counts also hide the diagnosis. The time window limits message observations. Proposal and goal states are current. None of these observations establish causation or grant authority to retry.
+
+## Replay agenda selection offline
+
+This experiment assumes the grounding agenda has a turn and reflection triage is off or shadow. An enforced installation needs a different eligibility snapshot. Do not feed a production decision from this output. No agent runs, proposal updates or production switches are required.
+
+Use a clean trusted checkout at the intended revision, Node 22, workspace dependencies and an approved local copy of the database. Keep the database outside the checkout. The SQL returns untrusted text. Pipe it straight into the evaluator without displaying it or saving it to a log. The evaluator redacts known secret patterns before searching. This cannot guarantee complete secret detection. Use an isolated local host with no provider credentials.
+
+```bash
+set -eo pipefail
+node --import tsx --test scripts/commons-agenda-replay.test.mjs
+npm run test -w @djimitflo/server -- commons-grounding.test.ts commons-contribution-review.test.ts
+sqlite3 -readonly -json "$SNAPSHOT" < scripts/commons-agenda-snapshot.sql |
+  node --import tsx scripts/commons-agenda-replay.mjs --shadow
+```
+
+For an empty snapshot use an explicit JSON empty array after verifying the SQL succeeded. Empty stdin is a failed export. The evaluator rejects oversized input (64 proposals, 8192 characters per record, 512 KiB total), dirty package sources, non-regular tracked source entries and failed Git searches. Use the same checkout throughout. Discard a failed run. No persistent cache exists.
+
+The replay searches each row once and then simulates the same ordered results under three policies. Each round visits up to ten rows and stops at the first hit. A hit exits the simulated queue. An unsuccessful round emits no question. Newest-first restarts at the head. Rotation continues after the last row inspected. One pass skips previous misses for the rest of this fixed snapshot. Ties use proposal ID for reproducibility. The live selector only orders by creation time.
+
+A pair means at least one of the proposed paths has a mechanical relative reference from a tracked test according to the direct-test selector. It can include mocks or false positives. Aliases and indirect coverage may be missed. The question counter represents opportunities. It does not measure delivery, relevance, passing tests or verified work.
+
+### Exploratory result and decision
+
+On 22 December 2026 three runs with source revision `4f5e826d` returned the same ordered classes for 24 inputs. All three policies reached six unique records and three hits after three rounds. The longer simulation used 24 rounds.
+
+| Policy | Unique proposals inspected | Simulated lookups | Opportunities with test reference |
+| --- | ---: | ---: | ---: |
+| Newest first | 19 | 203 | 9 |
+| Rotate | 24 | 154 | 11 |
+| One pass | 24 | 24 | 11 |
+
+The measured search and classification phase took 4047, 4056 and 4188 ms. This excludes input transfer and test index preparation. Repeats measure consistency on one workload. The one-pass variant was introduced after observing repeated misses. Treat this as exploratory. There is no estimate of production savings.
+
+Keep live selection unchanged. For the next prospective comparison, freeze admission rules, record arrivals and compare paired windows with independent grading of target and test relevance. A future negative cache must expire on changes to repository revision or working tree, proposal text, seed, eligibility, scope or retrieval policy. Never reuse errors as misses. Require a bounded retry for unchanged misses, no lost opportunities on replay and no decline in independently verified outcomes before considering activation. Rollback of this offline experiment is to stop running it.
