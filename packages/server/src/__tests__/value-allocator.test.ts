@@ -166,20 +166,37 @@ describe('value allocator: value and class', () => {
     for (let i = 0; i < 3; i++) judgment('telegram_access', 'enforce', { model: null }); // audit of the gate's own decision
     for (let i = 0; i < 3; i++) judgment('content_safety', 'shadow', { subjectType: 'kb_page', decision: 'no', model: 'nemotron' }); // KB ingest deletes on these
     for (let i = 0; i < 3; i++) judgment('content_safety', 'shadow', { subjectType: 'social_reply', model: 'nemotron' }); // record-only
-    for (let i = 0; i < 3; i++) judgment('commons_contribution', 'shadow');
+    for (let i = 0; i < 3; i++) judgment('commons_contribution', 'shadow', { subjectType: 'agent_message' });
     const v = buildValueAllocation(db, NOW, {}, []);
     expect(row(v, 'judgment:telegram_access').consumer_status).not.toBe('decision_consumed');
     expect(row(v, 'judgment:content_safety').consumer_status).toBe('decision_consumed');
     expect(row(v, 'judgment:content_safety').w7.value.decision_consumed).toBe(3); // only the KB rows
     expect(row(v, 'judgment:commons_contribution').consumer_status).toBe('no_consumer'); // thread gate off
     const on = buildValueAllocation(db, NOW, { COMMONS_THREAD_GATE_ENABLED: 'true', TYPESAFE_COMMONS_CONTRIBUTION_MODE: 'shadow' }, []);
-    expect(row(on, 'judgment:commons_contribution').consumer_status).toBe('decision_consumed'); // threadGated reads shadow rows
+    expect(row(on, 'judgment:commons_contribution').consumer_status).toBe('no_consumer');
   });
 
   it('AUTHZ-F3: a judgment switched off is not decision-consumed even with its gate flag on (threadGated ignores stale rows)', () => {
-    for (let i = 0; i < 3; i++) judgment('commons_contribution', 'shadow');
+    for (let i = 0; i < 3; i++) judgment('commons_contribution', 'shadow', { subjectType: 'agent_message' });
     const v = buildValueAllocation(db, NOW, { COMMONS_THREAD_GATE_ENABLED: 'true' }, []);
     expect(row(v, 'judgment:commons_contribution').consumer_status).not.toBe('decision_consumed');
+  });
+
+  it.each([
+    ['commons_contribution', 'agent_message', 'COMMONS_THREAD_GATE_ENABLED'],
+    ['reflection_triage', 'self_improvement', 'COMMONS_AGENDA_GROUNDING'],
+    ['reflection_triage', 'self_improvement', 'NEEDS_GROUNDING_TRIAGE_ENABLED'],
+  ])('counts only eligible enforced %s rows for %s under %s', (name, subjectType, flag) => {
+    const mode = `TYPESAFE_${name.toUpperCase()}_MODE`;
+    const count = (env: NodeJS.ProcessEnv) =>
+      row(buildValueAllocation(db, NOW, env, []), `judgment:${name}`).w7.value.decision_consumed;
+    judgment(name, 'shadow', { subjectType });
+    judgment(name, 'enforce', { subjectType: 'unrelated' });
+    judgment(name, 'enforce', { subjectType });
+    expect(count({ [mode]: 'enforce' })).toBe(0);
+    expect(count({ [flag]: 'true' })).toBe(0);
+    expect(count({ [flag]: 'true', [mode]: 'shadow' })).toBe(0);
+    expect(count({ [flag]: 'true', [mode]: 'enforce' })).toBe(1);
   });
 
   it('AUTHZ-F2: discovery_relevance rows decide expert-unit creation under FRONTIER_UNITS_REQUIRE_RELEVANCE — decision-consumed, hard floor', () => {

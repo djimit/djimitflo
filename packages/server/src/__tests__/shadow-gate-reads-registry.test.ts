@@ -36,9 +36,12 @@ const GATE_READS: Entry[] = [
   { file: 'services/improvement-requeue.ts', pattern: 'assertionStrengthVerdict', count: 1, kind: 'gate_read',
     why: 'a verified test-gap/mutation-gap proposal whose maker recorded no (shadow) assertion-strength check becomes requeue-eligible',
     anchors: ['return assertionStrengthVerdict(checks) === null;'] },
-  { file: 'services/agent-social-autopilot-service.ts', pattern: 'judgmentMode', count: 3, kind: 'gate_read', judgment: 'commons_contribution',
-    why: 'threadGated: with COMMONS_THREAD_GATE_ENABLED the last two (shadow) commons_contribution verdicts gate a thread (inert while the judgment is off); the other two only switch the judgments on',
-    anchors: ["if (env.COMMONS_THREAD_GATE_ENABLED !== 'true' || judgmentMode(commonsContribution.id, env) === 'off') return false;"] },
+  { file: 'services/agent-social-autopilot-service.ts', pattern: 'judgmentMode', count: 3, kind: 'enforce_only',
+    why: 'thread gating requires current enforcement and two enforced judgments. Other reads schedule measurements.' },
+  { file: 'services/commons-grounding.ts', pattern: 'judgmentMode', count: 1, kind: 'enforce_only',
+    why: 'agenda exclusion checks current and stored enforcement' },
+  { file: 'services/needs-grounding-triage-service.ts', pattern: 'judgmentMode', count: 1, kind: 'enforce_only',
+    why: 'triage requires an enabled worker plus current and stored enforcement' },
   // ── enforce_only: a verdict acts only when both the judgment and the record are 'enforce' ──
   { file: 'services/self-improvement-auto-review-scheduler.ts', pattern: 'judgmentMode', count: 2, kind: 'enforce_only', why: 'proposal_prescreen parks only under enforce with an enforce-labelled verdict' },
   { file: 'services/self-improvement-auto-review-scheduler.ts', pattern: 'modeCheck', count: 1, kind: 'enforce_only', why: "prescreen?.mode === 'enforce'" },
@@ -53,8 +56,8 @@ const GATE_READS: Entry[] = [
   { file: 'services/autonomy-shadow-service.ts', pattern: 'judgmentMode', count: 1, kind: 'measurement', why: 'risk_atomic answers next to the keyword class (shadow, fire-and-forget)' },
   // ── infrastructure ──
   { file: 'services/judgment-service.ts', pattern: 'judgmentMode', count: 5, kind: 'infrastructure', why: 'the runner: resolves and records the mode label' },
-  { file: 'services/value-allocator.ts', pattern: 'judgmentMode', count: 1, kind: 'infrastructure', why: 'GATE_READ_JUDGMENTS accounting of the rows a gate reads' },
-  { file: 'services/value-allocator.ts', pattern: 'modeCheck', count: 6, kind: 'infrastructure', why: 'GATE_READ_JUDGMENTS: which enforce rows a gate consumed; shadow-row counting' },
+  { file: 'services/value-allocator.ts', pattern: 'judgmentMode', count: 2, kind: 'infrastructure', why: 'GATE_READ_JUDGMENTS accounting of the rows a gate reads' },
+  { file: 'services/value-allocator.ts', pattern: 'modeCheck', count: 8, kind: 'infrastructure', why: 'GATE_READ_JUDGMENTS: which enforce rows a gate consumed; shadow-row counting' },
   { file: 'services/test-assertion-strength.ts', pattern: 'assertionStrengthVerdict', count: 1, kind: 'infrastructure', why: 'the definition' },
   // ── not_a_judgment: another component's mode ──
   { file: 'services/loop-service.ts', pattern: 'modeCheck', count: 1, kind: 'not_a_judgment', why: "display of a deterministic check's shadow status" },
