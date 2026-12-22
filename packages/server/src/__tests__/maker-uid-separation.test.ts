@@ -66,6 +66,18 @@ describe('parseProbeOutput', () => {
     expect(r.separated).toBe(true);
     expect(r.uid).toBe(1002);
   });
+  it.each([
+    ['db_readable=0', 'db_readable=1', false],
+    ['db_readable=0', '', null],
+    ['db_exists=1', 'db_exists=0', null],
+    ['uid=1002', 'uid=1001', false],
+    ['gid=1002', 'gid=1001', false],
+    ['uid=1002', 'uid=na', null],
+    ['gid=1002', '', null],
+  ] as const)('does not certify isolation when %s becomes %s', (before, after, expected) => {
+    const line = 'uid=1002 gid=1002 db_exists=1 db_writable=0 db_readable=0 db_dir_writable=0 proc1_environ_readable=0 parent_environ_readable=0';
+    expect(parseProbeOutput(line.replace(before, after)).separated).toBe(expected);
+  });
   it('no /proc (na) is unknown, never "not readable"', () => {
     const r = parseProbeOutput('uid=501 gid=20 db_exists=1 db_writable=0 db_readable=0 db_dir_writable=0 proc1_environ_readable=na parent_environ_readable=na');
     expect(r.proc1_environ_readable).toBeNull();
