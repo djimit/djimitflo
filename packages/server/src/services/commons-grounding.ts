@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { resolve, sep } from 'path';
 import type { Database } from 'better-sqlite3';
+import { judgmentMode } from './judgment-service';
 import { SelfImprovementService } from './self-improvement-service';
 
 /**
@@ -103,16 +104,21 @@ export function signalSeedFile(db: Database, evidenceRefsJson: string | null | u
 
 export interface GroundingTopic { topic: string; topicRef: string; evidence: string[]; contexts: [string, string] }
 
-/** Newest parked proposal not discussed yet that the code search can place; skips ones triage already called another system. */
+/** Newest parked proposal not discussed yet that the code search can place; only enforced triage may exclude a topic (ADR 0002). */
 export function pickGroundingTopic(db: Database, root = repoRoot()): GroundingTopic | null {
   const discussed = `('proposal:' || s.id) NOT IN (SELECT json_extract(payload_json, '$.params.topic_ref') FROM agent_messages
     WHERE json_extract(payload_json, '$.action') = 'social.question' AND json_type(payload_json, '$.params.topic_ref') = 'text')`;
+  const triage = judgmentMode('reflection_triage') === 'enforce' ? `AND COALESCE((
+          SELECT j.decision FROM judgments j
+          WHERE j.judgment = 'reflection_triage' AND j.subject_type = 'self_improvement'
+            AND j.subject_id = s.id AND j.mode = 'enforce'
+          ORDER BY j.created_at DESC, j.id DESC LIMIT 1
+        ), 'uncertain') <> 'no'` : '';
   let rows: Array<{ id: string; title: string; description: string; refs: string | null }>;
   try {
     rows = db.prepare(`SELECT s.id, s.title, s.description, s.evidence_refs_json AS refs FROM self_improvements s
       WHERE s.status = 'needs_grounding' AND s.refined_at IS NULL AND ${discussed}
-        AND NOT EXISTS (SELECT 1 FROM judgments j WHERE j.judgment = 'reflection_triage' AND j.subject_id = s.id
-          AND (j.reason LIKE '%jev=other_system%' OR j.reason LIKE '%jev=aspiration%'))
+        ${triage}
       ORDER BY s.created_at DESC LIMIT 10`).all() as typeof rows;
   } catch { return null; } // agent_messages/judgments missing on minimal schemas
   for (const p of rows) {
