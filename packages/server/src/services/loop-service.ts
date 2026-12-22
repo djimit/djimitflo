@@ -97,6 +97,9 @@ export type {
 
 type RiskClass = 'low' | 'medium' | 'high' | 'critical';
 
+type PrepCommand = { args: readonly string[]; timeout: number };
+type PrepResult = { exit: number | null; ms: number; stdout: string; stderr: string };
+
 interface LoopContract {
   name: LoopName;
   title: string;
@@ -2098,20 +2101,50 @@ export class LoopService {
   /** The deterministic checks' install command; MAKER-DEPS-001 arm B runs exactly this before the maker. */
   public static readonly WORKTREE_INSTALL_ARGS = ['ci', '--legacy-peer-deps', '--no-audit', '--no-fund'] as const;
 
-  /**
-   * MAKER-DEPS-001 arm B (docs/research/di-001/MAKER_DEPS_001_PREREG.md): what the deterministic checks install anyway, done
-   * before the maker starts — the checks' own `npm ci` (lockfile + node_modules absent) and the @djimitflo/shared build that
-   * test:changed runs first (dist absent). Provenance: lockfile sha256, npm version, command, exit + duration. No registry, no
-   * script approval; the lockfile's integrity hashes are the only supply-chain control. Never throws.
-   */
+  // The synchronous audit and settlement interfaces still expect a result immediately.
+  private runPrepSync(worktree: string, { args, timeout }: PrepCommand): PrepResult {
+    const t0 = Date.now();
+    const r = spawnSync('npm', [...args], { cwd: worktree, encoding: 'utf8', timeout, env: this.buildRuntimeEnv(), maxBuffer: 5 * 1024 * 1024 });
+    return { exit: r.status ?? null, ms: Date.now() - t0, stdout: r.stdout || '', stderr: r.stderr || r.error?.message || '' };
+  }
+
   public prepareMakerWorktree(runId: string, leaseId: string, worktree: string, opts: { warmDepsRoot?: string } = {}) {
+    const steps = this.preparationSteps(runId, leaseId, worktree, opts);
+    let step = steps.next();
+    while (!step.done) step = steps.next(this.runPrepSync(worktree, step.value));
+    return step.value;
+  }
+
+  // Preserve one install at a time without stalling provider responses, health probes or approvals.
+  private preparationTail: Promise<void> = Promise.resolve();
+
+  public async prepareMakerWorktreeAsync(runId: string, leaseId: string, worktree: string) {
+    const previous = this.preparationTail;
+    let release!: () => void;
+    this.preparationTail = new Promise<void>(resolve => { release = resolve; });
+    const stillRunning = () => {
+      if (this.getWorkerLease(leaseId).status !== 'running') throw new Error('MAKER_LEASE_NO_LONGER_RUNNING');
+    };
+    try {
+      await previous;
+      stillRunning();
+      const steps = this.preparationSteps(runId, leaseId, worktree, {});
+      let step = steps.next();
+      while (!step.done) {
+        const { args, timeout } = step.value;
+        const t0 = Date.now();
+        const r = await spawnAsync('npm', args, { cwd: worktree, timeout, env: this.buildRuntimeEnv() });
+        stillRunning();
+        step = steps.next({ exit: r.status, ms: Date.now() - t0, stdout: r.stdout, stderr: r.stderr || r.error?.message || '' });
+      }
+      return step.value;
+    } finally { release(); }
+  }
+
+  /** Same commands, order, ceilings and provenance for both drivers. Cache fills are synchronous only. */
+  private *preparationSteps(runId: string, leaseId: string, worktree: string, opts: { warmDepsRoot?: string }) {
     const started = Date.now();
     const outputDir = path.join(this.evidenceRoot, runId, 'maker-prepare', leaseId);
-    const run = (args: readonly string[], timeout: number) => {
-      const t0 = Date.now();
-      const r = spawnSync('npm', [...args], { cwd: worktree, encoding: 'utf8', timeout, env: this.buildRuntimeEnv(), maxBuffer: 5 * 1024 * 1024 });
-      return { exit: r.status ?? null, ms: Date.now() - t0, stdout: r.stdout || '', stderr: r.stderr || r.error?.message || '' };
-    };
     const out = { command: `npm ${LoopService.WORKTREE_INSTALL_ARGS.join(' ')}`, npm_version: null as string | null, lockfile_sha256: null as string | null,
       installed: false, install_exit: null as number | null, install_ms: 0, install_failed: false,
       shared_built: false, shared_exit: null as number | null, shared_ms: 0, shared_failed: false, duration_ms: 0,
@@ -2121,16 +2154,17 @@ export class LoopService {
       fs.mkdirSync(outputDir, { recursive: true });
       const lock = path.join(worktree, 'package-lock.json');
       if (fs.existsSync(lock)) out.lockfile_sha256 = createHash('sha256').update(fs.readFileSync(lock)).digest('hex');
-      const v = run(['--version'], 30_000); out.npm_version = v.exit === 0 ? v.stdout.trim() || null : null;
+      const v: PrepResult = yield { args: ['--version'], timeout: 30_000 }; out.npm_version = v.exit === 0 ? v.stdout.trim() || null : null;
       if (out.lockfile_sha256 && !fs.existsSync(path.join(worktree, 'node_modules'))) {
-        const install = () => {
-          const r = run(LoopService.WORKTREE_INSTALL_ARGS, 600_000);
+        const command = { args: LoopService.WORKTREE_INSTALL_ARGS, timeout: 600_000 };
+        const record = (r: PrepResult) => {
           out.install_exit = r.exit; out.install_ms = r.ms;
           fs.writeFileSync(path.join(outputDir, 'install.stdout.log'), r.stdout, 'utf8');
           fs.writeFileSync(path.join(outputDir, 'install.stderr.log'), r.stderr, 'utf8');
           return { exit: r.exit };
         };
         if (opts.warmDepsRoot) {
+          const install = () => record(this.runPrepSync(worktree, command));
           try {
             out.warm_deps = provisionWarmDeps(worktree, install, { root: opts.warmDepsRoot }) ?? undefined;
           } catch (err) { // cache bookkeeping failed: the normal path, recorded as such
@@ -2139,13 +2173,13 @@ export class LoopService {
               cache_error: `provision_error: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`, paths: [], ms: 0 };
           }
           if (out.warm_deps?.deps_source === 'cache') out.install_exit = 0;
-        } else install();
+        } else record(yield command);
         out.install_failed = out.install_exit !== 0;
         out.installed = !out.install_failed && fs.existsSync(path.join(worktree, 'node_modules'));
       }
       const shared = path.join(worktree, 'packages', 'shared');
       if (!out.install_failed && fs.existsSync(path.join(shared, 'package.json')) && !fs.existsSync(path.join(shared, 'dist', 'index.js'))) {
-        const r = run(['run', 'build', '--workspace=@djimitflo/shared'], 300_000);
+        const r: PrepResult = yield { args: ['run', 'build', '--workspace=@djimitflo/shared'], timeout: 300_000 };
         out.shared_exit = r.exit; out.shared_ms = r.ms; out.shared_built = r.exit === 0; out.shared_failed = !out.shared_built;
         if (out.shared_failed) fs.writeFileSync(path.join(outputDir, 'shared-build.stderr.log'), r.stderr, 'utf8');
       }
