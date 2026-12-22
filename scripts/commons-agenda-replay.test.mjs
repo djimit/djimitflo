@@ -66,3 +66,17 @@ test('bad rows and oversized batches abort rather than returning a partial repor
     assert.throws(()=>measure(rows,new Map(),'.'));
   }
 });
+
+test('stronger evidence needs a matching export, import and call inside a test', async () => {
+  const { hasTestCall } = await import('./commons-agenda-replay.mjs');
+  const source = 'export function parseReceipt() {}';
+  const check = (body, text='parseReceipt', src=source) => hasTestCall(text,'packages/server/src/receipt.ts',src,
+    'packages/server/src/__tests__/receipt.test.ts', "import {it} from 'vitest'; import { parseReceipt as parse } from '../receipt'; "+body);
+  assert.equal(check("it('x',()=>parse())"),true);
+  assert.equal(check("it('x',()=>parse())",'parseReceiptLater'),false);
+  assert.equal(check("it('x',()=>parse())",'parseReceipt','// export function parseReceipt() {}'),false);
+  assert.equal(check("it('x',()=>{const parse=()=>true; parse()})"),false);
+  assert.equal(check("parse(); it('x',()=>true)"),false);
+  assert.equal(check("it('x',()=>{ /* parse() */ })"),false);
+  assert.equal(check("it('x',()=>{ function unused(){parse()} })"),false);
+});

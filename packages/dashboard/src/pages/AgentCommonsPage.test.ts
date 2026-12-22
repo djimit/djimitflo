@@ -243,7 +243,7 @@ describe('shadow contribution review', () => {
 
 it('loads the selected proposal only on inspection and removes details when its queue row disappears', async () => {
   const proposal: ImprovementProposal = {
-    id: 'item/1', type: 'feature', title: '<title>', description: 'Recorded description', rationale: '',
+    id: 'item/1', type: 'feature', title: '<title>', description: 'Recorded description for GraphStore', rationale: '',
     source: 'reflection', status: 'proposed', priority: 1, evidenceRefs: ['ref-1'], panelId: null,
     approvedBy: null, refinedAt: null, refinedFromId: null, createdAt: '', updatedAt: '',
   };
@@ -256,7 +256,8 @@ it('loads the selected proposal only on inspection and removes details when its 
     fireEvent.click(ui.getByRole('button', { name: 'Inspect proposal item/1' }));
     expect(fetchDetail).toHaveBeenCalledWith('item/1');
     expect(await ui.findByText('<title>')).toBeTruthy();
-    expect(ui.getByText('Recorded description')).toBeTruthy();
+    expect(ui.getByText('Recorded description for GraphStore')).toBeTruthy();
+    expect(ui.getByRole('note').textContent).toContain('Confirm which repository');
     expect(ui.getByText(/Evidence references · ref-1/)).toBeTruthy();
     ui.rerender(createElement(ContributionReview, { review: { ...review, queue: [] } }));
     expect(ui.queryByText('<title>')).toBeNull();
@@ -283,4 +284,14 @@ it('reports new evidence after a miss separately from repeat costs', () => {
   const html = renderAgenda({since:'2026-12-22',searches:4,incomplete:1,recovered:1,repeats:1,evictions:0,repeat_ms:12});
   expect(html).toContain('12 ms');
   expect(html).toContain('Skipping retries could hide newly available files');
+});
+
+it('separates responder links from agent selection and reports longer-window recoveries', () => {
+  const html = renderToStaticMarkup(createElement(ContributionReview,{review:{
+    mode:'shadow',start:'',end:'',queue:[],counts:{responder_count:1,ambiguous_origins:2},
+    responders:[{agent:'<peer>',responses:3,proposals:1,goals:0,verified_status:0}],
+    agenda:{since:'today',searches:2,incomplete:0,repeats:0,recovered:0,evictions:0,repeat_ms:0,
+      six_hour:{repeats:0,recovered:1,evictions:0,repeat_ms:0}},
+  }}));
+  for (const label of ['&lt;peer&gt;','Ambiguous origins: 2','Six-hour comparison','Skipping retries could hide']) expect(html).toContain(label);
 });

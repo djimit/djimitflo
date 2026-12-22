@@ -173,3 +173,18 @@ it('counts unsupported IDs without exposing an inspection link', () => {
     UPDATE judgments SET answers_json=json_set(answers_json,'$.proposal_id','../p') WHERE id='j'`);
   expect(review().gaps).toEqual([{reason:'no_question',total:1,ids:[]}]);
 });
+
+it('separates responder links from verified status and withholds ambiguous credit', () => {
+  chain('created');
+  proposal('p',[],'verified');
+  db.exec("UPDATE reflection_candidates SET source_ref='message:other'");
+  expect(review().responders).toEqual([{agent:'b',responses:1,proposals:1,verified_status:1,goals:0}]);
+  db.exec(`INSERT INTO agent_messages(id,from_agent,to_agent,type,payload_json,timestamp)
+    SELECT 'l2',from_agent,to_agent,type,payload_json,timestamp FROM agent_messages WHERE id='l';
+    INSERT INTO judgments(id,judgment,subject_type,subject_id,state_hash,mode,decision,answers_json,created_at)
+    SELECT 'j2',judgment,subject_type,'l2','h2',mode,decision,answers_json,created_at FROM judgments WHERE id='j'`);
+  expect(contributionReview(db,now+60000)).toMatchObject({
+    counts:{attributed:1,ambiguous_origins:1},
+    responders:[{agent:'b',responses:1,proposals:0,verified_status:0,goals:0}],
+  });
+});
