@@ -6,10 +6,10 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 686
-- In the registry: 197
-- In the runbook: 248
-- In neither: 436
+- Read by the server: 687
+- In the registry: 200
+- In the runbook: 250
+- In neither: 435
 
 | Variable | Registry | Runbook | Read in |
 |---|---|---|---|
@@ -81,8 +81,9 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMMITTEE_MAX_PER_DAY` | no | no | `services/committee-swarm.ts` |
 | `COMMITTEE_SWARM_ENABLED` | yes | yes | `services/committee-swarm.ts` |
 | `COMMONS_AGENDA_FROM_FAILURES` | no | no | `services/agent-communication-service.ts`, `services/value-allocator.ts` |
-| `COMMONS_AGENDA_GROUNDING` | no | yes | `services/commons-grounding.ts`, `services/value-allocator.ts` |
+| `COMMONS_AGENDA_GROUNDING` | yes | yes | `services/commons-grounding.ts`, `services/value-allocator.ts` |
 | `COMMONS_APPROVAL_CONTEXT_MODE` | yes | yes | `services/approval-context.ts` |
+| `COMMONS_CONTRIBUTION_REVIEW_MODE` | yes | yes | `services/commons-contribution-review.ts` |
 | `COMMONS_EVIDENCE_PACK_ENABLED` | no | yes | `services/commons-evidence-pack.ts`, `services/value-allocator.ts` |
 | `COMMONS_EVIDENCE_ROOM_MODE` | yes | yes | `services/commons-evidence-room.ts` |
 | `COMMONS_FALSIFIER_AGENTS` | no | no | `services/commons-falsifier.ts` |
@@ -459,7 +460,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `MUTATION_GAP_ENABLED` | yes | yes | `services/stall-watch.ts`, `services/test-gap-source-service.ts` |
 | `MUTATION_GAP_MAX_PER_DAY` | yes | no | `services/test-gap-source-service.ts` |
 | `MUTATION_MAKER_TIMEOUT_MS` | no | yes | `services/loop-daemon.ts`, `services/loop-worker-executor-service.ts` |
-| `NEEDS_GROUNDING_TRIAGE_ENABLED` | no | no | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
+| `NEEDS_GROUNDING_TRIAGE_ENABLED` | yes | yes | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
 | `NE_GENERATOR_CHECK_MODE` | yes | yes | `services/negative-evidence-check.ts` |
 | `NODE_ENV` | no | no | `config/env.ts`, `database/index.ts` +8 |
 | `NVIDIA_API_KEY` | no | no | `services/content-safety.ts`, `services/kb-corpus.ts` +1 |
