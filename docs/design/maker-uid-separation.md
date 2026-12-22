@@ -102,3 +102,27 @@ Steps, one PR each, each behind `MAKER_UID_SEPARATION=on`:
    `SELECT id, json_extract(metadata,'$.uid_separation') FROM worker_leases WHERE role='maker' ORDER BY created_at DESC LIMIT 5`.
    Today's expected baseline is `uid 1001, separated false`. That is the gap, now recorded per lease.
 4. Do not set `on` until the follow-up's step 6 is met. Until then it refuses every in-container maker.
+
+## Offline shadow check for finding fixes
+
+Run on a trusted Docker host with the reviewed Djimitflo image already present. The host runner never needs
+a Docker socket inside Djimitflo. There is no daemon, provider call, production lease or promotion. Removing
+the two maker-isolation scripts and the test entry is sufficient to retire this pilot.
+
+```sh
+node scripts/maker-isolation.mjs
+node scripts/maker-isolation.mjs --apply "$IMAGE_ID" < approved-finding.json
+```
+
+Use the full local image ID (sha256 followed by a colon and 64 hex digits) verified against the build receipt.
+The input object holds the original source text in `base`, recorded single-file Git patch in `diff`, its SHA-256
+in `sha256`, and the proposal's `file`, `id`, `rule` and `pack`. Supply only approved evidence. Never pass
+credentials. The runner checks the source and result against the patch's Git blob prefixes and verifies the
+patch digest. These are consistency checks. Authenticate the evidence source separately.
+
+Each run starts a fresh non-root container with private, memory-backed work, home and temporary directories.
+There are no host mounts or network routes. Docker removes the container after execution. The inner deadline
+also applies if the client disconnects. The trusted image's finding gate runs against a one-file Git fixture.
+A measured result returns JSON with `shadow: true` and a boolean `pass`. A process error, missing pack,
+unverified cleanup or incomplete evidence gives no verdict. Never count replays toward the 20 live leases.
+This does not isolate a live model, run project-controlled package scripts, or replace the production checks.
