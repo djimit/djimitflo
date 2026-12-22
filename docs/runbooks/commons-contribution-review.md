@@ -83,3 +83,28 @@ The detector compares the repository root, proposal ID, title, description, evid
 The API exposes only aggregate counts, start time and rounded elapsed milliseconds for repeated misses. The timer includes seed resolution and candidate search. No actual savings are claimed. Each database handle retains up to 256 recent misses, evicts oldest first and starts over on restart, clock rollback or 24 hours of inactivity. Separate processes are not combined. Missing data can mean the dashboard and worker use different processes. Treat evictions and incomplete searches as missing coverage.
 
 Check the dashboard after an hour of real traffic in an approved shadow environment. Record the deployment revision and process start with each sample. Use differences within one session only. A recovered hit rules out unconditional suppression. Even zero recoveries cannot authorize skipping searches. Stop observation by disabling the review and restarting the server. No database cleanup is required.
+
+## Compare evidence before choosing agents or skipping searches
+
+The six-hour window follows the same observations as the original hour. It has its own fixed expiries and 256-entry limit. This includes the four-hour gap between scheduled rounds. Never sum the two windows. A later hit in either window is a reason to investigate suppression risk. Missing traffic or a restart is insufficient evidence.
+
+Response links are grouped by responder, ordered by agent ID and capped at 50 displayed groups. Count distinct proposals only if a single learning message can be linked. Ambiguous proposals remain in the cohort totals. The person or agent responding may be different from the author of the learning and from the executor. These figures confer no fitness, promotion or selection authority. A repository warning in the detail view is a short list of name matches. Check actual ownership manually.
+
+The offline replay reports `named_calls` as a subset of the existing mechanical pairs. It requires the proposal to name a TypeScript function exported by a candidate and a named relative import used in a Vitest callback. It accepts aliases and checks identifier binding. It misses wrappers, re-exports, classes, namespace imports and other test frameworks. Static code can be skipped or unreachable. Only an independently checked assertion and executed test can establish behavior.
+
+### Claim overlap
+
+Run only on a complete authorized database snapshot. The query aggregates all claims and does not apply per-user visibility filters.
+
+```bash
+node --import tsx --test scripts/commons-agenda-replay.test.mjs scripts/commons-claim-overlap.test.mjs
+sqlite3 -readonly -json "$SNAPSHOT" < scripts/commons-claim-overlap.sql
+```
+
+No result or an error means unavailable. The SQL limits claims, references, edges and traversal rows. It follows only incoming `supports` edges up to six hops. A positive unresolved depth count indicates cycles or truncation. No traversable edges means the independence question remains open. `created_from` is a producer label and can cover many events. Shared labels never establish common causation. Shared refs are a review signal only.
+
+On 22 December 2026 the read-only sample had 100 supported claims, all with references. Of these, 78 shared a reference with another claim, all within their respective proof origins. The proof writer deliberately records multiple claims per run. No support ancestry was observable from the supplied references. Never infer independent votes from those 78 records. No claims were merged or rewritten.
+
+### Next evaluation
+
+Keep the existing selector. Before another trial, freeze the target repository and require a reviewer to name the owner, relevant source and failing behavior for each eligible proposal. Compare the selected target with that evidence, record abstentions, and only then compare verification and retention per unit of work. The current snapshot is exploratory and must not serve as a holdout.
