@@ -18,6 +18,40 @@ describe('GitHub issue webhook', () => {
     if (repoPath) rmSync(repoPath, { recursive: true, force: true });
     delete process.env.GITHUB_WEBHOOK_SECRET;
     delete process.env.GITHUB_REPOSITORY_PATHS;
+    delete process.env.GITHUB_TRUSTED_ISSUE_AUTHORS;
+  });
+
+  it('turns an issue opened by a trusted author into a goal, and nobody else\'s', async () => {
+    const db = createTestDb();
+    repoPath = mkdtempSync(join(tmpdir(), 'djimitflo-github-webhook-'));
+    process.env.GITHUB_WEBHOOK_SECRET = 'test-secret';
+    process.env.GITHUB_REPOSITORY_PATHS = JSON.stringify({ 'owner/repo': repoPath });
+    process.env.GITHUB_TRUSTED_ISSUE_AUTHORS = 'Owner';
+    const app = express();
+    app.use('/github/webhook', createGitHubWebhookRoutes(db));
+    server = await new Promise<Server>(resolve => { const listening = app.listen(0, () => resolve(listening)); });
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/github/webhook`;
+    const send = async (number: number, action: string, login: string | undefined) => {
+      const body = JSON.stringify({ action, repository: { full_name: 'owner/repo' }, ...(action === 'labeled' ? { label: { name: 'djimitflo' } } : {}),
+        issue: { number, title: `Issue ${number}`, body: 'text', labels: [], ...(login ? { user: { login } } : {}) } });
+      const signature = `sha256=${createHmac('sha256', 'test-secret').update(body).digest('hex')}`;
+      const response = await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-github-event': 'issues', 'x-github-delivery': `d-${number}-${action}`, 'x-hub-signature-256': signature } });
+      return await response.json() as { operator_review_required: boolean; goal_id?: string; work_item_id: string };
+    };
+    const goals = () => (db.prepare('SELECT COUNT(*) AS count FROM goals').get() as { count: number }).count;
+
+    expect(await send(1, 'opened', 'stranger')).toMatchObject({ operator_review_required: true });
+    expect(await send(2, 'opened', undefined)).toMatchObject({ operator_review_required: true });
+    expect(await send(3, 'labeled', 'owner')).toMatchObject({ operator_review_required: true });
+    expect(goals()).toBe(0);
+
+    const trusted = await send(4, 'opened', 'owner');
+    expect(trusted.operator_review_required).toBe(false);
+    expect(db.prepare('SELECT status FROM goals WHERE id = ?').get(trusted.goal_id)).toEqual({ status: 'created' });
+    expect(db.prepare('SELECT parent_goal_id FROM work_items WHERE id = ?').get(trusted.work_item_id)).toEqual({ parent_goal_id: trusted.goal_id });
+    expect(goals()).toBe(1);
+    expect(db.prepare('SELECT COUNT(*) AS count FROM loop_runs').get()).toEqual({ count: 0 });
+    db.close();
   });
 
   it('imports untrusted issue intake without automatically creating a goal or starting a loop', async () => {
