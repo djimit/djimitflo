@@ -575,3 +575,18 @@ the action runs through the same API route as the dashboard, as that user. Unkno
 The webhook must receive `callback_query` updates (Telegram's default unless `allowed_updates` was restricted).
 Privacy: message content leaves to Telegram — titles, ids, lanes, file paths in scope and aggregates; secret patterns are
 redacted; no hosts or tokens. `GET /api/health/digest` (read:evidence) shows the digest as it would be sent.
+
+### Proposal embedding outage and maker preparation
+
+With PROPOSAL_DEDUPE_MODE=shadow and the existing NVIDIA key, HTTP 410 on the embedding request
+allows the configured fleet OLLAMA_URL to serve proposal comparisons when DJIMITFLO_EMBED_MODEL
+is snowflake-arctic-embed:s. The per-process cooldown for this endpoint and model is one hour.
+Only finite, nonzero 384-dimensional local vectors are stored under ollama:snowflake-arctic-embed:s.
+Matching requires both model identity and dimension. A different model starts with an empty comparison
+pool. KB queries and ingest retain their existing contract. No automatic migration or deduplication occurs.
+Check llm_model_calls by provider as well as proposal_embeddings by model. Disable proposal shadow mode
+to stop these requests.
+
+MAKER_DEPS_001_MODE arm B queues one preparation per LoopService at a time and awaits npm without
+blocking the server. Cancellation is checked between commands and before dispatch. Current npm commands
+keep their existing deadlines. Synchronous settlement and cache callers are unchanged.

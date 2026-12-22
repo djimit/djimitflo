@@ -317,7 +317,11 @@ export class LoopWorkerExecutorService {
     if (makerDeps001On() && run.goal_id && makerDepsEligible({ runtime: makerLease.runtime, role: makerLease.role, goal_id: run.goal_id, loop_name: run.loop_name })) {
       const assigned = assignMakerDepsArm(this.db, run.id, makerLease, run.goal_id);
       if (assigned.arm === 'B') {
-        const prep = this.loopService.prepareMakerWorktree(run.id, makerLease.id, makerLease.worktree_path!);
+        const prep = await this.loopService.prepareMakerWorktreeAsync(run.id, makerLease.id, makerLease.worktree_path!);
+        if (this.loopService.getWorkerLease(makerLease.id).status !== 'running') throw new Error('MAKER_LEASE_NO_LONGER_RUNNING');
+        const refreshed = this.loopService.getLoopRun(run.id);
+        this.loopService.assertOperatorNotPaused(refreshed);
+        this.loopService.assertWallClockBudgetAvailable(refreshed);
         this.loopService.recordLoopEvent(run.id, 'maker_worktree_prepared', prep.install_failed || prep.shared_failed ? 'warning' : 'info',
           `MAKER-DEPS-001 arm B: dependencies prepared before the maker started (installed=${prep.installed}, shared_built=${prep.shared_built}${prep.install_failed || prep.shared_failed ? '; failed, the maker runs as in arm A' : ''}).`,
           { maker_lease_id: makerLease.id, arm: assigned.arm, experiment: assigned.experiment, version: assigned.version, ...prep });
