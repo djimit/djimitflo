@@ -40,3 +40,16 @@ it('does nothing for unknown or acting modes', () => {
     expect(agendaObservation(db)).toBeNull();
   }
 });
+
+it('sees four-hour repeats and recoveries independently of the original hourly window', () => {
+  const hour=3600000;
+  observeSearch(db,['a'],false,false,10,0);
+  observeSearch(db,['b'],false,false,10,0);
+  observeSearch(db,['a'],false,false,9,4*hour);
+  observeSearch(db,['b'],true,false,5,4*hour);
+  expect(agendaObservation(db,4*hour)).toMatchObject({
+    repeats:0,recovered:0,six_hour:{repeats:1,recovered:1,repeat_ms:9},
+  });
+  observeSearch(db,['a'],true,false,5,6*hour);
+  expect(agendaObservation(db,6*hour)?.six_hour.recovered).toBe(1);
+});

@@ -54,6 +54,8 @@ function ProposalInspection({ id }: { id: string }) {
       {detail && typeof detail === 'object' && <>
         <h5 className="font-semibold">{detail.title}</h5>
         <p>{detail.description}</p>
+        {/\b(?:DjimitKBWiki|GraphStore|Qdrant|DjimitSec)\b/i.test(detail.title+' '+detail.description) &&
+          <p role="note">Another system is mentioned. Confirm which repository owns the change before choosing a file.</p>}
         <p>Proposal status · {detail.status}</p>
         {detail.evidenceRefs.length > 0 && <p>Evidence references · {detail.evidenceRefs.join(', ')}</p>}
       </>}
@@ -72,7 +74,9 @@ export function ContributionReview({ review }: { review?: CommonsContributionRev
         <p>Since {review.agenda.since} · {review.agenda.searches} searches · {review.agenda.incomplete} incomplete · {review.agenda.evictions} records evicted</p>
         <p>{review.agenda.repeats} repeated misses took {review.agenda.repeat_ms} ms.
           {' '}{review.agenda.recovered} searches found files after an earlier miss within one hour.</p>
-        {review.agenda.recovered > 0 && <p className="font-semibold">Skipping retries could hide newly available files.</p>}
+        {review.agenda.six_hour && <p>Six-hour comparison · {review.agenda.six_hour.repeats} repeated misses
+          ({review.agenda.six_hour.repeat_ms} ms) · {review.agenda.six_hour.recovered} later hits · {review.agenda.six_hour.evictions} records evicted</p>}
+        {(review.agenda.recovered > 0 || (review.agenda.six_hour?.recovered ?? 0) > 0) && <p className="font-semibold">Skipping retries could hide newly available files.</p>}
         <p className="text-xs text-foreground-secondary">Observation only. Every search still ran. The timer measures search time, including failed matches.</p>
       </>}
     </section>}
@@ -84,6 +88,18 @@ export function ContributionReview({ review }: { review?: CommonsContributionRev
         </div>)}
       </dl>}
     <div className="border-t border-border pt-3">
+      {review.responders && review.responders.length > 0 && <details>
+        <summary>Response links by agent ({review.responders.length} of {review.counts?.responder_count ?? 'unknown'})</summary>
+        <p>Only proposals with one linked learning message count here. Ambiguous origins: {review.counts?.ambiguous_origins ?? 'unknown'}.
+          These associations do not measure agent quality or prove that a response caused an outcome.</p>
+        <div className="overflow-x-auto"><table className="w-full text-sm text-left">
+          <thead><tr><th>Responder</th><th>Replies</th><th>Proposals</th><th>Goals</th><th>Marked verified</th></tr></thead>
+          <tbody>{review.responders.map(row => <tr key={row.agent}>
+            <td className="break-all">{row.agent}</td><td>{row.responses}</td><td>{row.proposals}</td>
+            <td>{row.goals}</td><td>{row.verified_status}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </details>}
       {review.gaps !== undefined && <>
         <h4 className="text-sm font-semibold">Where recent proposals stopped</h4>
         <p className="text-xs text-foreground-secondary">Attributed proposals awaiting grounding or evidence, excluding refined parents and proposals with linked goals. Up to eight oldest IDs per group.</p>

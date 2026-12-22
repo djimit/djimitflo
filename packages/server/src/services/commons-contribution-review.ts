@@ -32,8 +32,8 @@ const countsSql = `WITH m AS MATERIALIZED (
  SELECT l.id lid,l.pid,j.mode,j.decision,j.subject_id parked,json_extract(j.answers_json,'$.refinement_id') child
  FROM l JOIN judgments j ON j.subject_type='self_improvement' AND j.judgment='commons_grounding'
  AND j.state_hash=l.id AND json_extract(j.answers_json,'$.message_id')=l.id AND l.topic='proposal:'||j.subject_id
-), p AS MATERIALIZED (
- SELECT DISTINCT s.id,s.status,'created' kind FROM disposition d JOIN self_improvements s
+), bindings AS MATERIALIZED (
+ SELECT DISTINCT s.id,s.status,d.lid FROM disposition d JOIN self_improvements s
  ON s.id=d.target AND s.id=d.pid AND s.source='reflection'
  WHERE d.decision IN ('created','pending_grounding') AND coalesce(d.topic,'') NOT LIKE 'proposal:%'
  AND (SELECT count(*) FROM disposition x WHERE x.lid=d.lid)=1
@@ -44,11 +44,20 @@ const countsSql = `WITH m AS MATERIALIZED (
  AND NOT EXISTS (SELECT 1 FROM ref WHERE ref.lid=d.lid AND NOT EXISTS (
    SELECT 1 FROM json_each(s.evidence_refs_json) WHERE value='reflection:'||ref.id))
  UNION
- SELECT DISTINCT s.id,s.status,'refined' FROM g JOIN self_improvements s ON s.id=g.child
+ SELECT DISTINCT s.id,s.status,g.lid FROM g JOIN self_improvements s ON s.id=g.child
  AND s.id=g.pid AND s.source='refinement' AND s.refined_from_id=g.parked
  WHERE g.mode='enforce' AND g.decision='yes'
  AND EXISTS(SELECT 1 FROM json_each(s.evidence_refs_json) WHERE value='commons-grounding:'||g.lid)
  AND EXISTS(SELECT 1 FROM json_each(s.evidence_refs_json) WHERE value='refinement-of:'||g.parked)
+), p AS MATERIALIZED (
+ SELECT id,status,count(*) origins,CASE WHEN count(*)=1 THEN min(lid) END lid
+ FROM bindings GROUP BY id,status
+), responders AS (
+ SELECT r.f agent,count(DISTINCT r.id) responses,count(DISTINCT p.id) proposals,
+   count(DISTINCT p.id) FILTER (WHERE p.status='verified') verified_status,count(DISTINCT goals.id) goals
+ FROM r LEFT JOIN l ON l.parent=r.id LEFT JOIN p ON p.lid=l.id
+ LEFT JOIN goals ON goals.improvement_id=p.id
+ GROUP BY r.f ORDER BY r.f
 ), linked AS MATERIALIZED (
  SELECT goals.id FROM goals JOIN p ON goals.improvement_id=p.id
 ), runs AS MATERIALIZED (
@@ -73,6 +82,10 @@ SELECT
      WHERE position<=8 AND length(id) BETWEEN 1 AND 128 AND id NOT GLOB '*[^a-zA-Z0-9_-]*') ids
    FROM ranked GROUP BY reason ORDER BY reason
  )) gap_groups,
+ (SELECT json_group_array(json_object('agent',agent,'responses',responses,'proposals',proposals,
+   'verified_status',verified_status,'goals',goals)) FROM (SELECT * FROM responders LIMIT 50)) responder_rows,
+ (SELECT count(*) FROM responders) responder_count,
+ (SELECT count(*) FROM p WHERE origins>1) ambiguous_origins,
  (SELECT count(*) FROM r) responses,
  (SELECT count(DISTINCT parent) FROM l) responses_with_learning,
  (SELECT count(DISTINCT id) FROM ref) direct_reflections,
@@ -119,6 +132,7 @@ type Suggestion = {
 };
 type Review = {
   mode: 'shadow'; start: string; end: string;
+  responders: Array<{ agent: string; responses: number; proposals: number; verified_status: number; goals: number }> | null;
   agenda: ReturnType<typeof agendaObservation>;
   gaps: Array<{
     reason: 'review_refinement' | 'more_evidence' | 'check_grounding' | 'question_only' | 'no_question';
@@ -136,15 +150,16 @@ export function contributionReview(db: Database, now = Date.now()): Review | und
   const old = cache.get(db);
   if (old && old.review.end === end && now >= old.at && now - old.at < 60_000) return { ...old.review, agenda: agendaObservation(db,now) };
   const start = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
-  const review: Review = { mode: 'shadow', start, end, agenda: agendaObservation(db,now), gaps: null, counts: null, queue: null };
+  const review: Review = { mode: 'shadow', start, end, responders: null, agenda: agendaObservation(db,now), gaps: null, counts: null, queue: null };
   try {
     // Refuse an oversized interval instead of presenting truncated counts.
     const overflow = db.prepare('SELECT 1 FROM agent_messages LIMIT 1 OFFSET 50000').get()
       || db.prepare('SELECT 1 FROM agent_messages WHERE timestamp >= ? LIMIT 1 OFFSET 5000').get(start);
     if (!overflow) {
-      const { gap_groups, ...counts } = db.prepare(countsSql).get({ start, end, now: stamp }) as
-        Record<string, number> & { gap_groups: string };
+      const { gap_groups, responder_rows, ...counts } = db.prepare(countsSql).get({ start, end, now: stamp }) as
+        Record<string, number> & { gap_groups: string; responder_rows: string };
       review.gaps = JSON.parse(gap_groups);
+      review.responders = JSON.parse(responder_rows);
       review.counts = counts;
     }
   } catch { /* missing tables or invalid records: keep the cohort unknown */ }
