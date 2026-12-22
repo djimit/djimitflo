@@ -83,7 +83,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMMONS_AGENDA_FROM_FAILURES` | no | no | `services/agent-communication-service.ts`, `services/value-allocator.ts` |
 | `COMMONS_AGENDA_GROUNDING` | yes | yes | `services/commons-grounding.ts`, `services/value-allocator.ts` |
 | `COMMONS_APPROVAL_CONTEXT_MODE` | yes | yes | `services/approval-context.ts` |
-| `COMMONS_CONTRIBUTION_REVIEW_MODE` | yes | yes | `services/commons-contribution-review.ts` |
+| `COMMONS_CONTRIBUTION_REVIEW_MODE` | yes | yes | `services/commons-agenda-observation.ts`, `services/commons-contribution-review.ts` +1 |
 | `COMMONS_EVIDENCE_PACK_ENABLED` | no | yes | `services/commons-evidence-pack.ts`, `services/value-allocator.ts` |
 | `COMMONS_EVIDENCE_ROOM_MODE` | yes | yes | `services/commons-evidence-room.ts` |
 | `COMMONS_FALSIFIER_AGENTS` | no | no | `services/commons-falsifier.ts` |

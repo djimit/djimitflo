@@ -265,3 +265,22 @@ it('loads the selected proposal only on inspection and removes details when its 
     fetchDetail.mockRestore();
   }
 });
+
+it('shows cohort gaps separately and labels a partial sample', () => {
+  const html = renderToStaticMarkup(createElement(ContributionReview, { review: {
+    mode:'shadow',start:'2026-12-15',end:'2026-12-22',counts:{},queue:[],
+    gaps:[{reason:'review_refinement',total:11,ids:['child']}],
+  } }));
+  for (const label of ['Review the existing refinement','1 of 11','Inspect proposal child']) expect(html).toContain(label);
+});
+
+it('reports new evidence after a miss separately from repeat costs', () => {
+  const review = {mode:'shadow' as const,start:'',end:'',counts:null,queue:null};
+  const renderAgenda = (agenda: import('../lib/api').CommonsContributionReview['agenda']) =>
+    renderToStaticMarkup(createElement(ContributionReview,{review:{...review,agenda}}));
+  expect(renderAgenda(undefined)).not.toContain('Grounding searches');
+  expect(renderAgenda(null)).toContain('No recent observations');
+  const html = renderAgenda({since:'2026-12-22',searches:4,incomplete:1,recovered:1,repeats:1,evictions:0,repeat_ms:12});
+  expect(html).toContain('12 ms');
+  expect(html).toContain('Skipping retries could hide newly available files');
+});
