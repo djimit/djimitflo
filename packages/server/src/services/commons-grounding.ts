@@ -1,3 +1,4 @@
+import { observeSearch } from './commons-agenda-observation';
 import { execFileSync } from 'child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { randomUUID } from 'crypto';
@@ -34,16 +35,35 @@ export function keywords(text: string, max = 6): string[] {
   return words.sort((a, b) => score(b) - score(a)).slice(0, max);
 }
 
+type SearchMode = 'best-effort' | 'strict' | { incomplete: boolean };
+
 /** Source files that match the most distinct keywords (git grep on tracked files; tests and sensitive paths excluded). */
-export function candidateFiles(text: string, root: string, max = 5): string[] {
+export function candidateFiles(text: string, root: string, max = 5, mode: SearchMode = 'best-effort'): string[] {
   const hits = new Map<string, number>();
   for (const kw of keywords(text)) {
     let out = '';
-    try { out = execFileSync('git', ['-C', root, 'grep', '-l', '-i', '-F', '-e', kw, '--', ':(glob)packages/*/src/**'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }); } catch { continue; } // exit 1 = no match
+    try {
+      // Keep private replay terms out of process arguments.
+      const pattern = mode === 'strict' ? ['-f', '-'] : ['-e', kw];
+      out = execFileSync('git', ['-C', root, 'grep', '-l', '-i', '-F', ...pattern, '--', ':(glob)packages/*/src/**'],
+        { encoding: 'utf8', input: mode === 'strict' ? kw + '\n' : undefined, stdio: ['pipe', 'pipe', 'ignore'], timeout: 5_000 });
+    } catch (error) {
+      if ((error as { status?: number }).status !== 1) {
+        if (mode === 'strict') throw new Error('incomplete code search');
+        if (typeof mode === 'object') mode.incomplete = true;
+      }
+      continue;
+    }
     for (const f of out.split('\n').filter(Boolean)) if (!f.includes('__tests__') && !SENSITIVE.test(f)) hits.set(f, (hits.get(f) ?? 0) + 1);
   }
   // A file validateGrounding would reject as too broad is no candidate (prod 2026-09-25: 5 threads in a row picked loop-service.ts).
-  for (const f of hits.keys()) { try { if (readFileSync(resolve(root, f), 'utf8').split('\n').length > MAX_TARGET_LINES) hits.delete(f); } catch { hits.delete(f); } }
+  for (const f of hits.keys()) {
+    try { if (readFileSync(resolve(root, f), 'utf8').split('\n').length > MAX_TARGET_LINES) hits.delete(f); } catch {
+      if (mode === 'strict') throw new Error('incomplete source read');
+      if (typeof mode === 'object') mode.incomplete = true;
+      hits.delete(f);
+    }
+  }
   return [...hits.entries()].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length).slice(0, max).map(([f]) => f);
 }
 
@@ -87,19 +107,28 @@ const SIGNAL_SOURCE_FILES: Record<string, string> = {
   // questions to opencode-macbook expire unanswered" got no candidate at all and was skipped by every round.
   commons: 'packages/server/src/services/agent-connection-state.ts',
 };
-export function signalSeedFile(db: Database, evidenceRefsJson: string | null | undefined, root: string): string | null {
+export function signalSeedFile(db: Database, evidenceRefsJson: string | null | undefined, root: string, probe?: { incomplete: boolean }): string | null {
   let refs: unknown = [];
-  try { refs = JSON.parse(evidenceRefsJson || '[]'); } catch { return null; }
+  try { refs = JSON.parse(evidenceRefsJson || '[]'); } catch { if (probe) probe.incomplete = true; return null; }
   const signature = (Array.isArray(refs) ? refs : []).map((r) => /^signal:([0-9a-f]{8,64})$/.exec(String(r))?.[1]).find(Boolean);
   if (!signature) return null;
   let source: string | null = null;
   try {
     source = (db.prepare("SELECT json_extract(answers_json, '$.source') AS source FROM judgments WHERE judgment = 'commons_signal' AND subject_id = ? AND mode = 'on' ORDER BY created_at DESC LIMIT 1")
       .get(signature) as { source: string | null } | undefined)?.source ?? null;
-  } catch { return null; }
-  const file = source ? SIGNAL_SOURCE_FILES[source] : undefined;
+  } catch { if (probe) probe.incomplete = true; return null; }
+  return seedForSource(source,root,probe);
+}
+
+export function seedForSource(source: string | null, root: string, probe?: { incomplete: boolean }): string | null {
+  const file = source && Object.hasOwn(SIGNAL_SOURCE_FILES, source) ? SIGNAL_SOURCE_FILES[source] : undefined;
   // the same limits as any candidate: it exists, is not sensitive and is focused enough to be a valid target
-  try { return file && !SENSITIVE.test(file) && readFileSync(resolve(root, file), 'utf8').split('\n').length <= MAX_TARGET_LINES ? file : null; } catch { return null; }
+  try { return file && !SENSITIVE.test(file) && readFileSync(resolve(root, file), 'utf8').split('\n').length <= MAX_TARGET_LINES ? file : null; } catch { if (probe) probe.incomplete = true; return null; }
+}
+
+export function groundingFiles(text: string, root: string, seed: string | null, mode: SearchMode = 'best-effort'): string[] {
+  const found = candidateFiles(text, root, 5, mode);
+  return seed ? [seed, ...found.filter((f) => f !== seed)].slice(0, 5) : found;
 }
 
 export interface GroundingTopic { topic: string; topicRef: string; evidence: string[]; contexts: [string, string] }
@@ -122,9 +151,15 @@ export function pickGroundingTopic(db: Database, root = repoRoot()): GroundingTo
       ORDER BY s.created_at DESC LIMIT 10`).all() as typeof rows;
   } catch { return null; } // agent_messages/judgments missing on minimal schemas
   for (const p of rows) {
-    const seed = signalSeedFile(db, p.refs, root);
-    const found = candidateFiles(`${p.title} ${p.description}`, root);
-    const files = seed ? [seed, ...found.filter((f) => f !== seed)].slice(0, 5) : found;
+    const probe = process.env.COMMONS_CONTRIBUTION_REVIEW_MODE === 'shadow' ? { incomplete: false } : undefined;
+    const start = probe ? performance.now() : 0;
+    const seed = signalSeedFile(db, p.refs, root, probe);
+    const files = groundingFiles(`${p.title} ${p.description}`, root, seed, probe);
+    if (probe) {
+      try {
+        observeSearch(db, [root,p.id,p.title,p.description,p.refs,seed], files.length > 0, probe.incomplete, performance.now()-start);
+      } catch { /* telemetry must never prevent a question */ }
+    }
     if (!files.length) continue;
     const topicRef = `proposal:${p.id}`;
     const wiki = wikiPagesFor(files, root);

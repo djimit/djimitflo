@@ -1,3 +1,4 @@
+import { contributionReview } from '../services/commons-contribution-review';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -234,4 +235,39 @@ it('does not depend on a judgments table when triage is off', () => {
   park('p', 'Orphan runs', 'sweepZombies should close stale runs');
   db.exec('DROP TABLE judgments');
   expect(pickGroundingTopic(db, root)?.topicRef).toBe('proposal:p');
+});
+
+it('strict offline search distinguishes a failed checkout from a real miss', () => {
+  expect(() => candidateFiles('sweepZombies', path.join(root,'missing'), 5, 'strict')).toThrow('incomplete');
+  expect(candidateFiles('sweepZombies', path.join(root,'missing'))).toEqual([]);
+  expect(candidateFiles('sweepZombies', root, 5, 'strict')).toEqual(candidateFiles('sweepZombies', root));
+  expect(candidateFiles('absentSymbol', root, 5, 'strict')).toEqual([]);
+});
+
+it('observes repeated misses without suppressing a later hit or changing a topic', () => {
+  park('sample', 'privateUnmatchedSymbol', '');
+  process.env.COMMONS_CONTRIBUTION_REVIEW_MODE = 'off';
+  expect(pickGroundingTopic(db,root)).toBeNull();
+  process.env.COMMONS_CONTRIBUTION_REVIEW_MODE = 'shadow';
+  expect(contributionReview(db)?.agenda).toBeNull();
+  const before = db.prepare('SELECT total_changes() n').get();
+  expect(pickGroundingTopic(db,root)).toBeNull();
+  expect(pickGroundingTopic(db,root)).toBeNull();
+  write('packages/server/src/services/new.ts','export const privateUnmatchedSymbol = 1;');
+  execFileSync('git',['-C',root,'add','.']);
+  const actual = pickGroundingTopic(db,root);
+  expect(actual?.topicRef).toBe('proposal:sample');
+  const stats = contributionReview(db)?.agenda;
+  expect(stats).toMatchObject({searches:3, repeats:1, recovered:1, incomplete:0});
+  expect(JSON.stringify(stats)).not.toContain('privateUnmatchedSymbol');
+  expect(db.prepare('SELECT total_changes() n').get()).toEqual(before);
+  process.env.COMMONS_CONTRIBUTION_REVIEW_MODE = 'off';
+  expect(pickGroundingTopic(db,root)).toEqual(actual);
+});
+
+it('does not count failed git searches as reusable misses', () => {
+  process.env.COMMONS_CONTRIBUTION_REVIEW_MODE = 'shadow';
+  park('sample', 'unmatchedSymbol', '');
+  for (let i=0;i<2;i++) pickGroundingTopic(db,path.join(root,'missing'));
+  expect(contributionReview(db)?.agenda).toMatchObject({searches:2,repeats:0,incomplete:2});
 });

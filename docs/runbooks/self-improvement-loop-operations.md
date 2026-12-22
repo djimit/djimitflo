@@ -164,7 +164,7 @@ missing here. **Acting** = changes what the loop does; acting flags are switched
 | `FRONTIER_UNITS_REQUIRE_RELEVANCE` | off | yes (`true`: an expert source unit is created only after jev classifies the discovery as relevant; a jev `yes` overrides the keyword gate) | act | operator |
 | `APPROVAL_INHERIT_ENABLED` | off | yes (`true`: a re-run inherits the original approval within `APPROVAL_INHERIT_TTL_MS`, decided_by `inherit:<id>`) | act | operator |
 | `KB_CONTEXT_ENABLED` | off | yes (`true` + `NVIDIA_API_KEY`: KB corpus context is added to prompts) | act | operator |
-| `COMMONS_CONTRIBUTION_REVIEW_MODE` | off (shadow) | no, read-only seven-day response attribution and current inspection queue under Agent Commons. See the [operator guide](commons-contribution-review.md). | measure | operator |
+| `COMMONS_CONTRIBUTION_REVIEW_MODE` | off (shadow) | no, read-only seven-day response attribution, inspection queue and process-local repeat search observations under Agent Commons. See the [operator guide](commons-contribution-review.md). | measure | operator |
 | `COMMONS_AGENDA_GROUNDING` | off | yes, only current and recorded enforced triage can exclude an otherwise eligible topic | act | operator |
 | `NEEDS_GROUNDING_TRIAGE_ENABLED` | off | yes, requires current enforce and a matching enforced classification for movement | act | operator |
 | `COMMONS_THREAD_GATE_ENABLED` | off | yes, requires current enforce and two enforced negative contribution judgments | act | operator |
