@@ -6,10 +6,10 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 687
+- Read by the server: 688
 - In the registry: 200
 - In the runbook: 250
-- In neither: 435
+- In neither: 436
 
 | Variable | Registry | Runbook | Read in |
 |---|---|---|---|
@@ -325,6 +325,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `GITHUB_REPOSITORY` | no | no | `scripts/pr-value-signals.ts`, `services/dependency-lane.ts` +5 |
 | `GITHUB_REPOSITORY_PATHS` | no | no | `routes/github-webhooks.ts`, `services/advisory-exposure.ts` +2 |
 | `GITHUB_TOKEN` | no | no | `services/content-drafts.ts`, `services/dependency-lane.ts` +6 |
+| `GITHUB_TRUSTED_ISSUE_AUTHORS` | no | no | `routes/github-webhooks.ts` |
 | `GITHUB_WEBHOOK_SECRET` | no | no | `routes/github-webhooks.ts` |
 | `GIT_ALLOW_PROTOCOL` | no | no | `services/loop-draft-pr-service.ts` |
 | `GOAL_DECOMPOSER_AUTO_MISSIONS` | no | no | `services/goal-decomposer.ts` |
