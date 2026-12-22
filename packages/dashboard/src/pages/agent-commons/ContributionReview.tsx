@@ -66,6 +66,16 @@ export function ContributionReview({ review }: { review?: CommonsContributionRev
   return <section aria-labelledby="contribution-review-title" className="space-y-4 rounded-lg border border-border p-4">
     <h3 id="contribution-review-title" className="font-semibold">Contribution review · shadow</h3>
     <p className="text-sm text-foreground-secondary">Questions created in the last seven completed UTC days, from {review.start.slice(0, 10)} up to (excluding) {review.end.slice(0, 10)}. Updated at most once per minute. A learning message or proposal status alone does not establish a verified outcome.</p>
+    {review.agenda !== undefined && <section className="space-y-1">
+      <h4 className="text-sm font-semibold">Grounding searches in this process</h4>
+      {review.agenda === null ? <p>No recent observations</p> : <>
+        <p>Since {review.agenda.since} · {review.agenda.searches} searches · {review.agenda.incomplete} incomplete · {review.agenda.evictions} records evicted</p>
+        <p>{review.agenda.repeats} repeated misses took {review.agenda.repeat_ms} ms.
+          {' '}{review.agenda.recovered} searches found files after an earlier miss within one hour.</p>
+        {review.agenda.recovered > 0 && <p className="font-semibold">Skipping retries could hide newly available files.</p>}
+        <p className="text-xs text-foreground-secondary">Observation only. Every search still ran. The timer measures search time, including failed matches.</p>
+      </>}
+    </section>}
     {review.counts === null ? <p>Counts unavailable</p> :
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {Object.entries(metrics).map(([key, label]) => <div key={key}>

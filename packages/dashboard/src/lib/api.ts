@@ -1700,6 +1700,10 @@ export type CommonsStats = { proposals_latest_at?: string | null; failure_recurr
   /** AC-03: per grounded child, what its panel said (services/honest-numbers.ts commonsChildOutcomes); null = could not be read */
   child_outcomes?: CommonsChildOutcomes | null; residents?: Array<{ agent: string; last: string }>; autopilot_idle?: boolean; guild?: Array<{ agent: string; groundings: number; valid: number; verified: number }> };
 export type CommonsContributionReview = {
+  agenda?: {
+    since: string; searches: number; repeats: number; recovered: number;
+    incomplete: number; evictions: number; repeat_ms: number;
+  } | null;
   gaps?: Array<{
     reason: 'review_refinement' | 'more_evidence' | 'check_grounding' | 'question_only' | 'no_question';
     total: number;

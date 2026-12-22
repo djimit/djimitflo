@@ -1,3 +1,4 @@
+import { agendaObservation } from './commons-agenda-observation';
 import type { Database } from 'better-sqlite3';
 
 // Snapshot of seven complete UTC question days. Only IDs bound through message,
@@ -118,6 +119,7 @@ type Suggestion = {
 };
 type Review = {
   mode: 'shadow'; start: string; end: string;
+  agenda: ReturnType<typeof agendaObservation>;
   gaps: Array<{
     reason: 'review_refinement' | 'more_evidence' | 'check_grounding' | 'question_only' | 'no_question';
     total: number;
@@ -132,9 +134,9 @@ export function contributionReview(db: Database, now = Date.now()): Review | und
   const stamp = new Date(now).toISOString();
   const end = stamp.slice(0, 10);
   const old = cache.get(db);
-  if (old && old.review.end === end && now >= old.at && now - old.at < 60_000) return old.review;
+  if (old && old.review.end === end && now >= old.at && now - old.at < 60_000) return { ...old.review, agenda: agendaObservation(db,now) };
   const start = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
-  const review: Review = { mode: 'shadow', start, end, gaps: null, counts: null, queue: null };
+  const review: Review = { mode: 'shadow', start, end, agenda: agendaObservation(db,now), gaps: null, counts: null, queue: null };
   try {
     // Refuse an oversized interval instead of presenting truncated counts.
     const overflow = db.prepare('SELECT 1 FROM agent_messages LIMIT 1 OFFSET 50000').get()
