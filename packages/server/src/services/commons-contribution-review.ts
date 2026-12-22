@@ -52,8 +52,26 @@ const countsSql = `WITH m AS MATERIALIZED (
  SELECT goals.id FROM goals JOIN p ON goals.improvement_id=p.id
 ), runs AS MATERIALIZED (
  SELECT loop_runs.id,loop_runs.status FROM loop_runs JOIN linked ON loop_runs.goal_id=linked.id
+), gaps AS (
+ SELECT s.id,s.created_at,CASE
+   WHEN s.refined_from_id IS NOT NULL THEN 'review_refinement'
+   WHEN s.status='needs_more_evidence' THEN 'more_evidence'
+   WHEN s.id IN (SELECT subject_id FROM judgments WHERE judgment='commons_grounding'
+     AND subject_type='self_improvement' AND julianday(created_at)<=julianday(:now)) THEN 'check_grounding'
+   WHEN 'proposal:'||s.id IN (SELECT topic FROM m WHERE action='social.question') THEN 'question_only'
+   ELSE 'no_question' END reason
+ FROM p JOIN self_improvements s ON s.id=p.id
+ WHERE s.status IN ('needs_grounding','needs_more_evidence') AND s.refined_at IS NULL
+ AND s.id NOT IN (SELECT improvement_id FROM goals WHERE improvement_id IS NOT NULL)
+), ranked AS (
+ SELECT *,row_number() OVER (PARTITION BY reason ORDER BY created_at,id) position FROM gaps
 )
 SELECT
+ (SELECT json_group_array(json_object('reason',reason,'total',total,'ids',json(ids))) FROM (
+   SELECT reason,count(*) total,json_group_array(id ORDER BY position) FILTER (
+     WHERE position<=8 AND length(id) BETWEEN 1 AND 128 AND id NOT GLOB '*[^a-zA-Z0-9_-]*') ids
+   FROM ranked GROUP BY reason ORDER BY reason
+ )) gap_groups,
  (SELECT count(*) FROM r) responses,
  (SELECT count(DISTINCT parent) FROM l) responses_with_learning,
  (SELECT count(DISTINCT id) FROM ref) direct_reflections,
@@ -100,6 +118,11 @@ type Suggestion = {
 };
 type Review = {
   mode: 'shadow'; start: string; end: string;
+  gaps: Array<{
+    reason: 'review_refinement' | 'more_evidence' | 'check_grounding' | 'question_only' | 'no_question';
+    total: number;
+    ids: string[];
+  }> | null;
   counts: Record<string, number> | null; queue: Suggestion[] | null;
 };
 
@@ -111,12 +134,17 @@ export function contributionReview(db: Database, now = Date.now()): Review | und
   const old = cache.get(db);
   if (old && old.review.end === end && now >= old.at && now - old.at < 60_000) return old.review;
   const start = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
-  const review: Review = { mode: 'shadow', start, end, counts: null, queue: null };
+  const review: Review = { mode: 'shadow', start, end, gaps: null, counts: null, queue: null };
   try {
     // Refuse an oversized interval instead of presenting truncated counts.
     const overflow = db.prepare('SELECT 1 FROM agent_messages LIMIT 1 OFFSET 50000').get()
       || db.prepare('SELECT 1 FROM agent_messages WHERE timestamp >= ? LIMIT 1 OFFSET 5000').get(start);
-    if (!overflow) review.counts = db.prepare(countsSql).get({ start, end, now: stamp }) as Record<string, number>;
+    if (!overflow) {
+      const { gap_groups, ...counts } = db.prepare(countsSql).get({ start, end, now: stamp }) as
+        Record<string, number> & { gap_groups: string };
+      review.gaps = JSON.parse(gap_groups);
+      review.counts = counts;
+    }
   } catch { /* missing tables or invalid records: keep the cohort unknown */ }
   try {
     review.queue = db.prepare(queueSql).all({ now: stamp }) as Suggestion[];

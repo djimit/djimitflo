@@ -265,3 +265,11 @@ it('loads the selected proposal only on inspection and removes details when its 
     fetchDetail.mockRestore();
   }
 });
+
+it('shows cohort gaps separately and labels a partial sample', () => {
+  const html = renderToStaticMarkup(createElement(ContributionReview, { review: {
+    mode:'shadow',start:'2026-12-15',end:'2026-12-22',counts:{},queue:[],
+    gaps:[{reason:'review_refinement',total:11,ids:['child']}],
+  } }));
+  for (const label of ['Review the existing refinement','1 of 11','Inspect proposal child']) expect(html).toContain(label);
+});

@@ -14,6 +14,14 @@ const metrics = {
   shadow_reviewed: 'Shadow reviews',
 };
 
+const nextSteps = {
+  review_refinement: 'Review the existing refinement and its acceptance test before requesting another attempt.',
+  more_evidence: 'Collect the missing evidence and check eligibility for refinement.',
+  check_grounding: 'Inspect the recorded grounding decision and check the target and test against current code.',
+  question_only: 'Trace the existing question to its reply and learning before retrying.',
+  no_question: 'No grounding question found in this window. Check the agenda and identify a focused file and test.',
+};
+
 const reasons = {
   validated_target: 'Previously validated target',
   has_evidence: 'Linked reflection',
@@ -66,6 +74,17 @@ export function ContributionReview({ review }: { review?: CommonsContributionRev
         </div>)}
       </dl>}
     <div className="border-t border-border pt-3">
+      {review.gaps !== undefined && <>
+        <h4 className="text-sm font-semibold">Where recent proposals stopped</h4>
+        <p className="text-xs text-foreground-secondary">Attributed proposals awaiting grounding or evidence, excluding refined parents and proposals with linked goals. Up to eight oldest IDs per group.</p>
+        {review.gaps === null ? <p>Follow-up unavailable</p> : review.gaps.length === 0 ? <p>No matching proposals</p> :
+          review.gaps.map(group => <section key={group.reason} className="space-y-1">
+            <h5>{nextSteps[group.reason]} ({group.ids.length} of {group.total})</h5>
+            <ul>{group.ids.map(id => <li key={id} className="flex flex-wrap gap-2 text-sm">
+              <code className="break-all">{id}</code><ProposalInspection id={id} />
+            </li>)}</ul>
+          </section>)}
+      </>}
       <h4 className="text-sm font-semibold">Current proposal backlog</h4>
       <p className="text-xs text-foreground-secondary">Up to eight suggestions from the oldest 200 eligible proposals across all dates. Inspect the sources before acting.</p>
       {review.queue === null ? <p>Backlog unavailable</p> : review.queue.length === 0 ? <p>No suggestions</p> :

@@ -130,3 +130,46 @@ it('ranks a bound enforced refinement ahead of an older item and excludes shadow
     ['c','validated_target'], ['a','needs_evidence'], ['b','needs_evidence'],
   ]);
 });
+
+it('separates recent gaps from the oldest backlog and never counts a refined parent twice', () => {
+  chain('created');
+  proposal('p',['reflection:c']);
+  for (let i=0;i<10;i++) proposal('a'+i,['reflection:c']);
+  expect(review().queue?.some(row => row.id==='p')).toBe(false);
+  expect(review().gaps).toEqual([{ reason:'no_question', total:1, ids:['p'] }]);
+  db.exec("UPDATE agent_messages SET payload_json=json_set(payload_json,'$.params.topic_ref','proposal:p') WHERE id='late'");
+  expect(contributionReview(db,now+60000)?.gaps).toEqual([{reason:'question_only', total:1, ids:['p']}]);
+  db.exec("UPDATE self_improvements SET refined_at='2026-12-20' WHERE id='p'");
+  expect(contributionReview(db,now+120000)?.gaps).toEqual([]);
+});
+
+it('distinguishes manual review of an existing refinement from collecting first evidence', () => {
+  chain('created');
+  proposal('p',['reflection:c'],'needs_more_evidence');
+  expect(review().gaps?.[0].reason).toBe('more_evidence');
+  db.exec("UPDATE self_improvements SET refined_from_id='parent' WHERE id='p'");
+  expect(contributionReview(db,now+60000)?.gaps?.[0].reason).toBe('review_refinement');
+  db.exec('DROP TABLE memory_candidates');
+  expect(contributionReview(db,now+120000)?.gaps).toBeNull();
+});
+
+it('separates recorded checks from questions and suppresses proposals already linked to a goal', () => {
+  chain('created');
+  proposal('p',['reflection:c']);
+  db.exec(`INSERT INTO judgments(id,judgment,subject_type,subject_id,state_hash,mode,decision,answers_json,created_at)
+    VALUES ('g','commons_grounding','agent_message','p','x','shadow','no','{}','2026-12-19')`);
+  expect(review().gaps?.[0].reason).toBe('no_question');
+  db.exec("UPDATE judgments SET subject_type='self_improvement' WHERE id='g'");
+  expect(contributionReview(db,now+60000)?.gaps?.[0].reason).toBe('check_grounding');
+  db.exec("INSERT INTO goals(id,objective,risk_class,status,improvement_id) VALUES('goal','verify','low','created','p')");
+  expect(contributionReview(db,now+120000)).toMatchObject({gaps:[],counts:{goals:1}});
+});
+
+it('counts unsupported IDs without exposing an inspection link', () => {
+  chain('created');
+  proposal('p',['reflection:c']);
+  db.exec(`UPDATE self_improvements SET id='../p';
+    UPDATE agent_messages SET payload_json=json_set(payload_json,'$.params.improvement_id','../p') WHERE id='l';
+    UPDATE judgments SET answers_json=json_set(answers_json,'$.proposal_id','../p') WHERE id='j'`);
+  expect(review().gaps).toEqual([{reason:'no_question',total:1,ids:[]}]);
+});
