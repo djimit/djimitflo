@@ -9,7 +9,7 @@ and prepare a second uid.
 
 Maker CLIs (opencode, claude, codex, ...) spawned by the execution engine inside `djimitflo-live` must not be able to:
 
-- write the control-plane DB (`DB_PATH`, `/data/djimitflo.sqlite`) or create files next to it, or
+- read or write the control-plane DB (`DB_PATH`, `/data/djimitflo.sqlite`) or create files next to it, or
 - read the server process's environment (`/proc/<server pid>/environ`).
 
 The executor env allowlist (`executor-env.ts`) already keeps server secrets out of the child's own env. It cannot stop
@@ -21,10 +21,10 @@ the uid. A different uid is the boundary.
 | Mode | What runs | Behaviour change |
 |---|---|---|
 | `off` (default) | nothing | none: spawn args, env and lease flow are unchanged (test: `maker-uid-separation.test.ts` compares the engine inputs for unset, `off` and `shadow`) |
-| `shadow` | before every in-container maker lease (all runtimes but `remote`), one `/bin/sh` probe (`PROBE_SCRIPT`) spawned like the maker: the worktree as cwd, the same allowlisted executor env, the server as parent | none: lease metadata `uid_separation` = `{ uid, gid, db_exists, db_writable, db_readable, db_dir_writable, proc1_environ_readable, parent_environ_readable, separated, refused: false }`. `separated` is null when any answer is unknown (no `/proc`) |
+| `shadow` | before every in-container maker lease (all runtimes but `remote`), one `/bin/sh` probe (`PROBE_SCRIPT`) spawned like the maker: the worktree as cwd, the same allowlisted executor env, the server as parent | none: lease metadata `uid_separation` = `{ uid, gid, db_exists, db_writable, db_readable, db_dir_writable, proc1_environ_readable, parent_environ_readable, separated, refused: false }`. `separated` is null for incomplete evidence unless an exposure is known (no `/proc`) |
 | `on` | the same probe | a maker starts only when `separated === true`. Otherwise the lease fails at stage `prepare` (`maker_uid_separation_not_separated` / `_unknown` / `_probe_failed`) with loop event `maker_uid_separation_refused`. Fail closed |
 
-Run-as-maker is **not** built in this step. So today `on` refuses every in-container maker. That is intended:
+The image includes run-as-maker. The executor does not invoke it yet. A positive probe requires UID and GID 1002, an existing database and all access checks closed. So today `on` refuses every in-container maker. That is intended:
 `on` never runs a maker it cannot show is separated. Route makers remote (`REMOTE_MAKER_ENABLED`) before setting it.
 
 Image delta: one layer near the end of the runner stage reserves uid/gid 1002 `maker`: no home, shell `nologin`, not in

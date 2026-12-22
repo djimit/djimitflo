@@ -10,9 +10,9 @@ import { resolveDbPath } from '../../database/path';
  *   off    — nothing runs; spawn args and behaviour are unchanged.
  *   shadow — one probe per in-container maker lease, spawned exactly like the maker (same cwd, same allowlisted env, same
  *            parent), records uid/gid and what that context can reach in lease metadata `uid_separation`. Never refuses.
- *   on     — the same probe; a maker is started only when the probe proves the context cannot write the DB (or its
+ *   on     — the same probe; a maker is started only when the probe proves the context cannot read or write the DB (or write its
  *            directory) and cannot read the server's environ. Fail closed: a probe error or an unknown answer refuses.
- *            Run-as-maker (uid 1002 via a fixed-target helper) is the follow-up that makes the probe pass; until it ships,
+ *            The fixed-target helper is installed but not wired into execution. Until then,
  *            `on` refuses every in-container maker (docs/design/maker-uid-separation.md).
  */
 export type MakerUidSeparationMode = 'off' | 'shadow' | 'on';
@@ -69,11 +69,13 @@ export function parseProbeOutput(stdout: string): Omit<UidSeparationProbe, 'mode
   return { ...r, separated: separatedFrom(r) };
 }
 
-/** Separated = the DB and its directory are not writable and neither environ is readable; any unknown → null. */
-function separatedFrom(r: { db_writable: boolean | null; db_dir_writable: boolean | null; proc1_environ_readable: boolean | null; parent_environ_readable: boolean | null }): boolean | null {
-  const exposures = [r.db_writable, r.db_dir_writable, r.proc1_environ_readable, r.parent_environ_readable];
-  if (exposures.some((v) => v === true)) return false;
-  return exposures.every((v) => v === false) ? true : null;
+/** Missing DB or incomplete observations cannot prove separation. Known exposure takes priority. */
+function separatedFrom(r: Pick<UidSeparationProbe, 'uid' | 'gid' | 'db_exists' | 'db_readable' | 'db_writable' |
+  'db_dir_writable' | 'proc1_environ_readable' | 'parent_environ_readable'>): boolean | null {
+  const exposures = [r.db_readable, r.db_writable, r.db_dir_writable, r.proc1_environ_readable, r.parent_environ_readable];
+  if (exposures.includes(true)) return false;
+  if (!r.db_exists || r.uid === null || r.gid === null || exposures.includes(null)) return null;
+  return r.uid === MAKER_UID && r.gid === MAKER_UID;
 }
 
 export type ProbeRunner = (command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number }) => Promise<string>;

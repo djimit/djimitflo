@@ -40,9 +40,15 @@ echo "as server (1001):        $server"
 echo "as maker ($MAKER_UID):        $maker"
 echo "maker reads canary:      $canary"
 
+# Verify the installed helper as well as Docker's explicit UID override.
+helper="$(docker exec "$NAME" /usr/local/lib/djimitflo/run-as-maker /bin/sh -c "$PROBE" probe /data/djimitflo.sqlite)"
+echo "via run-as-maker:       $helper"
 fail=0
+[ "$helper" = "uid=1002 gid=1002 db_exists=1 db_writable=0 db_readable=0 db_dir_writable=0 proc1_environ_readable=0 parent_environ_readable=0" ] || {
+  echo "FAIL: image helper did not prove isolation"; fail=1
+}
 case "$server" in *db_writable=1*proc1_environ_readable=1*) ;; *) echo "CONTROL FAILED: the server uid should see the exposure"; fail=1;; esac
-case "$maker" in *db_writable=0*) ;; *) echo "FAIL: maker uid can write the DB"; fail=1;; esac
+case "$maker" in *db_exists=1*db_writable=0*db_readable=0*) ;; *) echo "FAIL: DB missing or accessible to maker uid"; fail=1;; esac
 case "$maker" in *db_dir_writable=0*) ;; *) echo "FAIL: maker uid can write the DB directory"; fail=1;; esac
 case "$maker" in *proc1_environ_readable=0*) ;; *) echo "FAIL: maker uid can read PID 1 environ"; fail=1;; esac
 [ "$canary" = denied ] || { echo "FAIL: maker uid read the canary"; fail=1; }
