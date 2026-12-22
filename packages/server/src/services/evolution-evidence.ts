@@ -137,6 +137,8 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'LANE_POLICY_MODE', acting: false },
   { name: 'KNOWLEDGE_GAP_MODE', acting: false },
   { name: 'EVOLUTION_FEEDBACK_MODE', acting: false },
+  { name: 'COMMONS_CONTRIBUTION_REVIEW_MODE', acting: false },
+  { name: 'NEEDS_GROUNDING_TRIAGE_ENABLED', acting: true }, { name: 'COMMONS_AGENDA_GROUNDING', acting: true },
   { name: 'COMMONS_EVIDENCE_ROOM_MODE', acting: false },
   { name: 'COMMONS_FALSIFIER_MODE', acting: false },
   { name: 'RETENTION_REVIEW_MODE', acting: false },

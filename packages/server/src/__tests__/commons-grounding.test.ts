@@ -44,9 +44,24 @@ it('parses the last TARGET/TEST lines and validates them in code', () => {
   expect(validateGrounding({ target: 'none' }, root).reason).toBe('no target');
 });
 
-it('picks a parked proposal the code search can place, once, and skips ones triaged as another system', () => {
-  park('p-kb', 'DjimitKBWiki provenance graph', 'Add sweepZombies-like cleanup to the wiki');
-  db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at) VALUES ('j', 'reflection_triage', 'self_improvement', 'p-kb', 'h', 'shadow', 'no', 'jev=other_system conf=0.90', ?)`).run(new Date().toISOString());
+it.each([
+  ['shadow', 'shadow', 'no', true],
+  ['enforce', 'shadow', 'no', true],
+  ['shadow', 'enforce', 'no', true],
+  ['off', 'enforce', 'no', true],
+  ['enforce', 'enforce', 'uncertain', true],
+  ['enforce', 'enforce', 'no', false],
+] as const)('agenda eligibility for current %s, stored %s, decision %s', (current, stored, decision, eligible) => {
+  process.env.TYPESAFE_REFLECTION_TRIAGE_MODE = current;
+  park('p-kb', 'Close orphaned runs', 'sweepZombies should close stale running runs');
+  expect(pickGroundingTopic(db, root)?.topicRef).toBe('proposal:p-kb');
+  db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
+    VALUES ('j', 'reflection_triage', 'self_improvement', 'p-kb', 'h', ?, ?, 'jev=other_system conf=0.90', ?)`)
+    .run(stored, decision, new Date().toISOString());
+  expect(pickGroundingTopic(db, root)?.topicRef).toBe(eligible ? 'proposal:p-kb' : undefined);
+});
+
+it('picks a parked proposal the code search can place', () => {
   park('p-1', 'Close orphaned runs', 'sweepZombies should close stale running runs');
   const t = pickGroundingTopic(db, root)!;
   expect(t.topicRef).toBe('proposal:p-1');
@@ -200,4 +215,23 @@ it('the TEST line is a path: "Falsifiable test: constructing…" in the prose is
   expect(parseGrounding('TARGET: packages/a.ts\nTEST: packages/server/src/__tests__/a.test.ts\nFalsifiable test: constructing two records must differ')).toEqual({ target: 'packages/a.ts', test: 'packages/server/src/__tests__/a.test.ts' });
   expect(parseGrounding('TARGET: packages/a.ts. Falsifiable test: constructing two records')).toEqual({ target: 'packages/a.ts', test: 'constructing' }); // no path anywhere: the last match stands, and validation refuses it
   expect(parseGrounding('TEST: packages/server/src/__tests__/a.test.ts\nTEST: packages/server/src/__tests__/b.test.ts').test).toBe('packages/server/src/__tests__/b.test.ts');
+});
+
+it('uses the latest enforced decision and ignores a newer shadow row', () => {
+  process.env.TYPESAFE_REFLECTION_TRIAGE_MODE = 'enforce';
+  park('p', 'Orphan runs', 'sweepZombies should close stale runs');
+  const add = db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
+    VALUES (?, 'reflection_triage', 'self_improvement', 'p', 'h', ?, ?, ?, ?)`);
+  add.run('j1', 'enforce', 'no', 'jev=other_system', '2026-01-01T00:00:00Z');
+  expect(pickGroundingTopic(db, root)).toBeNull();
+  add.run('j2', 'enforce', 'yes', 'jev=djimitflo_change', '2026-01-02T00:00:00Z');
+  add.run('j3', 'shadow', 'no', 'jev=aspiration', '2026-01-03T00:00:00Z');
+  expect(pickGroundingTopic(db, root)?.topicRef).toBe('proposal:p');
+});
+
+it('does not depend on a judgments table when triage is off', () => {
+  process.env.TYPESAFE_REFLECTION_TRIAGE_MODE = 'off';
+  park('p', 'Orphan runs', 'sweepZombies should close stale runs');
+  db.exec('DROP TABLE judgments');
+  expect(pickGroundingTopic(db, root)?.topicRef).toBe('proposal:p');
 });

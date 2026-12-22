@@ -213,9 +213,9 @@ export const FITNESS_CONTRACTS: readonly FitnessContract[] = [
     outcome: { metric: 'none: DI-001 hand classes exist offline, not wired', source: 'none', independence: 'none' },
     comparison: { kind: 'none', ref: null }, decision_rule: null, status: 'unmeasured', note: 'Its recurring causes seed memory-rule candidates (the falsified memory_rules path).' }),
   // judgments/reflection-triage.ts; acts under NEEDS_GROUNDING_TRIAGE_ENABLED (value-allocator.ts GATE_READ_JUDGMENTS)
-  judgment('reflection_triage', { name: 'Judgment: reflection triage', unit: 'one needs_grounding proposal',
+  judgment('reflection_triage', { flags: ['NEEDS_GROUNDING_TRIAGE_ENABLED'], name: 'Judgment: reflection triage', unit: 'one needs_grounding proposal',
     outcome: { metric: 'none', source: 'none', independence: 'none' }, comparison: { kind: 'none', ref: null }, decision_rule: null, status: 'unmeasured',
-    note: 'Moves / archives needs_grounding proposals under NEEDS_GROUNDING_TRIAGE_ENABLED without an accuracy measurement.' }),
+    note: 'Moves / archives needs_grounding proposals with current and recorded enforcement plus NEEDS_GROUNDING_TRIAGE_ENABLED, without an accuracy measurement.' }),
   // judgments/risk-atomic.ts (keyword class recorded next to it)
   judgment('risk_atomic', { name: 'Judgment: atomic risk', unit: 'one approval wait',
     outcome: { metric: 'none: only agreement with the keyword class is recordable', source: 'none', independence: 'none' }, comparison: { kind: 'none', ref: null }, decision_rule: null, status: 'unmeasured',
@@ -302,7 +302,7 @@ export const FITNESS_CONTRACTS: readonly FitnessContract[] = [
     comparison: { kind: 'none', ref: null }, decision_rule: 'fleetSourceGate: a source with ≥ 50 judged discoveries and 0 jev yes stops being ingested', inheritance: null, status: 'circular',
     note: 'An LLM label decides admission and an LLM label scores the source; the only outcome link (verified proposals citing a ref) is empty.' },
   // honest-numbers.ts commonsYield (Commons children verified vs the refinement base rate, Clopper-Pearson); commons-grounding.ts
-  { component: 'commons_refinements', class: 'discovery', name: 'Commons refinements', unit: 'one refinement from a valid Commons grounding', flags: ['COMMONS_GROUNDING_APPLY', 'AUTONOMOUS_LURES_ENABLED', 'COMMONS_TARGET_TO_MAKER'],
+  { component: 'commons_refinements', class: 'discovery', name: 'Commons refinements', unit: 'one refinement from a valid Commons grounding', flags: ['COMMONS_AGENDA_GROUNDING', 'COMMONS_GROUNDING_APPLY', 'AUTONOMOUS_LURES_ENABLED', 'COMMONS_TARGET_TO_MAKER'],
     outcome: { metric: `${VERIFIED} of Commons children`, source: "self_improvements.status of Commons children (commonsYield)", independence: 'independent' },
     cost: { ...NO_COST }, comparison: { kind: 'benchmark', ref: "refinement base rate (self_improvements source 'refinement')" }, decision_rule: null, inheritance: null, status: 'measured_no_selection',
     note: "Verdict 'below system' is reported only." },

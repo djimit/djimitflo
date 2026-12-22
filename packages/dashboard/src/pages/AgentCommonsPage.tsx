@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api, type CommonsThreadKind, type JoinInvite, type JoinRequest, type LureCast, type LureStatus, type SocialCommons, type SocialThread } from '../lib/api';
 import { LURE_COLOR, PAGE_SIZE, STAGE, layoutConstellation, luredAgents, resolveActiveThread, runtimeParticipation, time } from './agent-commons/model';
 import { Constellation, CONSTELLATION_LEGEND, ConstellationEdgeTable } from './agent-commons/Constellation';
+import { ContributionReview } from './agent-commons/ContributionReview';
 import { AgentList } from './agent-commons/AgentList';
 import { ConversationList, Conversation } from './agent-commons/Feed';
 import { LurePanel, OpenDoorPanel } from './agent-commons/LureAndDoorPanels';
@@ -162,6 +163,8 @@ export function AgentCommonsPage() {
         <Metric label="Hooked" value={lured.size} hint={`${bites} bite${bites === 1 ? '' : 's'} so far`} color={LURE_COLOR} />
         <Metric label="Probes" value={lures?.probe_count || 0} hint="rejected access attempts" color="rgb(239 68 68)" />
       </section>
+
+      <ContributionReview review={commons.contribution_review} />
 
       {stats?.autopilot_idle && (
         <div role="status" className="flex items-center gap-2 rounded-lg border border-status-warning/30 bg-status-warning/10 p-3 text-sm text-foreground">
