@@ -235,3 +235,10 @@ it('does not depend on a judgments table when triage is off', () => {
   db.exec('DROP TABLE judgments');
   expect(pickGroundingTopic(db, root)?.topicRef).toBe('proposal:p');
 });
+
+it('strict offline search distinguishes a failed checkout from a real miss', () => {
+  expect(() => candidateFiles('sweepZombies', path.join(root,'missing'), 5, 'strict')).toThrow('incomplete');
+  expect(candidateFiles('sweepZombies', path.join(root,'missing'))).toEqual([]);
+  expect(candidateFiles('sweepZombies', root, 5, 'strict')).toEqual(candidateFiles('sweepZombies', root));
+  expect(candidateFiles('absentSymbol', root, 5, 'strict')).toEqual([]);
+});
