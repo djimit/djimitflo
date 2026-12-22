@@ -103,17 +103,31 @@ export function signalSeedFile(db: Database, evidenceRefsJson: string | null | u
 
 export interface GroundingTopic { topic: string; topicRef: string; evidence: string[]; contexts: [string, string] }
 
-/** Newest parked proposal not discussed yet that the code search can place; skips ones triage already called another system. */
-export function pickGroundingTopic(db: Database, root = repoRoot()): GroundingTopic | null {
-  const discussed = `('proposal:' || s.id) NOT IN (SELECT json_extract(payload_json, '$.params.topic_ref') FROM agent_messages
-    WHERE json_extract(payload_json, '$.action') = 'social.question' AND json_type(payload_json, '$.params.topic_ref') = 'text')`;
+/** A grounding thread is dead once its question and the answer to it have both expired (24 h each, socialize()). */
+const THREAD_DEAD_MS = 2 * 86_400_000;
+/** ponytail: 3 rounds per proposal, then it stays parked for triage. Raise if residents often miss two rounds in a row. */
+const MAX_GROUNDING_ROUNDS = 3;
+
+/**
+ * Newest parked proposal the code search can place that has no live grounding thread; skips ones triage already called
+ * another system. A proposal is offered again when its thread died without a valid grounding (prod 2026-12-02: the peer's
+ * valid TARGET/TEST answer expired unread because the asking agent's runtime was down for a day, and the proposal could
+ * never be discussed again), at most MAX_GROUNDING_ROUNDS times.
+ */
+export function pickGroundingTopic(db: Database, root = repoRoot(), now = Date.now()): GroundingTopic | null {
+  // one pass over the questions (a round posts two, one per direction), not one per proposal
+  const asked = `SELECT json_extract(payload_json, '$.params.topic_ref') AS ref, MAX(timestamp) AS last, COUNT(*) AS n FROM agent_messages
+    WHERE json_extract(payload_json, '$.action') = 'social.question' AND json_type(payload_json, '$.params.topic_ref') = 'text' GROUP BY 1`;
+  const discussed = `(a.ref IS NULL OR (a.last < ? AND a.n < ${2 * MAX_GROUNDING_ROUNDS}
+    AND NOT EXISTS (SELECT 1 FROM judgments g WHERE g.judgment = 'commons_grounding' AND g.subject_id = s.id AND g.decision = 'yes')))`;
   let rows: Array<{ id: string; title: string; description: string; refs: string | null }>;
   try {
     rows = db.prepare(`SELECT s.id, s.title, s.description, s.evidence_refs_json AS refs FROM self_improvements s
+      LEFT JOIN (${asked}) a ON a.ref = 'proposal:' || s.id
       WHERE s.status = 'needs_grounding' AND s.refined_at IS NULL AND ${discussed}
         AND NOT EXISTS (SELECT 1 FROM judgments j WHERE j.judgment = 'reflection_triage' AND j.subject_id = s.id
           AND (j.reason LIKE '%jev=other_system%' OR j.reason LIKE '%jev=aspiration%'))
-      ORDER BY s.created_at DESC LIMIT 10`).all() as typeof rows;
+      ORDER BY s.created_at DESC LIMIT 10`).all(new Date(now - THREAD_DEAD_MS).toISOString()) as typeof rows;
   } catch { return null; } // agent_messages/judgments missing on minimal schemas
   for (const p of rows) {
     const seed = signalSeedFile(db, p.refs, root);

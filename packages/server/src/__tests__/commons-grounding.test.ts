@@ -201,3 +201,20 @@ it('the TEST line is a path: "Falsifiable test: constructing…" in the prose is
   expect(parseGrounding('TARGET: packages/a.ts. Falsifiable test: constructing two records')).toEqual({ target: 'packages/a.ts', test: 'constructing' }); // no path anywhere: the last match stands, and validation refuses it
   expect(parseGrounding('TEST: packages/server/src/__tests__/a.test.ts\nTEST: packages/server/src/__tests__/b.test.ts').test).toBe('packages/server/src/__tests__/b.test.ts');
 });
+
+it('offers a proposal again when its thread died without a valid grounding, a bounded number of times (prod 2026-12-02)', () => {
+  park('p-1', 'Close orphaned runs', 'sweepZombies should close stale running runs');
+  const ask = (at: number) => { for (const i of [0, 1]) db.prepare(`INSERT INTO agent_messages (id, from_agent, to_agent, type, priority, payload_json, timestamp, ttl, status)
+    VALUES (?, 'a', 'b', 'request', 'normal', ?, ?, 86400, 'expired')`).run(`q-${at}-${i}`, JSON.stringify({ action: 'social.question', params: { topic_ref: 'proposal:p-1' } }), new Date(at).toISOString()); };
+  const now = Date.now(); const day = 86_400_000;
+  ask(now - day);
+  expect(pickGroundingTopic(db, root, now)).toBeNull(); // the answer may still arrive
+  expect(pickGroundingTopic(db, root, now + 2 * day)?.topicRef).toBe('proposal:p-1'); // question and answer both expired
+  recordCommonsGrounding(db, 'p-1', 'm-no', 'TARGET: none', root);
+  expect(pickGroundingTopic(db, root, now + 2 * day)?.topicRef).toBe('proposal:p-1'); // an invalid grounding is no grounding
+  ask(now + 2 * day); ask(now + 5 * day);
+  expect(pickGroundingTopic(db, root, now + 9 * day)).toBeNull(); // three rounds, then it stays parked
+  db.prepare("DELETE FROM agent_messages WHERE id LIKE 'q-%' AND timestamp > ?").run(new Date(now).toISOString());
+  recordCommonsGrounding(db, 'p-1', 'm-yes', 'TARGET: packages/server/src/services/queue-hygiene-service.ts\nTEST: packages/server/src/__tests__/queue-hygiene.test.ts', root);
+  expect(pickGroundingTopic(db, root, now + 2 * day)).toBeNull(); // a valid grounding (shadow) is not asked again
+});
