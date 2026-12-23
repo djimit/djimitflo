@@ -393,6 +393,8 @@ export const FITNESS_CONTRACTS: readonly FitnessContract[] = [
 
 /** Acting flags that steer no learning component: infrastructure, safety, plumbing or approval routing. A reason is required. */
 export const FITNESS_EXEMPT_FLAGS: Readonly<Record<string, string>> = {
+  TELEGRAM_D5_DIGEST_ONLY: 'operator notification frequency only; the underlying D5 judgments and available labels remain unchanged',
+  TELEGRAM_GOAL_TITLE_ENABLED: 'approval message formatting only; no change to who may approve or which work is authorized',
   SKILL_FIRST_MODE: 'dispatch of explicit executable-skill requests; existing approval and promotion gates decide',
   DJIMITSEC_SCAN_MODE: 'fixed repository security scan dispatch (pinned worker), not a scored component',
   DJIMITSEC_SCAN_TRIGGERS: 'webhook triggers for the fixed security scan, not a scored component',
