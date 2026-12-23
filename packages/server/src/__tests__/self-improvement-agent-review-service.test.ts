@@ -204,3 +204,43 @@ describe('grounded proposals carry an excerpt of their target', () => {
     } finally { delete process.env.REVIEW_EVIDENCE_REPO_PATH; }
   });
 });
+
+describe('panel ledger correlation', () => {
+  it.each(['off', 'shadow'])('links each logical review to its own retries only in shadow (%s)', async mode => {
+    const { getLlmLedger, setLlmLedger } = await import('../services/model-selector');
+    const previous = getLlmLedger();
+    const { db, panel } = setup();
+    try {
+      setLlmLedger(db);
+      vi.stubEnv('PANEL_CALL_LINK_MODE', mode);
+      vi.stubEnv('MODEL_SELECTOR_MODE', 'shadow');
+      vi.stubEnv('MODEL_SELECTOR_SHADOW_RATE', '0');
+      vi.stubEnv('OLLAMA_URL', 'http://panel.test');
+      vi.stubEnv('PANEL_FALLBACK_RUNTIME', '');
+      let n = 0;
+      const valid = JSON.stringify({ stance: 'oppose', confidence: 0.7, findings: ['No rollback plan'], evidence_refs: ['context:rationale'] });
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+        response: ++n % 2 ? 'bad JSON' : valid, prompt_eval_count: 7, eval_count: 3,
+      })));
+      const result = await new SelfImprovementAgentReviewService(db).reviewMissingSpecialists(panel.id, 'tick-1');
+      expect(result.consensus.oppose_count).toBe(2);
+      const rows = db.prepare("SELECT consumer, call_id, run_id, tokens_in FROM llm_model_calls WHERE consumer IN ('panel_review','fallback') ORDER BY id").all() as
+        Array<{ consumer: string; call_id: string | null; run_id: string | null; tokens_in: number | null }>;
+      expect(rows).toHaveLength(6);
+      expect(rows.map(r => r.tokens_in)).toEqual([null, null, 14, null, null, 14]);
+      if (mode === 'off') {
+        expect(rows.every(r => r.call_id === null && r.run_id === null)).toBe(true);
+      } else {
+        expect(rows.every(r => r.run_id === 'tick-1' && r.call_id)).toBe(true);
+        const ids = rows.map(r => r.call_id);
+        expect(new Set(ids).size).toBe(2);
+        expect(ids).toEqual([ids[0], ids[0], ids[0], ids[3], ids[3], ids[3]]);
+      }
+    } finally {
+      setLlmLedger(previous);
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      db.close();
+    }
+  });
+});

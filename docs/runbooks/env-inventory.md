@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 689
-- In the registry: 201
-- In the runbook: 251
+- Read by the server: 690
+- In the registry: 202
+- In the runbook: 252
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -526,6 +526,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `OUTCOME_CONTAINMENT_MIN_REPLICATIONS` | no | no | `services/outcome-learning-service.ts` |
 | `OUTCOME_MIN_CONFIDENCE` | no | no | `services/outcome-learning-service.ts` |
 | `OUTCOME_MIN_REPLICATIONS` | no | no | `services/outcome-learning-service.ts` |
+| `PANEL_CALL_LINK_MODE` | yes | yes | `services/self-improvement-agent-review-service.ts` |
 | `PANEL_FALLBACK_MODEL` | yes | yes | `services/inference-failover.ts` |
 | `PANEL_FALLBACK_RUNTIME` | yes | yes | `services/inference-failover.ts` |
 | `PANEL_WEIGHTED_SHADOW_ENABLED` | no | yes | `services/panel-calibration-shadow.ts` |
