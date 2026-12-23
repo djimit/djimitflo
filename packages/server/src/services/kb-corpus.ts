@@ -81,6 +81,14 @@ export async function ingestKbPages(db: Database, host: string, pages: unknown, 
   const out = { accepted: [] as string[], pending: [] as string[], unsafe: [] as string[], failed: [] as string[] };
   // KB pages exist only to enter panel prompts, so they are checked as prompt-bound text (B19), also under CONTENT_SAFETY_SCOPE=decision
   const state = contentSafetyEnabled() ? safetyStates(db) : null; // null = no safety regime configured, no verdict expected
+  // HTTP 410 retires this endpoint for the current ingest only. Still check each page for safety.
+  let retired = false;
+  const embedPage = async (title: string, body: string) => {
+    if (retired) return 'gone' as const;
+    const result = await nvidiaVector(`${title}\n${body}`, fetchFn, 'passage', 'kb_page');
+    if (result === 'gone' && kbContextEnabled()) retired = true;
+    return result;
+  };
   for (const raw of pages as Array<Partial<KbPage>>) {
     const path = String(raw?.path ?? '');
     if (!/^[\w./ -]{1,200}\.md$/.test(path) || path.includes('..') || typeof raw.body !== 'string') { out.failed.push(path.slice(0, 200)); continue; }
@@ -93,7 +101,7 @@ export async function ingestKbPages(db: Database, host: string, pages: unknown, 
     // an unchanged page is free unless it never got a safety verdict (prod 2026-09-27: 429s left 1 241 pages unchecked)
     if (unchanged && !prev?.quarantined_at && (!state || known === 'safe')) {
       if (prev?.embedding_model === lexicalModel) {
-        const dense = await nvidiaVector(`${title}\n${body}`, fetchFn, 'passage', 'kb_page');
+        const dense = await embedPage(title, body);
         if (dense instanceof Float32Array) {
           db.prepare('UPDATE kb_pages SET vector=?, embedding_dim=?, embedding_model=? WHERE path=? AND sha=? AND title=? AND embedding_model=?')
             .run(Buffer.from(dense.buffer, dense.byteOffset, dense.byteLength), dense.length, process.env.EMBEDDING_MODEL || 'nvidia/nemotron-3-embed-1b', path, sha, title, lexicalModel);
@@ -112,7 +120,7 @@ export async function ingestKbPages(db: Database, host: string, pages: unknown, 
     const done = verdict === 'unsafe' ? out.unsafe : state && verdict !== 'safe' ? out.pending : out.accepted; // E2: no verdict is not a pass
     const setQuarantine = () => db.prepare('UPDATE kb_pages SET quarantined_at = ?, quarantine_reason = ? WHERE path = ?').run(...quarantine, path);
     if (unchanged) { setQuarantine(); done.push(path); continue; }
-    const result = await nvidiaVector(`${title}\n${body}`, fetchFn, 'passage', 'kb_page');
+    const result = await embedPage(title, body);
     // No fabricated embedding. Empty blobs are excluded from dense search and ACE by dimension.
     const lexical = result === 'gone' && kbContextEnabled();
     const v = result === 'gone' ? (lexical ? new Float32Array(0) : null) : result;
