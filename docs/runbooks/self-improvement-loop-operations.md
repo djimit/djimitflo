@@ -560,6 +560,8 @@ The polling gateway in `packages/telegram` (`TELEGRAM_BOTS_CONFIG`) is kept as i
 | `TELEGRAM_PUSH_DELAY_MS` | 15000 (15 s) | TG-2 (`approval-service.ts`): wait before pushing a new approval, so one a lane rule auto-approves right after creation is skipped as decided; `0` (or a non-numeric value) pushes at once |
 | `TELEGRAM_QUIET_HOURS` | unset | UTC window `HH-HH` (e.g. `22-7`) without messages |
 | `TELEGRAM_TRIAGE_ENABLED` | off | needs `TELEGRAM_PUSH_ENABLED`: one message per unlabelled D5 pre-screen rejection (Correct / Wrong rejection) and per memory candidate waiting for review (Promote / Reject); each item once; taps are refused while off |
+| `TELEGRAM_D5_DIGEST_ONLY` | off | Set true to suppress individual optional D5 pushes. Labels remain available in the digest and dashboard. Memory and approval pushes remain independent. |
+| `TELEGRAM_GOAL_TITLE_ENABLED` | off | Set true only when the Telegram recipients may see the first redacted line of standalone goal objectives. Requires matching goal, run, lease and execution task. |
 | `TELEGRAM_TRIAGE_MAX_PER_PUSH` | 3 | triage messages per 15-minute tick; triage also stays under `TELEGRAM_PUSH_MAX_PER_HOUR`, counted apart from approvals |
 | `OPERATOR_DIGEST_ENABLED` | off | daily digest via the bot: counts + `/decisions` links for approvals, D5 labels, memory review, requeue candidates and open loop PRs. Its 15-min tick is scheduler `operator_digest` (`GET /api/health/schedulers`), armed by this flag or `TELEGRAM_TRIAGE_ENABLED` (the registry names one flag); it registers only when `TELEGRAM_BOT_TOKEN` is set |
 | `OPERATOR_DIGEST_HOUR` | 7 | UTC hour of the digest |

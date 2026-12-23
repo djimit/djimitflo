@@ -186,6 +186,8 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   SUBSCRIPTION_GYM_LIMIT_BACKOFF_MS: '18000000 (5 h)',
   SUBSCRIPTION_GYM_MAX_PER_DAY: '5',
   SUBSCRIPTION_GYM_SPECIES: '`\'\'` = off (`claude`, `codex`, `opencode-free:<model>`, comma-separated, e.g. `claude,codex,opencode-free:deepseek-v4.1…',
+  TELEGRAM_D5_DIGEST_ONLY: 'off',
+  TELEGRAM_GOAL_TITLE_ENABLED: 'off',
   TELEGRAM_PUSH_DELAY_MS: '15000 (15 s)',
   TELEGRAM_PUSH_ENABLED: 'off',
   TELEGRAM_PUSH_MAX_PER_HOUR: '6',
