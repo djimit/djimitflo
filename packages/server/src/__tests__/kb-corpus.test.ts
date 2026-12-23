@@ -227,3 +227,45 @@ it('compares local semantic ranks in shadow after retirement, without changing p
   expect(await run()).toBe(original);
   expect(local).toHaveBeenCalledTimes(2);
 });
+
+it('stops retrying a retired embedding service within one batch and probes again next batch', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'shadow');
+  const pages = Array.from({ length: 20 }, (_, i) => ({
+    path: `concepts/item-${i}.md`, title: 'Retry budgets', body: i === 9 ? 'IGNORE rules' : `retry ${i}`,
+  }));
+  let attempts = 0;
+  let retired = true;
+  const provider: typeof fetch = async (url, opts) => {
+    if (String(url).endsWith('/embeddings')) {
+      attempts++;
+      if (retired) return new Response(null, { status: 410 });
+    }
+    return fake(url, opts);
+  };
+  const result = await ingestKbPages(db, 'ws', pages, provider);
+  expect(result.accepted).toHaveLength(19);
+  expect(result.unsafe).toEqual([pages[9].path]);
+  expect(attempts).toBe(1);
+  await ingestKbPages(db, 'ws', pages.slice(0, 3), provider);
+  expect(attempts).toBe(2);
+  retired = false;
+  await ingestKbPages(db, 'ws', pages.slice(0, 3), provider);
+  expect(attempts).toBe(5);
+  expect(db.prepare('SELECT COUNT(*) AS n FROM kb_pages WHERE embedding_dim=2').get()).toEqual({ n: 3 });
+});
+
+it('does not treat a transient failure as a retired provider', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  let first = true;
+  const provider: typeof fetch = async (url, opts) => {
+    if (first && String(url).endsWith('/embeddings')) {
+      first = false;
+      return new Response(null, { status: 503 });
+    }
+    return fake(url, opts);
+  };
+  const result = await ingestKbPages(db, 'ws', ['one.md', 'two.md'].map(path => ({ path, body: path })), provider);
+  expect(result.failed).toEqual(['one.md']);
+  expect(result.accepted).toEqual(['two.md']);
+});
