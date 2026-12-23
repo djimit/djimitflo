@@ -2566,7 +2566,11 @@ export class LoopService {
     const extra = assignmentContext(this.db, run, worktreePath, `loop-maker:${run.id}`, process.env, runtime);
     // multi-repo: an extra repo's maker is told that repo's check scripts (EXTRA_REPOS_ENABLED=on); djimitflo's text is unchanged
     const repo = extraRepoByPath(run.repository_path);
-    const content = renderWorkAssignment(run, finding, runtime, advisoryContext.text, extra, { nestedSpawnControl: options.nestedSpawnControl, ...(options.retryEvidence ? { retryEvidence: options.retryEvidence } : {}), ...(repo ? { checkScripts: extraRepoChecks(repo.slug) } : {}) });
+    const serverHint = runtime === 'opencode' && !repo && finding.file.startsWith('packages/server/') &&
+      fs.existsSync(path.join(worktreePath, 'packages/server/vitest.config.mts'))
+      ? 'From the worktree root, run `npx vitest run --root packages/server src/__tests__/NAME.test.ts` with the actual test filename. Avoid changing directories or guessing a config path.'
+      : '';
+    const content = renderWorkAssignment(run, finding, runtime, [advisoryContext.text, serverHint].filter(Boolean).join('\n'), extra, { nestedSpawnControl: options.nestedSpawnControl, ...(options.retryEvidence ? { retryEvidence: options.retryEvidence } : {}), ...(repo ? { checkScripts: extraRepoChecks(repo.slug) } : {}) });
     // project room: DELIVERED is the plan block in this file (its receipt goes on the lease); shadow records what would have been carried
     if (extra.plan) this.recordLoopEvent(run.id, 'project_room_plan_delivered', 'info', `Maker assignment carries plan ${extra.plan.ref.plan_id} version ${extra.plan.ref.version}`, { ...extra.plan.ref });
     if (extra.plan_shadow) this.recordLoopEvent(run.id, 'project_room_shadow', 'info', `Project room (shadow): ${extra.plan_shadow.would_deliver ? `would carry plan version ${extra.plan_shadow.would_deliver.version}` : `no plan would be carried (${extra.plan_shadow.reason})`}`, { ...extra.plan_shadow });
