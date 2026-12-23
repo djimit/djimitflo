@@ -112,7 +112,7 @@ it('a failed shadow probe cannot borrow a fallback answer or divert the next liv
   vi.stubGlobal('fetch', async (url: string, opts: RequestInit) => {
     const { model } = JSON.parse(String(opts.body));
     models.push(model);
-    if (url.startsWith('http://fallback.test')) return Response.json({ choices: [{ message: { content: REVIEW('oppose') } }] });
+    if (url === 'http://fallback.test/chat/completions') return Response.json({ choices: [{ message: { content: REVIEW('oppose') } }] });
     return model === 'gemma4:31b:cloud' ? Response.json({ response: REVIEW('support') }) : new Response('', { status: 503 });
   });
   try {
