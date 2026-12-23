@@ -39,7 +39,7 @@ afterEach(() => {
 
 const SECRET = `ghp_${'a1B2c3D4e5'.repeat(3)}abcdef`;
 
-async function runMaker(change: (repo: string) => void) {
+async function runMaker(change: (repo: string) => void, timedOut = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'djimitflo-mdc-')); roots.push(root);
   vi.stubEnv('LOOP_WORKTREE_ROOT', path.join(root, 'worktrees'));
   const repo = path.join(root, 'repo'); fs.mkdirSync(repo);
@@ -57,7 +57,7 @@ async function runMaker(change: (repo: string) => void) {
     now: new Date().toISOString(), metadata: { assignment_file: assignment } });
   vi.spyOn(loops, 'getRuntimeContract').mockReturnValue({ available: true, status: 'ok' } as ReturnType<LoopService['getRuntimeContract']>);
   vi.spyOn(loops.workerExecutor as unknown as { executeViaEngine: () => Promise<unknown> }, 'executeViaEngine')
-    .mockImplementation(async () => { change(repo); return { exitCode: 0, signal: null, timedOut: false, stdout: '', stderr: '' }; });
+    .mockImplementation(async () => { change(repo); return { exitCode: timedOut ? 124 : 0, signal: null, timedOut, stdout: '', stderr: '' }; });
   const result = await loops.executeMaker('mdc-run', { lease_id: 'maker' });
   return { result, lease: loops.getWorkerLease('maker') };
 }
@@ -85,6 +85,30 @@ describe('MAKER_DIFF_CAPTURE', () => {
     expect(m.diff_capture_error).toBeUndefined();
   });
 
+  it('keeps timeout failures failed and records the observed revision with the partial diff', async () => {
+    vi.stubEnv('MAKER_DIFF_CAPTURE', 'on');
+    const { lease } = await runMaker(smallChange, true);
+    expect(lease.status).toBe('failed');
+    expect(lease.metadata.runtime_timed_out).toBe(true);
+    expect(lease.metadata.diff_head_before).toMatch(/^[a-f0-9]{40}$/);
+    expect(lease.metadata.diff_head_after).toBe(lease.metadata.diff_head_before);
+    expect(lease.metadata.diff).toContain('+Clearer documentation fixture');
+  });
+
+  it('records both observed commits even if a maker moves HEAD', async () => {
+    vi.stubEnv('MAKER_DIFF_CAPTURE', 'on');
+    const heads: string[] = [];
+    const { lease } = await runMaker(repo => {
+      const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+      heads.push(head());
+      execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Moved'], { cwd: repo });
+      heads.push(head());
+      smallChange(repo);
+    });
+    expect(heads[0]).not.toBe(heads[1]);
+    expect([lease.metadata.diff_head_before, lease.metadata.diff_head_after]).toEqual(heads);
+  });
+
   it('on: caps a large diff (new untracked file included) at the gym byte cap', async () => {
     vi.stubEnv('MAKER_DIFF_CAPTURE', 'on');
     const { lease } = await runMaker((repo) => fs.writeFileSync(path.join(repo, 'big.test.ts'), Array.from({ length: 4000 }, (_, i) => `// line ${i} é`).join('\n')));
@@ -97,7 +121,7 @@ describe('MAKER_DIFF_CAPTURE', () => {
 
   it('off (default): stores no diff fields and the outcome equals the on run', async () => {
     const off = await runMaker(smallChange);
-    for (const k of ['diff', 'diff_sha256', 'diff_truncated', 'diff_redacted', 'diff_capture_error']) expect(off.lease.metadata[k]).toBeUndefined();
+    for (const k of ['diff', 'diff_sha256', 'diff_truncated', 'diff_redacted', 'diff_capture_error', 'diff_head_before', 'diff_head_after']) expect(off.lease.metadata[k]).toBeUndefined();
     vi.stubEnv('MAKER_DIFF_CAPTURE', 'on');
     const on = await runMaker(smallChange);
     expect(outcome(on)).toEqual(outcome(off));
