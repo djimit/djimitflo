@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 689
-- In the registry: 201
-- In the runbook: 251
+- Read by the server: 691
+- In the registry: 203
+- In the runbook: 253
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -663,6 +663,8 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `TELEGRAM_ALLOWED_USERS` | no | no | `index.ts`, `routes/telegram.ts` |
 | `TELEGRAM_BOTS_CONFIG` | no | no | `index.ts` |
 | `TELEGRAM_BOT_TOKEN` | no | no | `routes/telegram.ts` |
+| `TELEGRAM_D5_DIGEST_ONLY` | yes | yes | `services/operator-push.ts` |
+| `TELEGRAM_GOAL_TITLE_ENABLED` | yes | yes | `services/operator-push.ts` |
 | `TELEGRAM_PUSH_DELAY_MS` | no | yes | `services/approval-service.ts` |
 | `TELEGRAM_PUSH_ENABLED` | no | yes | `services/operator-push.ts` |
 | `TELEGRAM_PUSH_MAX_PER_HOUR` | no | yes | `services/operator-push.ts` |
