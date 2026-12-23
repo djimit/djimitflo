@@ -225,7 +225,14 @@ export interface TriageMessage { key: string; text: string; buttons: TriageButto
 export function triageMessages(inbox: DecisionsInbox): TriageMessage[] {
   const labels = inbox.prescreen.items.filter((i) => !i.label).map((i) => ({
     key: `${TRIAGE_KEY}label:${i.id}`, open: '/decisions#prescreen', human: false,
-    text: ['Optional labelling — pre-screen rejection (D5): was rejecting right?', `Proposal: ${clean(i.title)}`, `Reason: ${clean(i.reason, 300)}`, `Outcome: ${clean(i.status, 40)}`, `Id: ${clean(i.id, 40)}`].join('\n'),
+    text: [
+      'Optional labelling (D5)',
+      i.verdict_mode === 'shadow' ? 'Shadow recommendation. Would rejecting this proposal have been correct?' : 'Would rejecting this proposal have been correct?',
+      `Proposal: ${clean(i.title)}`,
+      i.proposal_created_at ? `Created: ${clean(i.proposal_created_at, 10)}` : null,
+      i.verdict_at ? `Reviewed: ${clean(i.verdict_at, 10)}` : null,
+      `Reason: ${clean(i.reason, 300)}`, `Current status: ${clean(i.status, 40)}`, `Id: ${clean(i.id, 40)}`,
+    ].filter(Boolean).join('\n'),
     buttons: [{ text: 'Correct rejection', data: `pl:${i.id}:o` }, { text: 'Wrong rejection', data: `pl:${i.id}:w` }],
   }));
   const memory = inbox.memory.filter((m) => !m.template_duplicate).map((m) => ({

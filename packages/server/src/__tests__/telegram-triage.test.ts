@@ -170,6 +170,11 @@ it('triage push: off by default and without the sub-flag; human decisions first,
   expect(sent[1].url).toBe('https://djimitflo.example/decisions#prescreen');
   expect(sent[0].url).toBe('https://djimitflo.example/decisions#memory');
   expect(sent[1].text).toContain('Optional labelling');
+  expect(sent[1].text).toContain('Shadow recommendation');
+  expect(sent[1].text).toContain('Would rejecting this proposal have been correct?');
+  expect(sent[1].text).toContain('Current status: needs_more_evidence');
+  expect(sent[1].text).toContain('Reviewed: 2026-10-07');
+  expect(sent[1].text).not.toContain('Outcome:');
   expect(sent[1].text).toContain('Proposal: Proposal 2');
   expect(sent[1].text).not.toContain('ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ'); // the reason leaves to Telegram redacted
   d.close();
