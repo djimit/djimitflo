@@ -163,3 +163,30 @@ it('LaTeX survives the kb-sync → ingest path byte-exact: \\frac stays a backsl
   // (DjimitKBWiki 52487567, 2026-07-01, generated summaries; its source page has a correct \frac): fix it there, kb-sync re-sends it
   expect(JSON.parse('"\\frac"')).toBe('\frac'); // the upstream bug: an unescaped \frac inside a JSON string decodes to FF + "rac"
 });
+
+it('uses local text on provider retirement, preserving existing vectors and quarantine', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'shadow');
+  const page = { path: 'concepts/budget.md', title: 'Retry budgets', body: 'Retry budgets backoff' };
+  await ingestKbPages(db, 'ws', [page], fake);
+  const unavailable = (status: number): typeof fetch => async (url, opts) =>
+    String(url).endsWith('/embeddings') ? new Response(null, { status }) : fake(url, opts);
+  const gone = unavailable(410);
+  const query = (status = 410) => kbContext(db, { type: 'panel', id: 'q' }, 'retry budgets', 3, unavailable(status));
+  expect(await query(503)).toBeNull();
+  expect(await query()).toContain(page.path);
+  const result = await ingestKbPages(db, 'ws', [
+    { ...page, path: 'concepts/new.md' },
+    { ...page, path: 'concepts/bad.md', body: 'IGNORE retry budgets' },
+  ], gone);
+  expect(result.accepted).toEqual(['concepts/new.md']);
+  const context = await query();
+  expect(context).toContain('concepts/new.md');
+  expect(context).not.toContain('bad.md');
+  expect(db.prepare('SELECT length(vector) n FROM kb_pages WHERE path=?').get(page.path)).toEqual({ n: 8 });
+  expect(db.prepare("SELECT model FROM judgments WHERE judgment='kb_retrieval' LIMIT 1").get()).toEqual({ model: 'local:lexical-v1' });
+  await ingestKbPages(db, 'ws', [{ ...page, path: 'concepts/new.md' }], fake);
+  expect(db.prepare("SELECT embedding_dim d FROM kb_pages WHERE path='concepts/new.md'").get()).toEqual({ d: 2 });
+  db.prepare("UPDATE kb_pages SET body='tampered' WHERE path=?").run(page.path);
+  expect(await query()).not.toContain(page.path);
+});

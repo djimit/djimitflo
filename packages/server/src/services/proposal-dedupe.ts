@@ -27,7 +27,7 @@ export async function embed(text: string, fetchFn: typeof fetch = fetch, inputTy
   return result === 'gone' ? null : result;
 }
 
-async function nvidiaVector(text: string, fetchFn: typeof fetch, inputType: 'passage' | 'query', source?: string) {
+export async function nvidiaVector(text: string, fetchFn: typeof fetch, inputType: 'passage' | 'query', source?: string) {
   // UX-18: one ledger row per embedding call (consumer 'embeddings'); sizes only
   const t0 = Date.now(); const model = nvidiaModel();
   const ledger = (ok: boolean, status: string) => recordLlmCall({ consumer: 'embeddings', model, provider: 'nvidia', ok, latencyMs: Date.now() - t0, outChars: 0,
