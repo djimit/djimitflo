@@ -22,7 +22,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,7 +41,8 @@ import { subscriptionChildEnv } from '../execution/executors/subscription-env';
 
 /** The model argument is only passed when MODEL_SELECTOR_MODE is on; undefined = the caller's own default (unchanged). */
 /** usage: B29 — the provider's token counts for this call (not called = unknown; the ledger keeps null, never 0) */
-export type ModelCaller = (prompt: string, model?: string, usage?: (u: LlmUsage) => void) => Promise<string>;
+type PanelTrace = { runId: string; callId: string };
+export type ModelCaller = (prompt: string, model?: string, usage?: (u: LlmUsage) => void, trace?: PanelTrace) => Promise<string>;
 const CONSUMER = 'panel_review';
 
 interface ParsedReview {
@@ -129,9 +130,9 @@ function reviewTimeoutMs(): number {
   return Number(process.env.SELF_IMPROVEMENT_REVIEW_TIMEOUT_MS) || 120_000;
 }
 
-async function callOllama(prompt: string, model = defaultModel(), usage?: (u: LlmUsage) => void): Promise<string> {
+async function callOllama(prompt: string, model = defaultModel(), usage?: (u: LlmUsage) => void, trace?: PanelTrace): Promise<string> {
   return generateText(
-    { prompt, model, temperature: 0.2, maxTokens: 1024, timeoutMs: reviewTimeoutMs(), purpose: 'panel_review:review', onUsage: usage },
+    { prompt, model, temperature: 0.2, maxTokens: 1024, timeoutMs: reviewTimeoutMs(), purpose: 'panel_review:review', onUsage: usage, ...trace },
     { endpoints: llmEndpoints(defaultOllamaUrl()) },
   );
 }
@@ -251,7 +252,7 @@ export class SelfImprovementAgentReviewService {
     const advisory = [lessons, kb].filter(Boolean).join('\n\n') || undefined;
 
     for (const profile of missing) {
-      const outcome = await this.reviewOne(panel, profile, advisory);
+      const outcome = await this.reviewOne(runId, panel, profile, advisory);
       if ('invalid' in outcome) {
         // B32: never a review — quarantine the attempt; close the seat once its attempts are exhausted
         this.panels.quarantineAttempt({ panel_id: panel.id, specialist_id: profile.id, ...outcome.provenance, raw_excerpt: outcome.raw, error: outcome.invalid });
@@ -290,16 +291,16 @@ export class SelfImprovementAgentReviewService {
     return panel;
   }
 
-  private async reviewOne(panel: SpecialistPanelRecord, profile: SpecialistProfile, lessons?: string): Promise<AskOutcome> {
+  private async reviewOne(runId: string, panel: SpecialistPanelRecord, profile: SpecialistProfile, lessons?: string): Promise<AskOutcome> {
     const prompt = this.buildPrompt(panel, profile, lessons);
     // PANEL_FALLBACK_RUNTIME=claude: while Ollama is limited (auto state or the manual outage flag) the seat is answered on the
     // subscription; a panel call failing with the usage-limit shape is answered there too. Same validation / quarantine.
     const fallback = panelFallbackRuntime() ? `${PANEL_FALLBACK_PREFIX}${panelFallbackModel()}` : null;
-    if (fallback && effectiveFallbackRuntime(this.db)) return this.askFallback(prompt, profile.id, fallback);
-    const outcome = await this.reviewOnOllama(prompt, profile);
+    if (fallback && effectiveFallbackRuntime(this.db)) return this.askFallback(runId, prompt, profile.id, fallback);
+    const outcome = await this.reviewOnOllama(runId, prompt, profile);
     if (fallback && 'error' in outcome && ollamaLimitClass(outcome.error)) {
       noteOllamaOutput(this.db, outcome.error, 'panel_review');
-      return this.askFallback(prompt, profile.id, fallback);
+      return this.askFallback(runId, prompt, profile.id, fallback);
     }
     return outcome;
   }
@@ -308,26 +309,26 @@ export class SelfImprovementAgentReviewService {
    * The fallback seat under the shared Claude subscription backoff (subscription-gym claudeSubscriptionBackoff): while it holds,
    * no spawn and an infra error (FALLBACK_INFRA: no attempt spent, no quarantine, no verdict); a limit hit records it.
    */
-  private async askFallback(prompt: string, who: string, model: string): Promise<AskOutcome> {
+  private async askFallback(runId: string, prompt: string, who: string, model: string): Promise<AskOutcome> {
     const backoff = claudeSubscriptionBackoff(this.db);
     if (backoff) return { error: `panel_fallback: ${LIMIT_HIT} backoff (hit ${backoff.hit_at} via ${backoff.source}, until ${backoff.until})` };
-    const outcome = await this.ask(prompt, who, model, undefined, this.callFallback);
+    const outcome = await this.ask(runId, prompt, who, model, undefined, this.callFallback);
     if ('error' in outcome && outcome.error.startsWith(`panel_fallback: ${LIMIT_HIT}`)) recordSubscriptionLimit(this.db, 'panel_review');
     return outcome;
   }
 
-  private async reviewOnOllama(prompt: string, profile: SpecialistProfile): Promise<AskOutcome> {
+  private async reviewOnOllama(runId: string, prompt: string, profile: SpecialistProfile): Promise<AskOutcome> {
     const mode = modelSelectorMode();
-    if (mode === 'off') return this.ask(prompt, profile.id);
+    if (mode === 'off') return this.ask(runId, prompt, profile.id);
     // MS-1: enforce uses the cheapest model that earned it (incumbent as fallback); shadow samples one candidate and discards it
     const incumbent = defaultModel();
     const pick = mode === 'enforce' ? chooseModel(this.db, CONSUMER, incumbent) : incumbent;
-    let outcome = await this.ask(prompt, profile.id, pick);
+    let outcome = await this.ask(runId, prompt, profile.id, pick);
     // the configured fallback: a selector-picked challenger that fails or answers invalidly falls back to the incumbent
-    if (pick !== incumbent && !('review' in outcome)) outcome = await this.ask(prompt, profile.id, incumbent);
+    if (pick !== incumbent && !('review' in outcome)) outcome = await this.ask(runId, prompt, profile.id, incumbent);
     if (mode === 'shadow' && this.random() < shadowRate()) {
       const candidate = shadowCandidate(this.db, CONSUMER, incumbent);
-      if (candidate) await this.ask(prompt, profile.id, candidate, 'review' in outcome ? outcome.review.stance : null);
+      if (candidate) await this.ask(runId, prompt, profile.id, candidate, 'review' in outcome ? outcome.review.stance : null);
     }
     return outcome;
   }
@@ -336,8 +337,10 @@ export class SelfImprovementAgentReviewService {
    * One answer with at most one re-ask: the re-ask quotes the validation error. With a model given the call is recorded in
    * the MS-1 ledger (status ok / repaired / invalid_parse / invalid_schema (E4; 'invalid' before) / empty / error; a shadow call when incumbentStance is passed).
    */
-  private async ask(prompt: string, who: string, model?: string, incumbentStance?: ParsedReview['stance'] | null, callModel: ModelCaller = this.callModel): Promise<AskOutcome> {
+  private async ask(runId: string, prompt: string, who: string, model?: string, incumbentStance?: ParsedReview['stance'] | null, callModel: ModelCaller = this.callModel): Promise<AskOutcome> {
     const started = Date.now();
+    // Scheduler tick can span multiple panels. Keep one identity per assessment across retries.
+    const trace = process.env.PANEL_CALL_LINK_MODE === 'shadow' ? { runId, callId: randomUUID() } : undefined;
     const shadow = incumbentStance !== undefined;
     const promptSha = sha256(prompt);
     // B29: tokens of this call (summed over the re-ask) as the provider reported them; recorded on the selector row
@@ -348,13 +351,13 @@ export class SelfImprovementAgentReviewService {
       usage = { tokensIn: add(usage.tokensIn, u.tokensIn), tokensOut: add(usage.tokensOut, u.tokensOut), provider: u.provider };
     };
     const record = (ok: boolean, chars: number, status: string, stance?: string) => {
-      if (model) recordModelCall(this.db, { consumer: CONSUMER, model, ok, latencyMs: Date.now() - started, outChars: chars, shadow: shadow ? 1 : 0,
+      if (model) recordModelCall(this.db, { consumer: CONSUMER, ...trace, model, ok, latencyMs: Date.now() - started, outChars: chars, shadow: shadow ? 1 : 0,
         agree: shadow && incumbentStance && stance ? stance === incumbentStance : null, status,
         provider: usage.provider ?? (model.startsWith(PANEL_FALLBACK_PREFIX) ? 'subscription-cli:claude' : null), tokensIn: usage.tokensIn, tokensOut: usage.tokensOut,
         taskKind: 'review', purpose: `panel_review:${shadow ? 'shadow' : model.startsWith(PANEL_FALLBACK_PREFIX) ? 'fallback' : 'review'}` });
     };
     try {
-      let raw = await callModel(prompt, model, model ? sink : undefined);
+      let raw = await callModel(prompt, model, model ? sink : undefined, trace);
       // prod 2026-09-25 (sample logged since #416): the "unreadable" answers were empty responses — a transient model
       // failure, treated like an unreachable host (no attempt spent, never recorded as a vote)
       if (!raw.trim()) { record(false, 0, 'empty'); return { error: 'empty model response (timed out)' }; }
@@ -362,7 +365,7 @@ export class SelfImprovementAgentReviewService {
       let attempt = 1;
       if (!checked.ok) {
         attempt = 2;
-        const retry = await callModel(`${prompt}\n\nYour previous answer was rejected: ${checked.error}. Respond again with ONLY the JSON object in exactly this shape:\n${REVIEW_SHAPE}`, model, model ? sink : undefined);
+        const retry = await callModel(`${prompt}\n\nYour previous answer was rejected: ${checked.error}. Respond again with ONLY the JSON object in exactly this shape:\n${REVIEW_SHAPE}`, model, model ? sink : undefined, trace);
         if (retry.trim()) { raw = retry; checked = validateReview(raw); }
       }
       const provenance: Provenance = { model: model ?? defaultModel(), prompt_sha256: promptSha, raw_sha256: sha256(raw), attempt };

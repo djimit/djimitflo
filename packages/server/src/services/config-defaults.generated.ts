@@ -155,6 +155,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   OPERATOR_DIGEST_HOUR: '7',
   ORACLE_LANES_AUTO_APPROVE: 'off',
   OUTCOME_ATTRIBUTION_ENABLED: 'off',
+  PANEL_CALL_LINK_MODE: 'off (`shadow`)',
   PANEL_FALLBACK_MODEL: '`haiku`',
   PANEL_FALLBACK_RUNTIME: 'off (`claude`)',
   PL_001_CAP_SHARE: '0 (0–1)',
