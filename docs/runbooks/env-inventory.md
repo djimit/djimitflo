@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 691
-- In the registry: 203
-- In the runbook: 253
+- Read by the server: 692
+- In the registry: 204
+- In the runbook: 254
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -495,6 +495,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `OPENCODE_CONFIG_CONTENT` | no | no | `routes/swarm-knowledge.ts`, `services/opencode-health-service.ts` |
 | `OPENCODE_EXECUTION_TIMEOUT_MS` | no | no | `execution/executors/opencode-executor.ts` |
 | `OPENCODE_MAX_RUN_TOKENS` | no | yes | `execution/executors/opencode-executor.ts` |
+| `OPENCODE_MEMORY_MODE` | yes | yes | `execution/executors/opencode-memory.ts` |
 | `OPENCODE_OUTPUT_FORMAT` | no | no | `execution/executors/opencode-executor.ts` |
 | `OPENCODE_PRICE_PER_MTOK` | no | no | `services/swarm-intelligence-service.ts` |
 | `OPENCODE_QDRANT_API_KEY` | no | no | `services/explainer-knowledge-service.ts` |
