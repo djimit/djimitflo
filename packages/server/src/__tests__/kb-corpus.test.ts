@@ -204,13 +204,25 @@ it('compares local semantic ranks in shadow after retirement, without changing p
     const a = [1, ...Array(383).fill(0)], b = [...a].reverse();
     return Response.json({ embeddings: [a, b, a] });
   });
-  const provider: typeof fetch = async (url, opts) => String(url).endsWith('/api/embed') ? local(String(url), opts)
-    : String(url).endsWith('/embeddings') ? new Response(null, { status: 410 }) : fake(url, opts);
+  const digest = 'e8db018629b498a0a1a2eadbe8ab29477c1d7c4b6ba8ff2a69b0a6ed193713be';
+  const tag = { name: 'snowflake-arctic-embed:s', digest };
+  const tags = vi.fn(async () => Response.json({ models: [tag] }));
+  const show = vi.fn(async () => Response.json({ capabilities: ['embedding'] }));
+  const provider: typeof fetch = async (url, opts) => {
+    if (String(url).endsWith('/api/tags')) return tags();
+    if (String(url).endsWith('/api/show')) {
+      expect(JSON.parse(String(opts?.body))).toEqual({ model: tag.name });
+      return show();
+    }
+    if (String(url).endsWith('/api/embed')) return local(String(url), opts);
+    return String(url).endsWith('/embeddings') ? new Response(null, { status: 410 }) : fake(url, opts);
+  };
   const run = () => kbContext(db, { type: 'panel', id: 'rank' }, 'retry budgets', 3, provider);
   vi.stubEnv('KB_SEMANTIC_MODE', 'off');
   const original = await run();
   expect(original).toContain('first.md');
   expect(local).not.toHaveBeenCalled();
+  expect(tags).not.toHaveBeenCalled();
   vi.stubEnv('KB_SEMANTIC_MODE', 'shadow');
   expect(await run()).toBe(original);
   expect(local).toHaveBeenCalledTimes(1);
@@ -218,14 +230,27 @@ it('compares local semantic ranks in shadow after retirement, without changing p
   expect(opts.redirect).toBe('error');
   expect(new Headers(opts.headers).has('authorization')).toBe(false);
   expect(String(opts.body)).not.toContain('IGNORE');
+  expect(JSON.parse(String(opts.body)).truncate).toBe(false);
   const evidence = () => db.prepare("SELECT answers_json FROM judgments WHERE judgment='kb_retrieval' ORDER BY rowid DESC LIMIT 1").get() as { answers_json: string };
-  expect(JSON.parse(evidence().answers_json).semantic_shadow).toEqual({ model: 'snowflake-arctic-embed:s', scores: [0, 1] });
+  expect(JSON.parse(evidence().answers_json).semantic_shadow).toEqual({ model: tag.name, digest, scores: [0, 1] });
   local.mockResolvedValueOnce(Response.json({ embeddings: [[0], [1], [1]] }));
   expect(await run()).toBe(original);
   expect(JSON.parse(evidence().answers_json).semantic_shadow).toBeUndefined();
+  local.mockResolvedValueOnce(new Response(null, { status: 400 }));
+  expect(await run()).toBe(original);
+  expect(JSON.parse(evidence().answers_json).semantic_shadow).toBeUndefined();
+  for (const models of [[], [{ ...tag, digest: 'other' }], [tag, tag], [{ ...tag, remote_host: 'remote' }]]) {
+    tags.mockResolvedValueOnce(Response.json({ models }));
+    expect(await run()).toBe(original);
+    expect(JSON.parse(evidence().answers_json).semantic_shadow).toBeUndefined();
+  }
+  for (const info of [{}, { capabilities: ['embedding'], remote_model: 'remote' }]) {
+    show.mockResolvedValueOnce(Response.json(info));
+    expect(await run()).toBe(original);
+  }
   vi.stubEnv('OLLAMA_URL', 'https://external.example');
   expect(await run()).toBe(original);
-  expect(local).toHaveBeenCalledTimes(2);
+  expect(local).toHaveBeenCalledTimes(3);
 });
 
 it('stops retrying a retired embedding service within one batch and probes again next batch', async () => {

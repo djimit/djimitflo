@@ -44,10 +44,26 @@ async function semanticShadow(text: string, pages: KbPage[], fetchFn: typeof fet
   const started = Date.now();
   let status = 'request_failed';
   try {
-    const res = await fetchFn(new URL('/api/embed', url).href, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(2000),
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, input }),
+    // Pin the reviewed shadow cohort. A local URL alone can still serve remote-backed tags.
+    const digest = 'e8db018629b498a0a1a2eadbe8ab29477c1d7c4b6ba8ff2a69b0a6ed193713be';
+    const signal = AbortSignal.timeout(2000);
+    const post = (body: object): RequestInit => ({
+      method: 'POST', redirect: 'error', signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
+    status = 'model_unverified';
+    const catalog = await fetchFn(new URL('/api/tags', url).href, { redirect: 'error', signal });
+    if (!catalog.ok) return;
+    const { models } = await catalog.json() as { models?: unknown };
+    if (!Array.isArray(models)) return;
+    const matches = models.filter(tag => (tag?.name ?? tag?.model) === model);
+    if (matches.length !== 1 || matches[0].digest !== digest || matches[0].remote_host || matches[0].remote_model) return;
+    const show = await fetchFn(new URL('/api/show', url).href, post({ model }));
+    if (!show.ok) return;
+    const info = await show.json() as { capabilities?: unknown; remote_model?: unknown; remote_host?: unknown };
+    if (info.remote_host || info.remote_model || !Array.isArray(info.capabilities) || !info.capabilities.includes('embedding')) return;
+    status = 'request_failed';
+    const res = await fetchFn(new URL('/api/embed', url).href, post({ model, input, truncate: false }));
     if (!res.ok) { status = `HTTP ${res.status}`; return; }
     status = 'invalid_vectors';
     const rows = (await res.json() as { embeddings?: unknown }).embeddings;
@@ -60,7 +76,7 @@ async function semanticShadow(text: string, pages: KbPage[], fetchFn: typeof fet
       vectors.push(v);
     }
     status = 'ok';
-    return { model, scores: vectors.slice(1).map(v => cosine(vectors[0], v)) };
+    return { model, digest, scores: vectors.slice(1).map(v => cosine(vectors[0], v)) };
   } catch { return; }
   finally {
     recordLlmCall({ consumer: 'embeddings', provider: 'ollama', model, shadow: 1, dataSource: 'kb_page',
