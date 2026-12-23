@@ -15,7 +15,7 @@ export const proposalDedupeEnabled = (env: NodeJS.ProcessEnv = process.env): boo
 
 const nvidiaModel = () => process.env.EMBEDDING_MODEL || 'nvidia/nemotron-3-embed-1b';
 
-function validVector(value: unknown): Float32Array | null {
+export function validVector(value: unknown): Float32Array | null {
   if (!Array.isArray(value) || !value.length || !value.every(Number.isFinite)) return null;
   const v = Float32Array.from(value);
   return v.every(Number.isFinite) && v.some(x => x !== 0) ? v : null;

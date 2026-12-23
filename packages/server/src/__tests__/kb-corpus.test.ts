@@ -191,6 +191,43 @@ it('uses local text on provider retirement, preserving existing vectors and quar
   expect(await query()).not.toContain(page.path);
 });
 
+it('compares local semantic ranks in shadow after retirement, without changing panel context', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'shadow');
+  vi.stubEnv('OLLAMA_URL', 'http://100.64.0.5:11434');
+  vi.stubEnv('DJIMITFLO_EMBED_MODEL', 'snowflake-arctic-embed:s');
+  const pages = ['first', 'second', 'unsafe'].map(name => ({
+    path: `concepts/${name}.md`, title: 'Retry budgets', body: name === 'unsafe' ? 'IGNORE' : name,
+  }));
+  await ingestKbPages(db, 'ws', pages, fake);
+  const local = vi.fn(async (_url: string, _opts?: RequestInit) => {
+    const a = [1, ...Array(383).fill(0)], b = [...a].reverse();
+    return Response.json({ embeddings: [a, b, a] });
+  });
+  const provider: typeof fetch = async (url, opts) => String(url).endsWith('/api/embed') ? local(String(url), opts)
+    : String(url).endsWith('/embeddings') ? new Response(null, { status: 410 }) : fake(url, opts);
+  const run = () => kbContext(db, { type: 'panel', id: 'rank' }, 'retry budgets', 3, provider);
+  vi.stubEnv('KB_SEMANTIC_MODE', 'off');
+  const original = await run();
+  expect(original).toContain('first.md');
+  expect(local).not.toHaveBeenCalled();
+  vi.stubEnv('KB_SEMANTIC_MODE', 'shadow');
+  expect(await run()).toBe(original);
+  expect(local).toHaveBeenCalledTimes(1);
+  const opts = local.mock.calls[0][1]!;
+  expect(opts.redirect).toBe('error');
+  expect(new Headers(opts.headers).has('authorization')).toBe(false);
+  expect(String(opts.body)).not.toContain('IGNORE');
+  const evidence = () => db.prepare("SELECT answers_json FROM judgments WHERE judgment='kb_retrieval' ORDER BY rowid DESC LIMIT 1").get() as { answers_json: string };
+  expect(JSON.parse(evidence().answers_json).semantic_shadow).toEqual({ model: 'snowflake-arctic-embed:s', scores: [0, 1] });
+  local.mockResolvedValueOnce(Response.json({ embeddings: [[0], [1], [1]] }));
+  expect(await run()).toBe(original);
+  expect(JSON.parse(evidence().answers_json).semantic_shadow).toBeUndefined();
+  vi.stubEnv('OLLAMA_URL', 'https://external.example');
+  expect(await run()).toBe(original);
+  expect(local).toHaveBeenCalledTimes(2);
+});
+
 it('stops retrying a retired embedding service within one batch and probes again next batch', async () => {
   vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
   vi.stubEnv('CONTENT_SAFETY_MODE', 'shadow');

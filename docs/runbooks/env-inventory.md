@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 688
-- In the registry: 200
-- In the runbook: 250
+- Read by the server: 689
+- In the registry: 201
+- In the runbook: 251
 - In neither: 436
 
 | Variable | Registry | Runbook | Read in |
@@ -178,7 +178,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `DJIMITFLO_DATA_MODE` | no | no | `database/provenance.ts` |
 | `DJIMITFLO_DB` | no | no | `database/path.ts` |
 | `DJIMITFLO_DEPTH` | no | no | `services/runtime-command-service.ts` |
-| `DJIMITFLO_EMBED_MODEL` | no | no | `scripts/cluster-proposals.ts`, `services/explainer-ask-service.ts` +2 |
+| `DJIMITFLO_EMBED_MODEL` | no | no | `scripts/cluster-proposals.ts`, `services/explainer-ask-service.ts` +3 |
 | `DJIMITFLO_EMBED_URL` | no | no | `services/explainer-knowledge-service.ts` |
 | `DJIMITFLO_EVIDENCE_TOKEN_BUDGET` | no | no | `services/repo-evidence-packet.ts` |
 | `DJIMITFLO_EXPLAINER_AUTONOMY` | no | no | `index.ts` |
@@ -369,6 +369,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `JWT_SECRET` | no | no | `config/env.ts`, `services/auth-service.ts` +1 |
 | `KB_CANDIDATE_EVIDENCE_MODE` | yes | yes | `services/kb-corpus.ts` |
 | `KB_CONTEXT_ENABLED` | yes | yes | `services/kb-corpus.ts` |
+| `KB_SEMANTIC_MODE` | yes | yes | `services/kb-corpus.ts` |
 | `KNOWLEDGE_GAP_MODE` | yes | yes | `services/knowledge-gaps.ts` |
 | `KNOWLEDGE_MAINTENANCE_ENABLED` | no | no | `services/knowledge-maintenance-service.ts` |
 | `KNOWLEDGE_MAINTENANCE_INTERVAL_MS` | no | no | `services/knowledge-maintenance-service.ts` |
@@ -483,7 +484,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `OLLAMA_HOST` | no | no | `services/context-injection-service.ts`, `services/embedding-provider.ts` +3 |
 | `OLLAMA_OUTAGE_FALLBACK_RUNTIME` | yes | yes | `services/ollama-outage-fallback.ts` |
 | `OLLAMA_THROTTLE_AT` | yes | yes | `services/inference-budget.ts` |
-| `OLLAMA_URL` | no | no | `config/env.ts`, `routes/health.ts` +17 |
+| `OLLAMA_URL` | no | no | `config/env.ts`, `routes/health.ts` +18 |
 | `OLLAMA_WEEKLY_TOKEN_BUDGET` | yes | yes | `services/inference-budget.ts` |
 | `OPENAI_API_KEY` | no | no | `config/env.ts`, `routes/swarm-knowledge.ts` +1 |
 | `OPENAI_BASE_URL` | no | no | `services/social-runtime-providers.ts` |
