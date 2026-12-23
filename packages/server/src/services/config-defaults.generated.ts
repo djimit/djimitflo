@@ -99,6 +99,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   JEV_CHALLENGER_MODEL: 'unset = off (e.g. `jev-1.14.0` = shadow)',
   KB_CANDIDATE_EVIDENCE_MODE: 'off (`shadow`)',
   KB_CONTEXT_ENABLED: 'off',
+  KB_SEMANTIC_MODE: 'off (`shadow`)',
   KNOWLEDGE_GAP_MODE: 'off (`shadow`)',
   LANE_POLICY_MODE: 'off (`shadow`)',
   LEARNING_HISTORY_MODE: 'off (`shadow`)',
