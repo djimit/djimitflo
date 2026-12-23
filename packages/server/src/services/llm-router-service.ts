@@ -203,7 +203,20 @@ export class LlmRouterService {
       if (provider.name === 'anthropic' && apiKey) { headers['x-api-key'] = apiKey; headers['anthropic-version'] = '2023-06-01'; }
       let url = provider.baseUrl.replace(/\/$/, '') + paths[provider.name];
       if (provider.name === 'google' && apiKey) url += '?key=' + encodeURIComponent(apiKey);
-      try { const response = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) }); provider.status = response.ok ? 'active' : 'degraded'; } catch { provider.status = 'offline'; }
+      try {
+        const response = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) });
+        let available = response.ok;
+        if (available && provider.name === 'ollama') {
+          // A healthy daemon can lack the configured tag or advertise a cloud alias.
+          const tags = await response.json() as { models?: unknown } | null;
+          available = Array.isArray(tags?.models) && tags.models.some(tag =>
+            (tag?.name ?? tag?.model) === provider.model && !tag.remote_host && !tag.remote_model
+          );
+        }
+        provider.status = available ? 'active' : 'degraded';
+      } catch {
+        provider.status = 'offline';
+      }
       provider.lastHealthCheck = new Date().toISOString();
     }));
     return this.getProviderHealth();

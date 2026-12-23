@@ -68,11 +68,27 @@ describe("LlmRouterService", () => {
 
 const KEY_ENVS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "LITELLM_API_KEY"];
 const TASK_TYPES = ["embedding", "creative", "chat", "coding", "analysis", "reasoning"] as const;
-const stubHealth = (status: number) => vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status })));
+const configuredTag = "qwen2.5:14b-instruct-q4_K_M";
+const stubHealth = (status: number, body: unknown = { models: [{ name: configuredTag }] }) =>
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status })));
 
 describe("LlmRouterService eligibility (INT-001/INT-002)", () => {
   beforeEach(() => { for (const key of KEY_ENVS) vi.stubEnv(key, undefined); });
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it.each([
+    { models: [] },
+    { models: [{ name: "qwen2.5:3b" }] },
+    { models: [{ name: configuredTag, remote_host: "remote" }] },
+    { models: [{ model: configuredTag, remote_model: "other" }] },
+    { models: "invalid" },
+  ])("excludes a missing or remote Ollama model on HTTP 200 (%j)", async (body) => {
+    const service = new LlmRouterService(db());
+    stubHealth(200, body);
+    const health = await service.refreshProviderHealth();
+    expect(health.find(p => p.name === "ollama")).toMatchObject({ status: "degraded", available: false });
+    expect(service.route({ taskType: "coding", prompt: "p" })).toMatchObject({ available: false });
+  });
 
   it("does not sample a provider degraded by a 503 health refresh; recovery to 200 restores it without inventing an outcome", async () => {
     const service = new LlmRouterService(db());
