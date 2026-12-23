@@ -25,7 +25,7 @@ import { remoteMakerCancelReason } from '../execution/executors/remote-maker-exe
 import { SUBSCRIPTION_ENV_MARKER } from '../execution/executors/subscription-env';
 import { recordPolicyViolation } from './policy-violations';
 import { computeTokenAccounting, safeTokenAccounting } from './maker-token-accounting';
-import { captureMakerDiff } from './maker-diff-capture';
+import { captureMakerDiff, makerDiffCaptureOn } from './maker-diff-capture';
 import { assignMakerDepsArm, makerDeps001On, makerDepsEligible } from './maker-deps-001';
 import { applyOutageFallback, fallbackRefusal, isFallbackLease } from './ollama-outage-fallback';
 import { noteOllamaOutput } from './inference-failover';
@@ -350,6 +350,16 @@ export class LoopWorkerExecutorService {
         { maker_lease_id: makerLease.id, mode: asg.mode, blocked_by: asg.blocked_by, route: asg.decision.route, route_executed: asg.route_executed, reason_codes: asg.decision.reason_codes,
           policy: asg.decision.policy, feature_schema_hash: asg.decision.feature_schema_hash, features: asg.decision.features, alternatives: asg.decision.alternatives });
     }
+    // Evidence only. A matching HEAD pair cannot exclude staged edits or concurrent changes.
+    const capture = makerDiffCaptureOn();
+    const observeHead = () => {
+      if (!capture) return null;
+      try {
+        const head = this.loopService.git(makerLease.worktree_path!, ['rev-parse', '--verify', 'HEAD^{commit}']);
+        return /^[a-f0-9]{40}$/.test(head) ? head : null;
+      } catch { return null; }
+    };
+    const headBefore = observeHead();
     const makerStartedAt = Date.now();
     const result = makerLease.runtime === 'mock'
       ? await this.executeMockWorker(makerLease, prompt, timeoutMs, skipPermissions)
@@ -372,6 +382,7 @@ export class LoopWorkerExecutorService {
       this.loopService.recordLoopEvent(run.id, 'maker_lockfile_restored', 'warning', 'package-lock.json changed without a package.json change; restored before review.', { maker_lease_id: makerLease.id });
     }
     const diff = this.loopService.workingTreeDiff(makerLease.worktree_path!);
+    const headAfter = observeHead();
     // new files are untracked, so name-only diff alone misses them; LOOP_WORK.md lives under .djimitflo/
     const changedFiles = [...changed, ...this.loopService.git(makerLease.worktree_path!, ['ls-files', '--others', '--exclude-standard']).split('\n')]
       .filter((f) => f && f !== 'package-lock.json' && !f.startsWith('.djimitflo/'));
@@ -427,6 +438,7 @@ export class LoopWorkerExecutorService {
       runtime_usage: runtimeUsage || { usage_source: 'unknown' }, token_accounting: tokenAccounting,
       // MAKER_DIFF_CAPTURE=on: the redacted, capped diff diff_lines was counted from (record-only; an error leaves only diff_capture_error)
       ...captureMakerDiff(diff),
+      ...(capture ? { diff_head_before: headBefore, diff_head_after: headAfter } : {}),
       ...(scopeRepair ? { scope_repair: scopeRepair } : {}),
       ...(fallbackLimited ? { failure_reason: LIMIT_HIT, subscription_limit_hit_at: new Date().toISOString() } : failed ? { failure_reason: `maker_gate_failed:${gates.filter((gate) => gate.status === 'fail').map((gate) => gate.name).join(',')}${remoteCancel ? `;remote_maker_cancelled:${remoteCancel}` : ''}` } : {}),
       // structured failure capture (record-only; the gates above already decided)
