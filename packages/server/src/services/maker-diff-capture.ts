@@ -2,8 +2,7 @@ import { createHash } from 'crypto';
 import { redactSecrets } from './secret-patterns';
 
 /**
- * MAKER_DIFF_CAPTURE=on (default off): a completed production maker lease stores its working-tree diff (the same text
- * diff_lines is counted from) in lease metadata as `diff` + `diff_sha256` / `diff_truncated` / `diff_redacted`, so the
+ * MAKER_DIFF_CAPTURE=on (default off): a completed production maker lease stores its working-tree diff (before display trimming) in lease metadata as `diff` + `diff_sha256` / `diff_truncated` / `diff_redacted`, so the
  * training-dataset exporter (#894, reads worker_leases.metadata.diff) has prod rows with a diff. Record-only: nothing a
  * maker, checker or panel sees changes, and a capture error never changes the outcome — the lease then carries no diff,
  * only `diff_capture_error`.
@@ -24,7 +23,7 @@ export function captureMakerDiff(raw: string, env: NodeJS.ProcessEnv = process.e
     const truncated = bytes.length > MAKER_DIFF_MAX_BYTES || raw.length > 4 * MAKER_DIFF_MAX_BYTES;
     // a byte cut can split a multi-byte character; drop the replacement char it leaves
     const diff = bytes.length > MAKER_DIFF_MAX_BYTES ? bytes.subarray(0, MAKER_DIFF_MAX_BYTES).toString('utf8').replace(/�+$/, '') : text;
-    return { diff, diff_sha256: createHash('sha256').update(diff).digest('hex'), diff_truncated: truncated, diff_redacted: count };
+    return { diff, diff_format: 'git-text-v2', diff_sha256: createHash('sha256').update(diff).digest('hex'), diff_truncated: truncated, diff_redacted: count };
   } catch (err) {
     return { diff_capture_error: String((err as Error)?.message ?? err).slice(0, 200) };
   }

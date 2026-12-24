@@ -33,8 +33,8 @@ export class LoopPersistenceService {
    * test-only change showed up as "No diff available" to the checkers (prod 2026-09-23) and as 0 lines to the diff budget
    * gate. Read-only: untracked files are rendered with `git diff --no-index`, the index is never touched.
    */
-  workingTreeDiff(repositoryPath: string, maxNewFiles = 50): string {
-    const tracked = this.git(repositoryPath, ['diff', '--', '.']);
+  workingTreeDiff(repositoryPath: string, maxNewFiles = 50, onPatch?: (patch: string) => void): string {
+    const tracked = this.gitOutput(repositoryPath, ['diff', '--', '.']);
     const untracked = this.git(repositoryPath, ['ls-files', '--others', '--exclude-standard', '--', '.']).split('\n').filter(Boolean);
     const added = untracked.slice(0, maxNewFiles).map((file) => {
       // worktrees carry untracked symlinks (node_modules) that `git diff --no-index` cannot render: note them, never fail
@@ -42,23 +42,30 @@ export class LoopPersistenceService {
       try { stat = fs.lstatSync(path.join(repositoryPath, file)); } catch { return `# new entry: ${file} (unreadable)`; }
       if (!stat.isFile()) return `# new ${stat.isSymbolicLink() ? 'symlink' : 'entry'}: ${file}`;
       try {
-        return safeGit(repositoryPath, ['diff', '--no-index', '--', '/dev/null', file]).trim();
+        return safeGit(repositoryPath, ['diff', '--no-index', '--', '/dev/null', file]);
       } catch (error) {
         // exit 1 = "files differ", which is the expected outcome here
         const out = (error as { stdout?: Buffer | string }).stdout?.toString() || '';
-        return (error as { status?: number }).status === 1 && out ? out.trim() : `# new file: ${file} (diff unavailable)`;
+        return (error as { status?: number }).status === 1 && out ? out : `# new file: ${file} (diff unavailable)`;
       }
     });
     if (untracked.length > maxNewFiles) added.push(`# ${untracked.length - maxNewFiles} more new file(s) not shown`);
-    return [tracked, ...added].filter(Boolean).join('\n');
+    // One Git read feeds two consumers. Only the historical display and budget trim each part.
+    const parts = [tracked, ...added].filter(Boolean);
+    if (onPatch) onPatch(parts.map(part => part.endsWith('\n') ? part : part + '\n').join(''));
+    return parts.map(part => part.trim()).join('\n');
   }
 
   /**
    * Execute a git command in a repository (D3: through safe-git — maker/checker worktrees are maker-controlled).
    */
   git(repositoryPath: string, args: string[]): string {
+    return this.gitOutput(repositoryPath, args).trim();
+  }
+
+  private gitOutput(repositoryPath: string, args: string[]): string {
     try {
-      return safeGit(repositoryPath, args).trim();
+      return safeGit(repositoryPath, args);
     } catch (error) {
       const stderr = (error as { stderr?: Buffer | string }).stderr?.toString() || '';
       throw new Error(stderr.trim() || `git ${args.join(' ')} failed`);

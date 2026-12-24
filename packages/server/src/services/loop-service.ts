@@ -2978,8 +2978,8 @@ export class LoopService {
     return this.persistence.git(repositoryPath, args);
   }
 
-  public workingTreeDiff(repositoryPath: string): string {
-    return this.persistence.workingTreeDiff(repositoryPath);
+  public workingTreeDiff(repositoryPath: string, onPatch?: (patch: string) => void): string {
+    return this.persistence.workingTreeDiff(repositoryPath, undefined, onPatch);
   }
 
   public titleForFinding(finding: LoopFinding): string {
