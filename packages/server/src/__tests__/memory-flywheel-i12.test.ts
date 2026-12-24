@@ -34,7 +34,7 @@ describe('I12: memory flywheel fail-closed', () => {
       content: 'test content',
       memory_type: 'operational_memory',
     });
-    svc.promote(c.id, { approved_by: 'test' });
+    svc.promote(c.id, { approved_by: 'test', sinks: ['qdrant'] });
     const result = await svc.upsertToSwarmMemory(c.id);
     expect(result.ok).toBe(false);
     expect(result.reason).toBe('flywheel_disabled_by_env');
@@ -70,7 +70,7 @@ describe('I12: memory flywheel fail-closed', () => {
       content: 'sink is unreachable',
       memory_type: 'operational_memory',
     });
-    svc.promote(c.id, { approved_by: 'test' });
+    svc.promote(c.id, { approved_by: 'test', sinks: ['qdrant'] });
     const result = await svc.upsertToSwarmMemory(c.id);
     expect(result.ok).toBe(false);
     expect(result.reason).toBeDefined();

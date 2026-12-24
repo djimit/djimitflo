@@ -205,6 +205,7 @@ export function createTaskRoutes(db: Database, executionEngine?: ExecutionEngine
         context_snapshot: {
           sha256: contextSnapshot.sha256,
           sources: contextSnapshot.sources,
+          ...(contextSnapshot.memory_candidate_ids?.length ? { memory_candidate_ids: contextSnapshot.memory_candidate_ids } : {}),
           advisory: true,
           independently_reviewed: false,
           degraded: context_retrieval_degraded,

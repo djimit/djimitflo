@@ -165,7 +165,7 @@ describe('STATE-03 context injection deadline covers the response body', () => {
     try {
       const svc = new MemoryCandidateService(db);
       const c = svc.create({ title: 'stall', content: 'stalled ollama body', memory_type: 'operational_memory' });
-      svc.promote(c.id, { approved_by: 'test' });
+      svc.promote(c.id, { approved_by: 'test', sinks: ['qdrant'] });
       const { value: result, elapsed } = await timed(() => svc.upsertToSwarmMemory(c.id));
       expect(reached.has(EMBED)).toBe(true);
       expect(elapsed).toBeLessThan(8_000);

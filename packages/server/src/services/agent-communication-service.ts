@@ -568,7 +568,8 @@ export class AgentCommunicationService {
    * AC-01 evidence per agent: newest own runtime reply (respondSocial writes response_kind 'actual_runtime' on both
    * social.response and social.learning) and newest claimed-but-unanswered social message. A claim leaves a lease token;
    * a reply acknowledges it (status 'read', token cleared). So 'delivered' with a lapsed lease, or 'expired' with a token
-   * still set, means the agent took the message and never answered. Its time is the lease end, else the TTL expiry.
+   * still set, means the agent took the message and never answered. A dead letter clears the token but retains its
+   * lapsed lease end and attempt count. Without a recorded lease end, a retained token dates the failure to TTL expiry.
    */
   private readinessEvidence(agentIds: string[], now: number): { successes: Map<string, string>; failures: Map<string, NonNullable<CommonsRuntimeReadiness['last_failed_attempt']>> } {
     const successes = new Map<string, string>();
@@ -586,7 +587,7 @@ export class AgentCommunicationService {
       SELECT id, to_agent AS agent, timestamp, ttl, delivery_lease_until AS lease FROM agent_messages
       WHERE to_agent IN (SELECT value FROM json_each(?))
         AND json_extract(payload_json, '$.action') IN ('social.question', 'social.response')
-        AND delivery_lease_token IS NOT NULL
+        AND (delivery_lease_token IS NOT NULL OR (status = 'expired' AND delivery_attempts > 0 AND delivery_lease_until IS NOT NULL))
         AND (status = 'expired' OR (status = 'delivered' AND delivery_lease_until <= ?))
       ORDER BY timestamp DESC LIMIT 200
     `).all(ids, now) as Array<{ id: string; agent: string; timestamp: string; ttl: number; lease: number | null }>) {
@@ -765,7 +766,7 @@ export class AgentCommunicationService {
     // handed out every 5 minutes until its TTL (prod 2026-11-15: one message failed 183x in a row on a provider 401).
     const maxAttempts = Math.max(1, Number(process.env.SOCIAL_MAX_DELIVERY_ATTEMPTS) || 5);
     return this.db.transaction((max: number) => {
-      this.db.prepare(`UPDATE agent_messages SET status = 'expired', delivery_lease_until = NULL, delivery_lease_token = NULL
+      this.db.prepare(`UPDATE agent_messages SET status = 'expired', delivery_lease_token = NULL
         WHERE to_agent = ? AND status = 'delivered' AND delivery_lease_until <= ? AND delivery_attempts >= ?
           AND json_extract(payload_json, '$.action') IN ('social.question', 'social.response')`).run(agentId, now, maxAttempts);
       const candidates = this.db.prepare(`SELECT * FROM agent_messages message

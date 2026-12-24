@@ -37,6 +37,31 @@ describe('OpenCodeExecutor', () => {
     executor = new OpenCodeExecutor('/usr/bin/opencode');
   });
 
+  it('starts the requested runtime deadline on dispatch even after a longer pre-dispatch wait', async () => {
+    const timeout = 100;
+    const executor = new OpenCodeExecutor(process.execPath);
+    // Keep the real process lifecycle and timer, replacing only the external OpenCode CLI arguments.
+    vi.spyOn(executor as any, 'buildOpenCodeArgs').mockReturnValue(['-e', 'setInterval(() => {}, 1000)']);
+    const session = await executor.start(makeTask(), { timeout });
+    let settled = false;
+    void session.result.then(() => { settled = true; });
+    const events = session.events[Symbol.asyncIterator]();
+    try {
+      await new Promise(resolve => setTimeout(resolve, timeout * 2));
+      expect(settled).toBe(false);
+      const dispatchedAt = performance.now();
+      await events.next();
+      await expect(session.result).resolves.toMatchObject({
+        status: 'failed', message: expect.stringContaining(`execution timed out after ${timeout}ms`),
+      });
+      expect(performance.now() - dispatchedAt).toBeGreaterThanOrEqual(timeout - 10);
+      await session.closed;
+    } finally {
+      await session.cancel();
+      await events.return?.();
+    }
+  });
+
   describe('canExecute', () => {
     it('returns true for any task', () => {
       expect(executor.canExecute(makeTask())).toBe(true);
