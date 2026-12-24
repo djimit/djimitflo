@@ -223,3 +223,32 @@ describe('captureMakerDiff unit', () => {
     expect(r.diff_redacted).toBe(1);
   });
 });
+
+it.each([false, true])('preserves patch boundaries and file bytes for isolated replay (timeout=%s)', async (timeout) => {
+  const files = new Map([
+    ['README.md', 'changed with a tab\t \n'],
+    ['extra.txt', 'trailing whitespace  \r\n'],
+    ['last.txt', 'geen afsluitende regelovergang  '],
+  ]);
+  let source = '';
+  const change = (repo: string) => {
+    source = repo;
+    for (const [file, contents] of files) fs.writeFileSync(path.join(repo, file), contents);
+  };
+  vi.stubEnv('MAKER_DIFF_CAPTURE', 'off');
+  const off = await runMaker(change, timeout);
+  vi.stubEnv('MAKER_DIFF_CAPTURE', 'on');
+  const on = await runMaker(change, timeout);
+  expect(outcome(on)).toEqual(outcome(off));
+  const patch = String(on.lease.metadata.diff);
+  expect(on.lease.metadata.diff_sha256).toBe(createHash('sha256').update(patch).digest('hex'));
+  expect(patch.endsWith('\n')).toBe(true);
+  const target = path.join(path.dirname(source), 'replay');
+  execFileSync('git', ['clone', '--quiet', '--no-local', source, target]);
+  for (const args of [['--check'], []]) {
+    execFileSync('git', ['apply', '--whitespace=nowarn', ...args, '-'], { cwd: target, input: patch });
+  }
+  for (const [file, contents] of files) {
+    expect(fs.readFileSync(path.join(target, file))).toEqual(Buffer.from(contents));
+  }
+});

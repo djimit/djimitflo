@@ -381,7 +381,10 @@ export class LoopWorkerExecutorService {
       this.loopService.git(makerLease.worktree_path!, ['checkout', '--', 'package-lock.json']);
       this.loopService.recordLoopEvent(run.id, 'maker_lockfile_restored', 'warning', 'package-lock.json changed without a package.json change; restored before review.', { maker_lease_id: makerLease.id });
     }
-    const diff = this.loopService.workingTreeDiff(makerLease.worktree_path!);
+    let evidence: Record<string, unknown> = {};
+    const diff = this.loopService.workingTreeDiff(makerLease.worktree_path!, capture ? patch => {
+      evidence = captureMakerDiff(patch);
+    } : undefined);
     const headAfter = observeHead();
     // new files are untracked, so name-only diff alone misses them; LOOP_WORK.md lives under .djimitflo/
     const changedFiles = [...changed, ...this.loopService.git(makerLease.worktree_path!, ['ls-files', '--others', '--exclude-standard']).split('\n')]
@@ -436,8 +439,8 @@ export class LoopWorkerExecutorService {
       runtime_signal: result.signal, runtime_timed_out: result.timedOut, runtime_timed_out_at: result.timedOutAt,
       runtime_warnings: runtimeWarnings, token_efficiency: efficiency,
       runtime_usage: runtimeUsage || { usage_source: 'unknown' }, token_accounting: tokenAccounting,
-      // MAKER_DIFF_CAPTURE=on: the redacted, capped diff diff_lines was counted from (record-only; an error leaves only diff_capture_error)
-      ...captureMakerDiff(diff),
+      // Record-only. Keep the existing trimmed display for diff_lines and the gates.
+      ...evidence,
       ...(capture ? { diff_head_before: headBefore, diff_head_after: headAfter } : {}),
       ...(scopeRepair ? { scope_repair: scopeRepair } : {}),
       ...(fallbackLimited ? { failure_reason: LIMIT_HIT, subscription_limit_hit_at: new Date().toISOString() } : failed ? { failure_reason: `maker_gate_failed:${gates.filter((gate) => gate.status === 'fail').map((gate) => gate.name).join(',')}${remoteCancel ? `;remote_maker_cancelled:${remoteCancel}` : ''}` } : {}),
