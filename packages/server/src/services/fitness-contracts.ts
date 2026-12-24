@@ -409,6 +409,7 @@ export const FITNESS_EXEMPT_FLAGS: Readonly<Record<string, string>> = {
   ORACLE_LANES_AUTO_APPROVE: 'approval routing for the oracle lanes (who approves), not a scored component',
   FINDING_FIX_AUTO_APPROVE: 'approval routing for the finding-fix lane (who approves), not a scored component',
   LOOP_CHECK_DIRECT_TESTS_MODE: 'which tests a maker check runs locally (CI still runs all on the PR head), not a scored component',
+  MUTATION_LOC_CAP_MODE: 'shadow only records which mutation-gap services a source-size cap would skip (judgment mutation_loc_cap); nothing selects on it, no scored component',
   MAKER_FORECAST_MODE: 'one line asking the maker for a self-forecast that is only recorded and scored (evolution-evidence maker_forecast), not a scored component',
   COMMONS_PROJECT_ROOM_MODE: 'which plan block a goal that selected the project room hands to its maker; the run is scored by the existing gates, and the route itself by the registered A/B/C comparison (docs/research/project-room/)',
   COMMONS_SIGNAL_BRIDGE_MODE: 'which recorded signals become a Commons topic and which source a goal carries; a signal goal is scored by the existing gates and its outcome by the execution receipt (independent checker + check exit codes), not a scored component',
