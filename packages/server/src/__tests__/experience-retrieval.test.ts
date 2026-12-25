@@ -41,6 +41,18 @@ function insertMakerLease(loopRunId: string, runtime: string, capabilityId: stri
 }
 
 describe('G36: Experience Retrieval', () => {
+  it.each([
+    ['lease_id', 'LEASE_ID', 'leaseXid'],
+    ['rate!_id', 'rate!_id', 'rate!Xid'],
+    ['load%peak', 'load%peak', 'loadAveragePeak'],
+    [String.raw`logs\_%`, String.raw`logs\_%`, String.raw`logs\other`],
+  ])('matches the literal term %s within an episode objective', (query, target, decoy) => {
+    const insert = db.prepare("INSERT INTO experience_embeddings (run_id,objective,outcome,retries,runtime) VALUES (?,?,'success',0,'test')");
+    insert.run('target', `Inspect ${target} today`);
+    insert.run('decoy', `Inspect ${decoy} today`);
+    expect(experience.retrieveLocalRelevantRuns(query).map(hit => hit.runId)).toEqual(['target']);
+  });
+
   it('indexes a run successfully', async () => {
     insertGoal('goal-1', 'Fix TypeScript null guards in auth module');
     insertLoopRun('run-1', 'goal-1', 'completed');
