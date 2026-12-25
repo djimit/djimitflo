@@ -8,6 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -19,10 +20,15 @@ const ADMIN = { email: 'e2e@local.test', password: 'E2e-Smoke-Password-2026!' };
 
 let server: ChildProcess | null = null;
 let dataDir: string;
+let startupError: string | undefined;
 
 async function until<T>(fn: () => Promise<T | null>, timeoutMs: number, intervalMs = 500): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
+    if (startupError) throw new Error(startupError);
+    if (server && (server.exitCode !== null || server.signalCode !== null)) {
+      throw new Error(`Smoke server exited early (${server.signalCode ?? server.exitCode})`);
+    }
     const value = await fn().catch(() => null);
     if (value !== null) return value;
     if (Date.now() > deadline) throw new Error(`Timed out after ${timeoutMs}ms`);
@@ -41,7 +47,8 @@ async function api<T>(token: string, path: string, init?: RequestInit): Promise<
 describe('e2e smoke: login → task → mock execution → completion', { timeout: 180_000 }, () => {
   beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), 'djimitflo-e2e-'));
-    server = spawn('npx', ['tsx', 'src/index.ts'], {
+    // Own the actual server process and avoid blocking on unconsumed log pipes.
+    server = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
       cwd: join(__dirname, '..', '..'),
       env: {
         ...process.env,
@@ -52,17 +59,23 @@ describe('e2e smoke: login → task → mock execution → completion', { timeou
         AUTH_BOOTSTRAP_ADMIN_PASSWORD: ADMIN.password,
         NODE_ENV: 'test',
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: 'ignore',
     });
+    server.once('error', (err) => { startupError = err.message; });
     await until(async () => {
-      const response = await fetch(`${BASE}/health`);
+      const response = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(3000) });
       return response.ok ? true : null;
     }, 180_000);
   }, 240_000);
 
-  afterAll(() => {
-    server?.kill('SIGTERM');
-    setTimeout(() => server?.kill('SIGKILL'), 3000).unref();
+  afterAll(async () => {
+    const child = server;
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      child.kill('SIGTERM');
+      const force = setTimeout(() => child.kill('SIGKILL'), 3000);
+      try { await exited; } finally { clearTimeout(force); }
+    }
     rmSync(dataDir, { recursive: true, force: true });
   });
 

@@ -27,6 +27,7 @@ import { runtimeProcessClosed, spawnRuntime, stopRuntimeProcess } from './runtim
 import { randomUUID } from 'crypto';
 import type { ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
+import { watchOpenCodeMemory } from './opencode-memory';
 import { captureExecutorOutput } from '../executor-output';
 
 // ── Structured OpenCode JSON event types ────────────────────────────────────
@@ -230,6 +231,7 @@ export class OpenCodeExecutor implements TaskExecutor {
       });
 
       childProcess = child;
+      watchOpenCodeMemory(child, sessionId);
       void runtimeProcessClosed(child).then(resolveClosed);
 
       const timeoutHandle = setTimeout(() => {

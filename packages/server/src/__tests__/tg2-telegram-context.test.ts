@@ -80,3 +80,23 @@ it('TG-2: an approval that was already decided (e.g. auto-approved) is not pushe
   expect(await pushApproval(db, { id: 'ap-4', title: 'x' }, env, new Date('2026-10-06T12:00:00Z'))).toBe('sent');
   expect(sent.map((s) => s.id)).toEqual(['ap-4']);
 });
+
+it('shows a bound goal when a maker has no proposal, without copying instructions or placeholder paths', () => {
+  const a = seedChain();
+  db.prepare("UPDATE goals SET improvement_id=NULL, objective=? WHERE id='g1'")
+    .run('Measure loop yield token=synthetic-fixture-only\nPrivate instructions must stay here');
+  db.prepare('UPDATE loop_runs SET findings_json=?').run(JSON.stringify([{ id: 'f1', file: '(repository-wide objective; no single target file)' }]));
+  const bound = { ...a, metadata: { loop_run_id: 'run-1234abcd', lease_id: 'lease-1', goal_id: 'g1' } };
+  db.prepare("UPDATE worker_leases SET metadata=? WHERE id='lease-1'").run(JSON.stringify({ execution_task_id: a.task_id }));
+  expect(approvalMessage(bound, approvalContext(db, bound))).not.toContain('Measure loop yield');
+  vi.stubEnv('TELEGRAM_GOAL_TITLE_ENABLED', 'true');
+  const msg = approvalMessage(bound, approvalContext(db, bound));
+  expect(msg).toContain('Goal: Measure loop yield');
+  expect(msg).toContain('Scope: repository-wide');
+  expect(msg).not.toContain('File: (repository-wide');
+  expect(msg).not.toContain('Private instructions');
+  expect(msg).not.toContain('synthetic-fixture-only');
+  const mismatch = { ...bound, metadata: { ...bound.metadata, lease_id: 'other' } };
+  expect(approvalMessage(mismatch, approvalContext(db, mismatch))).not.toContain('Measure loop yield');
+  vi.unstubAllEnvs();
+});

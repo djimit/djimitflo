@@ -170,6 +170,11 @@ it('triage push: off by default and without the sub-flag; human decisions first,
   expect(sent[1].url).toBe('https://djimitflo.example/decisions#prescreen');
   expect(sent[0].url).toBe('https://djimitflo.example/decisions#memory');
   expect(sent[1].text).toContain('Optional labelling');
+  expect(sent[1].text).toContain('Shadow recommendation');
+  expect(sent[1].text).toContain('Would rejecting this proposal have been correct?');
+  expect(sent[1].text).toContain('Current status: needs_more_evidence');
+  expect(sent[1].text).toContain('Reviewed: 2026-10-07');
+  expect(sent[1].text).not.toContain('Outcome:');
   expect(sent[1].text).toContain('Proposal: Proposal 2');
   expect(sent[1].text).not.toContain('ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ'); // the reason leaves to Telegram redacted
   d.close();
@@ -209,5 +214,23 @@ it('triage push never sends a template-duplicate memory candidate (system dedup 
   setPushSender({ requestApproval: vi.fn(async () => {}), broadcastAlert: vi.fn(async () => {}), requestTriage: vi.fn(async (_t, buttons) => { sent.push(buttons.map((b) => b.data)); }) });
   expect(await pushTriage(d, { ...TRIAGE_ON, TELEGRAM_TRIAGE_MAX_PER_PUSH: '5', TELEGRAM_PUSH_MAX_PER_HOUR: '10' }, NOON)).toEqual({ result: 'sent', sent: 1, human: 1 });
   expect(sent).toEqual([[`mp:${keep}`, `mr:${keep}`]]);
+  d.close();
+});
+
+it('digest-only leaves D5 on the dashboard and delivers pending memory reviews', async () => {
+  const d = pushDb();
+  const ins = d.prepare(`INSERT INTO self_improvements (id, type, title, description, rationale, source, status, created_at, updated_at)
+    VALUES (?, 'test', ?, 'd', 'r', 'gap_analysis', 'needs_more_evidence', datetime('now'), datetime('now'))`);
+  const pj = d.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
+    VALUES (?, 'proposal_prescreen', 'self_improvement', ?, 'h', 'shadow', 'no', 'missing path', ?)`);
+  for (const i of [1, 2]) { ins.run(`p${i}`, `Proposal ${i}`); pj.run(`j${i}`, `p${i}`, `2026-10-07T0${i}:00:00Z`); }
+  const mid = new MemoryCandidateService(d).create({ title: 'rule', content: 'Keep diffs small', memory_type: 'engineering_rule' }).id;
+  const requestTriage = vi.fn(async () => {});
+  setPushSender({ requestApproval: vi.fn(async () => {}), broadcastAlert: vi.fn(async () => {}), requestTriage });
+  const env = { ...TRIAGE_ON, TELEGRAM_D5_DIGEST_ONLY: 'true' };
+  expect(await pushTriage(d, env, NOON)).toEqual({ result: 'sent', sent: 1, human: 1 });
+  expect(requestTriage.mock.calls[0]).toContainEqual(expect.stringContaining(mid));
+  expect((await pushTriage(d, env, NOON)).result).toBe('nothing');
+  expect(await pushTriage(d, TRIAGE_ON, NOON)).toEqual({ result: 'sent', sent: 2, human: 0 });
   d.close();
 });

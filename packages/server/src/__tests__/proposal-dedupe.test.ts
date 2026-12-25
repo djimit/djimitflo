@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
-import { checkProposalDuplicate, cosine } from '../services/proposal-dedupe';
+import { checkProposalDuplicate, cosine, embed } from '../services/proposal-dedupe';
 
 let db: Database.Database;
 beforeEach(() => { db = new Database(':memory:'); db.exec(schema); runMigrations(db); });
@@ -35,4 +35,44 @@ it('does not flag a refinement as a duplicate of its parent (lineage, not duplic
   await checkProposalDuplicate(db, { id: 'parent', title: 't', description: 'd' }, vec([1, 0]));
   expect(await checkProposalDuplicate(db, { id: 'child', title: 't', description: 'd' }, vec([1, 0]))).toBeNull();
   expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'proposal_near_duplicate'").get()).toEqual({ n: 0 });
+});
+
+it('uses only the configured fleet embedder after HTTP 410 and separates equal-sized model spaces', async () => {
+  vi.stubEnv('PROPOSAL_DEDUPE_MODE', 'shadow'); vi.stubEnv('NVIDIA_API_KEY', 'k');
+  vi.stubEnv('OLLAMA_URL', 'http://fleet:11434'); vi.stubEnv('DJIMITFLO_EMBED_MODEL', 'snowflake-arctic-embed:s');
+  const p = { id: 'legacy', title: 'goal', description: 'description' };
+  const vector = Array(384).fill(0.5);
+  await checkProposalDuplicate(db, p, vec(vector));
+  const f = vi.fn(async (url: string) => url.startsWith('http://fleet:')
+    ? { ok: true, json: async () => ({ embeddings: [vector] }) }
+    : { ok: false, status: 410 });
+  expect(await checkProposalDuplicate(db, { ...p, id: 'first' }, f as unknown as typeof fetch)).toBeNull();
+  expect(db.prepare('SELECT model, embedding_dim FROM proposal_embeddings WHERE proposal_id=?').get('first'))
+    .toEqual({ model: 'ollama:snowflake-arctic-embed:s', embedding_dim: 384 });
+  expect((await checkProposalDuplicate(db, { ...p, id: 'next' }, f as unknown as typeof fetch))?.id).toBe('first');
+  expect(f).toHaveBeenCalledTimes(3); // one retired endpoint response and two local calls
+  expect(f).toHaveBeenCalledWith('http://fleet:11434/api/embed', expect.objectContaining({ redirect: 'error', headers: { 'Content-Type': 'application/json' } }));
+});
+
+it('does not redirect authentication failures or accept malformed vectors', async () => {
+  vi.stubEnv('PROPOSAL_DEDUPE_MODE', 'shadow'); vi.stubEnv('NVIDIA_API_KEY', 'k');
+  vi.stubEnv('OLLAMA_URL', 'http://fleet:11434'); vi.stubEnv('DJIMITFLO_EMBED_MODEL', 'snowflake-arctic-embed:s');
+  const f = vi.fn().mockResolvedValueOnce({ ok: false, status: 401 });
+  const p = { id: 'a', title: 'goal', description: 'description' };
+  await checkProposalDuplicate(db, p, f);
+  expect(f).toHaveBeenCalledTimes(1);
+  await checkProposalDuplicate(db, p, vec([Number.NaN, 1]));
+  expect(db.prepare('SELECT count(*) n FROM proposal_embeddings').get()).toEqual({ n: 0 });
+});
+
+it('rejects a local answer with the wrong dimension and never switches KB queries', async () => {
+  vi.stubEnv('PROPOSAL_DEDUPE_MODE', 'shadow'); vi.stubEnv('NVIDIA_API_KEY', 'k');
+  vi.stubEnv('OLLAMA_URL', 'http://fleet:11434'); vi.stubEnv('DJIMITFLO_EMBED_MODEL', 'snowflake-arctic-embed:s');
+  const f = vi.fn().mockResolvedValueOnce({ ok: false, status: 410 })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ embeddings: [[1, 2]] }) })
+    .mockResolvedValueOnce({ ok: false, status: 410 });
+  await checkProposalDuplicate(db, { id: 'a', title: 'goal', description: 'description' }, f);
+  expect(db.prepare('SELECT count(*) n FROM proposal_embeddings').get()).toEqual({ n: 0 });
+  expect(await embed('test', f, 'query')).toBeNull();
+  expect(f).toHaveBeenCalledTimes(3);
 });
