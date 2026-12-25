@@ -6,10 +6,10 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 686
-- In the registry: 197
-- In the runbook: 248
-- In neither: 436
+- Read by the server: 694
+- In the registry: 205
+- In the runbook: 255
+- In neither: 437
 
 | Variable | Registry | Runbook | Read in |
 |---|---|---|---|
@@ -81,8 +81,9 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `COMMITTEE_MAX_PER_DAY` | no | no | `services/committee-swarm.ts` |
 | `COMMITTEE_SWARM_ENABLED` | yes | yes | `services/committee-swarm.ts` |
 | `COMMONS_AGENDA_FROM_FAILURES` | no | no | `services/agent-communication-service.ts`, `services/value-allocator.ts` |
-| `COMMONS_AGENDA_GROUNDING` | no | yes | `services/commons-grounding.ts`, `services/value-allocator.ts` |
+| `COMMONS_AGENDA_GROUNDING` | yes | yes | `services/commons-grounding.ts`, `services/value-allocator.ts` |
 | `COMMONS_APPROVAL_CONTEXT_MODE` | yes | yes | `services/approval-context.ts` |
+| `COMMONS_CONTRIBUTION_REVIEW_MODE` | yes | yes | `services/commons-agenda-observation.ts`, `services/commons-contribution-review.ts` +1 |
 | `COMMONS_EVIDENCE_PACK_ENABLED` | no | yes | `services/commons-evidence-pack.ts`, `services/value-allocator.ts` |
 | `COMMONS_EVIDENCE_ROOM_MODE` | yes | yes | `services/commons-evidence-room.ts` |
 | `COMMONS_FALSIFIER_AGENTS` | no | no | `services/commons-falsifier.ts` |
@@ -177,7 +178,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `DJIMITFLO_DATA_MODE` | no | no | `database/provenance.ts` |
 | `DJIMITFLO_DB` | no | no | `database/path.ts` |
 | `DJIMITFLO_DEPTH` | no | no | `services/runtime-command-service.ts` |
-| `DJIMITFLO_EMBED_MODEL` | no | no | `scripts/cluster-proposals.ts`, `services/explainer-ask-service.ts` +2 |
+| `DJIMITFLO_EMBED_MODEL` | no | no | `scripts/cluster-proposals.ts`, `services/explainer-ask-service.ts` +3 |
 | `DJIMITFLO_EMBED_URL` | no | no | `services/explainer-knowledge-service.ts` |
 | `DJIMITFLO_EVIDENCE_TOKEN_BUDGET` | no | no | `services/repo-evidence-packet.ts` |
 | `DJIMITFLO_EXPLAINER_AUTONOMY` | no | no | `index.ts` |
@@ -324,6 +325,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `GITHUB_REPOSITORY` | no | no | `scripts/pr-value-signals.ts`, `services/dependency-lane.ts` +5 |
 | `GITHUB_REPOSITORY_PATHS` | no | no | `routes/github-webhooks.ts`, `services/advisory-exposure.ts` +2 |
 | `GITHUB_TOKEN` | no | no | `services/content-drafts.ts`, `services/dependency-lane.ts` +6 |
+| `GITHUB_TRUSTED_ISSUE_AUTHORS` | no | no | `routes/github-webhooks.ts` |
 | `GITHUB_WEBHOOK_SECRET` | no | no | `routes/github-webhooks.ts` |
 | `GIT_ALLOW_PROTOCOL` | no | no | `services/loop-draft-pr-service.ts` |
 | `GOAL_DECOMPOSER_AUTO_MISSIONS` | no | no | `services/goal-decomposer.ts` |
@@ -367,6 +369,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `JWT_SECRET` | no | no | `config/env.ts`, `services/auth-service.ts` +1 |
 | `KB_CANDIDATE_EVIDENCE_MODE` | yes | yes | `services/kb-corpus.ts` |
 | `KB_CONTEXT_ENABLED` | yes | yes | `services/kb-corpus.ts` |
+| `KB_SEMANTIC_MODE` | yes | yes | `services/kb-corpus.ts` |
 | `KNOWLEDGE_GAP_MODE` | yes | yes | `services/knowledge-gaps.ts` |
 | `KNOWLEDGE_MAINTENANCE_ENABLED` | no | no | `services/knowledge-maintenance-service.ts` |
 | `KNOWLEDGE_MAINTENANCE_INTERVAL_MS` | no | no | `services/knowledge-maintenance-service.ts` |
@@ -458,8 +461,10 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `MODEL_SELECTOR_SHADOW_RATE` | no | no | `services/model-selector.ts` |
 | `MUTATION_GAP_ENABLED` | yes | yes | `services/stall-watch.ts`, `services/test-gap-source-service.ts` |
 | `MUTATION_GAP_MAX_PER_DAY` | yes | no | `services/test-gap-source-service.ts` |
+| `MUTATION_LOC_CAP` | no | no | `services/test-gap-source-service.ts` |
+| `MUTATION_LOC_CAP_MODE` | yes | yes | `services/test-gap-source-service.ts` |
 | `MUTATION_MAKER_TIMEOUT_MS` | no | yes | `services/loop-daemon.ts`, `services/loop-worker-executor-service.ts` |
-| `NEEDS_GROUNDING_TRIAGE_ENABLED` | no | no | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
+| `NEEDS_GROUNDING_TRIAGE_ENABLED` | yes | yes | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
 | `NE_GENERATOR_CHECK_MODE` | yes | yes | `services/negative-evidence-check.ts` |
 | `NODE_ENV` | no | no | `config/env.ts`, `database/index.ts` +8 |
 | `NVIDIA_API_KEY` | no | no | `services/content-safety.ts`, `services/kb-corpus.ts` +1 |
@@ -481,7 +486,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `OLLAMA_HOST` | no | no | `services/context-injection-service.ts`, `services/embedding-provider.ts` +3 |
 | `OLLAMA_OUTAGE_FALLBACK_RUNTIME` | yes | yes | `services/ollama-outage-fallback.ts` |
 | `OLLAMA_THROTTLE_AT` | yes | yes | `services/inference-budget.ts` |
-| `OLLAMA_URL` | no | no | `config/env.ts`, `routes/health.ts` +17 |
+| `OLLAMA_URL` | no | no | `config/env.ts`, `routes/health.ts` +18 |
 | `OLLAMA_WEEKLY_TOKEN_BUDGET` | yes | yes | `services/inference-budget.ts` |
 | `OPENAI_API_KEY` | no | no | `config/env.ts`, `routes/swarm-knowledge.ts` +1 |
 | `OPENAI_BASE_URL` | no | no | `services/social-runtime-providers.ts` |
@@ -492,6 +497,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `OPENCODE_CONFIG_CONTENT` | no | no | `routes/swarm-knowledge.ts`, `services/opencode-health-service.ts` |
 | `OPENCODE_EXECUTION_TIMEOUT_MS` | no | no | `execution/executors/opencode-executor.ts` |
 | `OPENCODE_MAX_RUN_TOKENS` | no | yes | `execution/executors/opencode-executor.ts` |
+| `OPENCODE_MEMORY_MODE` | yes | yes | `execution/executors/opencode-memory.ts` |
 | `OPENCODE_OUTPUT_FORMAT` | no | no | `execution/executors/opencode-executor.ts` |
 | `OPENCODE_PRICE_PER_MTOK` | no | no | `services/swarm-intelligence-service.ts` |
 | `OPENCODE_QDRANT_API_KEY` | no | no | `services/explainer-knowledge-service.ts` |
@@ -575,7 +581,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `REMOTE_MAKER_ENABLED` | yes | yes | `services/remote-maker-queue.ts` |
 | `REMOTE_MAKER_QUEUE_TIMEOUT_MS` | no | no | `execution/executors/remote-maker-executor.ts` |
 | `REMOTE_MAKER_TIMEOUT_MS` | no | no | `execution/executors/remote-maker-executor.ts` |
-| `REPAIR_ROUTING_MODE` | yes | yes | `services/task-router.ts` |
+| `REPAIR_ROUTING_MODE` | yes | yes | `services/repair-evidence.ts`, `services/task-router.ts` |
 | `REQUEUE_AUTO_MAX_PER_TICK` | yes | yes | `services/requeue-policy.ts` |
 | `REQUEUE_AUTO_MODE` | yes | yes | `services/requeue-policy.ts` |
 | `RESOURCE_LEDGER_ENABLED` | yes | yes | `services/resource-ledger.ts` |
@@ -660,6 +666,8 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `TELEGRAM_ALLOWED_USERS` | no | no | `index.ts`, `routes/telegram.ts` |
 | `TELEGRAM_BOTS_CONFIG` | no | no | `index.ts` |
 | `TELEGRAM_BOT_TOKEN` | no | no | `routes/telegram.ts` |
+| `TELEGRAM_D5_DIGEST_ONLY` | yes | yes | `services/operator-push.ts` |
+| `TELEGRAM_GOAL_TITLE_ENABLED` | yes | yes | `services/operator-push.ts` |
 | `TELEGRAM_PUSH_DELAY_MS` | no | yes | `services/approval-service.ts` |
 | `TELEGRAM_PUSH_ENABLED` | no | yes | `services/operator-push.ts` |
 | `TELEGRAM_PUSH_MAX_PER_HOUR` | no | yes | `services/operator-push.ts` |

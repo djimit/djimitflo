@@ -234,3 +234,39 @@ describe('MAKER_WARM_DEPS in executeMaker', () => {
     expect(leases[0].lease.metadata.deps_source).toBeUndefined();
   });
 });
+
+it('the server can process a timer while an arm B installation is still running', async () => {
+  const root = tmp('maker-prep-');
+  const db = new Database(':memory:'); db.exec(schema); runMigrations(db); dbs.push(db);
+  const loops = new LoopService(db, path.join(root, 'evidence'));
+  vi.spyOn(loops, 'getWorkerLease').mockReturnValue({ status: 'running' } as ReturnType<LoopService['getWorkerLease']>);
+  const repo = worktree(root, 'slow');
+  fakeNpm(root);
+  const npm = path.join(root, 'bin', 'npm');
+  fs.writeFileSync(npm, fs.readFileSync(npm, 'utf8').replace('ci) mkdir', 'ci) sleep 0.3; mkdir'));
+  const log = path.join(root, 'npm-calls.log');
+  let responsive = false;
+  const timer = setInterval(() => {
+    if (fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('ci ') &&
+        !fs.existsSync(path.join(repo, 'node_modules'))) responsive = true;
+  }, 10);
+  try {
+    const prep = await loops.prepareMakerWorktreeAsync('run', 'lease', repo);
+    expect(prep.installed).toBe(true);
+    expect(responsive).toBe(true);
+  } finally { clearInterval(timer); }
+});
+
+it('rechecks the lease after npm exits and releases the install slot on cancellation', async () => {
+  const root = tmp('maker-prep-');
+  const db = new Database(':memory:'); db.exec(schema); runMigrations(db); dbs.push(db);
+  const loops = new LoopService(db, path.join(root, 'evidence'));
+  const calls = fakeNpm(root);
+  const lease = (status: string) => ({ status } as ReturnType<LoopService['getWorkerLease']>);
+  vi.spyOn(loops, 'getWorkerLease').mockReturnValueOnce(lease('running')).mockReturnValueOnce(lease('cancelled')).mockReturnValue(lease('running'));
+  const first = loops.prepareMakerWorktreeAsync('run', 'one', worktree(root, 'one'));
+  const second = loops.prepareMakerWorktreeAsync('run', 'two', worktree(root, 'two'));
+  await expect(first).rejects.toThrow('MAKER_LEASE_NO_LONGER_RUNNING');
+  expect((await second).installed).toBe(true);
+  expect(calls().filter(c => c.startsWith('ci '))).toHaveLength(1);
+});
