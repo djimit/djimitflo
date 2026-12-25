@@ -1,0 +1,15 @@
+{
+  "corpus_sha256": "772833279db4455b61c146d01bbf9e54afbfbf2705f40e0500f33d4544c68630",
+  "panel_inputs_and_citations_sha256": "b7c3eda18283c924730df263fee13bec59f4a4c3516bd598bcf4f11b45bb6e93",
+  "cohort_before_utc": "2026-11-23",
+  "safety_chunking": false,
+  "pages": 1302,
+  "panel_queries": 200,
+  "queries_with_candidates": 200,
+  "queries_with_eligible_logged_citations": 132,
+  "matched_cited_queries_at_5": 56,
+  "out_of_snapshot_citations": 12,
+  "search_median_ms": 0.18,
+  "verified_task_success": null,
+  "human_recall_at_5": null
+}
