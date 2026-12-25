@@ -194,7 +194,7 @@ const SENSITIVE_PATH = /(^|\/)(\.env|node_modules|\.git)(\/|$)|secret|credential
  * repository root, no sensitive names, size-capped and secret-scrubbed before it reaches any model.
  */
 export function readTargetExcerpt(target: unknown, repoRoot = process.env.REVIEW_EVIDENCE_REPO_PATH || process.env.LOOP_DAEMON_REPOSITORY_PATH): string | null {
-  if (typeof target !== 'string' || !repoRoot || !/^[A-Za-z0-9_.\/-]+$/.test(target) || target.includes('..') || target.startsWith('/') || SENSITIVE_PATH.test(target)) return null;
+  if (typeof target !== 'string' || !repoRoot || !/^[A-Za-z0-9_./-]+$/.test(target) || target.includes('..') || target.startsWith('/') || SENSITIVE_PATH.test(target)) return null;
   const root = path.resolve(repoRoot);
   const file = path.resolve(root, target);
   if (!file.startsWith(root + path.sep)) return null;

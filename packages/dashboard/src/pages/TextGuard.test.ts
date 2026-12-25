@@ -28,15 +28,15 @@ describe('TextGuard', () => {
     expect(page).toContain("connect-src 'none'");
   });
 
-  it('preserves language, emoji, direction and markup by default', () => {
+  it('removes hidden characters, directional codes and typographic quotes by default', () => {
     const { doc, src, out, set, close } = createTool();
-    const raw = '\ufeffA\u200bB\u00ad\u00a0👩‍💻 می‌خواهم\u202e\u{e0061}“x”\n<img src=x>';
-    expect(set(raw)).toBe('AB 👩‍💻 می‌خواهم\u202e\u{e0061}“x”\n<img src=x>');
+    const raw = '\ufeffA\u200bB\u00ad\u00a0👩‍💻 می‌خواهم\u202e\u{e0061}“x” – y\n<img src=x>';
+    expect(set(raw)).toBe('AB 👩‍💻 می‌خواهم"x" - y\n<img src=x>');
     expect(src.value).toBe(raw);
     expect(doc.querySelector('img')).toBeNull();
     doc.querySelector<HTMLInputElement>('#controls')!.click();
     doc.querySelector<HTMLInputElement>('#punct')!.click();
-    expect(out.value).toBe('AB 👩‍💻 می‌خواهم"x"\n<img src=x>');
+    expect(out.value).toBe('AB 👩‍💻 می‌خواهم\u202e\u{e0061}“x” – y\n<img src=x>');
     expect(doc.body.textContent).toContain('niet toetsbaar');
     close();
   });
