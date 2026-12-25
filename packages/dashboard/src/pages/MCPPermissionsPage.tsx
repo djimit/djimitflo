@@ -149,9 +149,9 @@ export function MCPPermissionsPage() {
         </p>
         {catalogAgeDays !== null && (
           <p data-testid="catalog-age" className={`mt-3 text-sm rounded-md px-3 py-2 border ${catalogAgeDays >= 7 ? 'border-status-warning/40 bg-status-warning/10 text-status-warning' : 'border-border text-foreground-secondary'}`}>
-            Runtime tool catalog last synced {catalogAgeDays === 0 ? 'today' : `${catalogAgeDays} d ago`}. It is written only by an explicit sync,
-            never on boot or deploy, so tools added to the Djimitflo MCP server since then are missing below. To sync, run
-            {' '}<code>djimitflo_sync_mcp_catalog</code> with <code>apply: true</code> (manage:config); it resets runtime tools&apos; catalogued decisions to their default classification.
+            Runtime tool catalog last synced {catalogAgeDays === 0 ? 'today' : `${catalogAgeDays} d ago`}. Tools added since then may be missing.
+            {' '}Preview <code>djimitflo_sync_mcp_catalog</code> with <code>apply: false</code>. Confirm the preview says it keeps existing catalog decisions before applying with <code>manage:config</code>.
+            {' '}Older MCP servers reset decisions on sync.
           </p>
         )}
       </div>
