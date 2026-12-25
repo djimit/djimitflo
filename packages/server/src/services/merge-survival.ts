@@ -34,7 +34,7 @@ const DOC = /(^|\/)docs?\/|\.(md|mdx|txt|rst|adoc)$/i;
 interface PrOutcome {
   state: 'open' | 'merged' | 'closed_unmerged'; merged_at?: string | null; survived?: boolean; retained?: number; settled_at?: string; checked_at: string;
   review_latency_h?: number; human_commits?: number; attribution?: Record<string, unknown>;
-  version?: 2; not_scored?: 'deletion_only' | 'docs_only' | 'stale_loop' | 'unknown_content' | 'superseded_by_requeue'; unknown_files?: number;
+  version?: 2; not_scored?: 'deletion_only' | 'docs_only' | 'stale_loop' | 'unknown_content' | 'file_removed' | 'superseded_by_requeue'; unknown_files?: number; removed_files?: number;
   /** not_scored superseded_by_requeue: the requeue successor (self_improvements.id) that replaced this PR (merge-superseded.ts) */
   superseded_by?: string;
 }
@@ -302,11 +302,15 @@ export async function checkLoopPrs(db: Database, fetchImpl: typeof fetch = fetch
       else if (added && v2 && [...added.keys()].every((f) => DOC.test(f))) outcome.not_scored = 'docs_only';
       else if (added) {
         // D1: survival = the added lines are still on main, not merely the file (a rewritten file used to count as survived)
-        let total = 0; let kept = 0; let unknown = false; let unknownFiles = 0;
+        let total = 0; let kept = 0; let unknown = false; let unknownFiles = 0; let goneFiles = 0;
         for (const [file, lines] of added) {
           total += lines.length;
           const c = await get(slug, `contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(env.LOOP_DRAFT_PR_BASE || 'main')}`, true);
-          if (c.status === 404) continue; // file gone: none kept
+          if (c.status === 404) { // file gone: none kept (v1)
+            // v2: a deleted file (its tested component retired, #1200 → #1256) is no evidence the lines were edited out: unknown, not 0 kept
+            if (v2) { total -= lines.length; goneFiles++; }
+            continue;
+          }
           if (!c.ok) { unknown = true; break; }
           const body = await c.json() as { content?: string; encoding?: string };
           // v2: no inline content (> 1 MB → encoding 'none') says nothing about survival — leave the file out
@@ -315,8 +319,10 @@ export async function checkLoopPrs(db: Database, fetchImpl: typeof fetch = fetch
           kept += lines.filter((l) => onMain.has(l)).length;
         }
         if (v2 && unknownFiles) outcome.unknown_files = unknownFiles;
+        if (v2 && goneFiles) outcome.removed_files = goneFiles;
         if (!unknown && total > 0) { outcome.retained = +(kept / total).toFixed(3); outcome.survived = outcome.retained >= minRetained(env); success = outcome.survived; }
         else if (v2 && !unknown && total === 0 && unknownFiles) outcome.not_scored = 'unknown_content';
+        else if (v2 && !unknown && total === 0 && goneFiles) outcome.not_scored = 'file_removed';
       }
     }
     if (success === null && outcome.not_scored) { outcome.settled_at = now.toISOString(); settled++; } // settled, but no fitness verdict

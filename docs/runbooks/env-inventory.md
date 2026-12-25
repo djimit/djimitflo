@@ -6,10 +6,10 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 691
-- In the registry: 203
-- In the runbook: 253
-- In neither: 436
+- Read by the server: 694
+- In the registry: 205
+- In the runbook: 255
+- In neither: 437
 
 | Variable | Registry | Runbook | Read in |
 |---|---|---|---|
@@ -461,6 +461,8 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `MODEL_SELECTOR_SHADOW_RATE` | no | no | `services/model-selector.ts` |
 | `MUTATION_GAP_ENABLED` | yes | yes | `services/stall-watch.ts`, `services/test-gap-source-service.ts` |
 | `MUTATION_GAP_MAX_PER_DAY` | yes | no | `services/test-gap-source-service.ts` |
+| `MUTATION_LOC_CAP` | no | no | `services/test-gap-source-service.ts` |
+| `MUTATION_LOC_CAP_MODE` | yes | yes | `services/test-gap-source-service.ts` |
 | `MUTATION_MAKER_TIMEOUT_MS` | no | yes | `services/loop-daemon.ts`, `services/loop-worker-executor-service.ts` |
 | `NEEDS_GROUNDING_TRIAGE_ENABLED` | yes | yes | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
 | `NE_GENERATOR_CHECK_MODE` | yes | yes | `services/negative-evidence-check.ts` |
@@ -495,6 +497,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `OPENCODE_CONFIG_CONTENT` | no | no | `routes/swarm-knowledge.ts`, `services/opencode-health-service.ts` |
 | `OPENCODE_EXECUTION_TIMEOUT_MS` | no | no | `execution/executors/opencode-executor.ts` |
 | `OPENCODE_MAX_RUN_TOKENS` | no | yes | `execution/executors/opencode-executor.ts` |
+| `OPENCODE_MEMORY_MODE` | yes | yes | `execution/executors/opencode-memory.ts` |
 | `OPENCODE_OUTPUT_FORMAT` | no | no | `execution/executors/opencode-executor.ts` |
 | `OPENCODE_PRICE_PER_MTOK` | no | no | `services/swarm-intelligence-service.ts` |
 | `OPENCODE_QDRANT_API_KEY` | no | no | `services/explainer-knowledge-service.ts` |

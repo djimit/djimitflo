@@ -19,6 +19,7 @@ type Policy = 'enforce_only' | 'gate_read' | 'measurement' | 'non_shadow';
 interface Reader { policy: Policy; why: string; judgments?: string[]; flags?: string[]; /** enforce_only: the mode literal that acts, when not 'enforce' */ enforceMode?: string }
 
 const READERS: Record<string, Reader> = {
+  'services/test-gap-source-service.ts': { policy: 'measurement', why: "the writer's own idempotency: mutation_loc_cap would_skip is read only to record once per service; it never feeds a decision" },
   'services/commons-contribution-review.ts': { policy: 'measurement', why: 'operator-only reporting without writes or automatic actions' },
   // ── gate_read: a shadow-labelled row decides something (operator: see the PR's list before any shadow → enforce change) ──
   'services/loop-daemon.ts': { policy: 'gate_read', judgments: ['auto_approve_shadow'], flags: ['LOOP_AUTO_APPROVE_TEST_GAP'],
