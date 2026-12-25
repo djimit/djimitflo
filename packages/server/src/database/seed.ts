@@ -394,7 +394,7 @@ function seed() {
     {
       id: 'policy-ransomware-high',
       name: 'Ransomware HIGH patterns',
-      match_pattern: 'gpg.*--encrypt|openssl.*enc|INTO OUTFILE|LOAD_FILE|crontab.*-e|credentials\.json',
+      match_pattern: 'gpg.*--encrypt|openssl.*enc|INTO OUTFILE|LOAD_FILE|crontab.*-e|credentials.json',
       decision: 'require_approval',
       priority: 150,
       description: 'Require approval for commands matching suspicious encryption/persistence patterns',
