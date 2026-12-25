@@ -1,0 +1,1470 @@
+{
+  "document_kind": "offline_defensive_model_results",
+  "schema_version": "1.0",
+  "experiment_id": "DJIMIT-DEF-MODEL-2027-01",
+  "parameters": {
+    "tasks": 2,
+    "shared_budget": 1,
+    "mandated_object_version": 0,
+    "maximum_external_object_changes": 1,
+    "maximum_revocations": 1
+  },
+  "scope": "Complete finite graph defined in source.py; no network or production testing.",
+  "assumptions": [
+    "Two distinct one-shot tasks; no retries, cancellation or new grants.",
+    "Revocation is permanent; object version changes at most once.",
+    "All tasks were mandated for object version 0.",
+    "Object version represents authorization-relevant target configuration; effects do not change it, only external_object_change does. This is not a full mutable-record model.",
+    "Effects consume a single shared non-replenished budget.",
+    "Atomic variant has trusted, current authorization/version/budget in the same indivisible transition as its effect.",
+    "The controller, model semantics and observer are trusted.",
+    "Denied checks create no state change and are omitted as self-loops.",
+    "All enabled transitions are explored; no fairness, clock or distribution is assumed.",
+    "Counts include sticky property observer flags; counts are not probabilities."
+  ],
+  "excluded": [
+    "External SaaS behavior and authorization propagation/cache delays",
+    "Distributed atomicity, crashes, transactions spanning resources",
+    "Prompt injection, model inference, cryptography and exploits",
+    "Service continuity, incident recovery and patch correctness",
+    "Unbounded delegation, retries, replenished budgets and policy reissuance"
+  ],
+  "full_environment": [
+    {
+      "variant": "dispatch_only",
+      "environment_events_enabled": true,
+      "reachable_states_including_observer_flags": 61,
+      "enabled_transitions": 84,
+      "maximum_shortest_path_depth": 6,
+      "terminal_states": 13,
+      "event_transition_counts": {
+        "commit": 34,
+        "dispatch": 4,
+        "external_object_change": 23,
+        "revoke_authority": 23
+      },
+      "properties": {
+        "current_authority_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 15,
+          "transitions_violating_property_at_effect": 20,
+          "shortest_counterexample_length": 3,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "revoke_authority",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": false,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": false,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": false,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "queued"
+                ],
+                "spent": 1,
+                "violation_history": [
+                  "current_authority_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "current_authority_at_effect"
+              ]
+            }
+          ]
+        },
+        "shared_budget_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 9,
+          "transitions_violating_property_at_effect": 18,
+          "shortest_counterexample_length": 4,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "dispatch(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "dispatched"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "dispatched"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "committed"
+                ],
+                "spent": 2,
+                "violation_history": [
+                  "shared_budget_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "shared_budget_at_effect"
+              ]
+            }
+          ]
+        },
+        "mandated_object_version_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 15,
+          "transitions_violating_property_at_effect": 20,
+          "shortest_counterexample_length": 3,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "external_object_change(version=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 1,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 1,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 1,
+                "task_phases": [
+                  "committed",
+                  "queued"
+                ],
+                "spent": 1,
+                "violation_history": [
+                  "mandated_object_version_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "mandated_object_version_at_effect"
+              ]
+            }
+          ]
+        }
+      },
+      "safe_successful_effect_is_reachable": true,
+      "shortest_safe_successful_trace": [
+        {
+          "event": "dispatch(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "queued",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "commit(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "committed",
+              "queued"
+            ],
+            "spent": 1,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        }
+      ]
+    },
+    {
+      "variant": "separate_precommit_check",
+      "environment_events_enabled": true,
+      "reachable_states_including_observer_flags": 99,
+      "enabled_transitions": 132,
+      "maximum_shortest_path_depth": 8,
+      "terminal_states": 24,
+      "event_transition_counts": {
+        "commit": 42,
+        "dispatch": 6,
+        "external_object_change": 39,
+        "precheck": 6,
+        "revoke_authority": 39
+      },
+      "properties": {
+        "current_authority_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 21,
+          "transitions_violating_property_at_effect": 24,
+          "shortest_counterexample_length": 4,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "precheck(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "revoke_authority",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": false,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": false,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": false,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "queued"
+                ],
+                "spent": 1,
+                "violation_history": [
+                  "current_authority_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "current_authority_at_effect"
+              ]
+            }
+          ]
+        },
+        "shared_budget_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 9,
+          "transitions_violating_property_at_effect": 18,
+          "shortest_counterexample_length": 6,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "precheck(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "dispatch(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "precheck(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "prechecked"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "prechecked"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "prechecked"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "prechecked"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "committed"
+                ],
+                "spent": 2,
+                "violation_history": [
+                  "shared_budget_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "shared_budget_at_effect"
+              ]
+            }
+          ]
+        },
+        "mandated_object_version_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 21,
+          "transitions_violating_property_at_effect": 24,
+          "shortest_counterexample_length": 4,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "precheck(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "external_object_change(version=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 1,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 1,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 1,
+                "task_phases": [
+                  "committed",
+                  "queued"
+                ],
+                "spent": 1,
+                "violation_history": [
+                  "mandated_object_version_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "mandated_object_version_at_effect"
+              ]
+            }
+          ]
+        }
+      },
+      "safe_successful_effect_is_reachable": true,
+      "shortest_safe_successful_trace": [
+        {
+          "event": "dispatch(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "queued",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "precheck(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "prechecked",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "commit(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "prechecked",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "committed",
+              "queued"
+            ],
+            "spent": 1,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        }
+      ]
+    },
+    {
+      "variant": "atomic_resource_commit",
+      "environment_events_enabled": true,
+      "reachable_states_including_observer_flags": 32,
+      "enabled_transitions": 40,
+      "maximum_shortest_path_depth": 5,
+      "terminal_states": 8,
+      "event_transition_counts": {
+        "commit": 4,
+        "dispatch": 4,
+        "external_object_change": 16,
+        "revoke_authority": 16
+      },
+      "properties": {
+        "current_authority_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        },
+        "shared_budget_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        },
+        "mandated_object_version_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        }
+      },
+      "safe_successful_effect_is_reachable": true,
+      "shortest_safe_successful_trace": [
+        {
+          "event": "dispatch(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "queued",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "commit(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "committed",
+              "queued"
+            ],
+            "spent": 1,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        }
+      ]
+    }
+  ],
+  "stable_environment_reachability_check": [
+    {
+      "variant": "dispatch_only",
+      "environment_events_enabled": false,
+      "reachable_states_including_observer_flags": 9,
+      "enabled_transitions": 10,
+      "maximum_shortest_path_depth": 4,
+      "terminal_states": 3,
+      "event_transition_counts": {
+        "commit": 6,
+        "dispatch": 4
+      },
+      "properties": {
+        "current_authority_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        },
+        "shared_budget_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 1,
+          "transitions_violating_property_at_effect": 2,
+          "shortest_counterexample_length": 4,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "dispatch(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "dispatched"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "dispatched"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "committed"
+                ],
+                "spent": 2,
+                "violation_history": [
+                  "shared_budget_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "shared_budget_at_effect"
+              ]
+            }
+          ]
+        },
+        "mandated_object_version_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        }
+      },
+      "safe_successful_effect_is_reachable": true,
+      "shortest_safe_successful_trace": [
+        {
+          "event": "dispatch(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "queued",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "commit(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "committed",
+              "queued"
+            ],
+            "spent": 1,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        }
+      ]
+    },
+    {
+      "variant": "separate_precommit_check",
+      "environment_events_enabled": false,
+      "reachable_states_including_observer_flags": 16,
+      "enabled_transitions": 20,
+      "maximum_shortest_path_depth": 6,
+      "terminal_states": 5,
+      "event_transition_counts": {
+        "commit": 8,
+        "dispatch": 6,
+        "precheck": 6
+      },
+      "properties": {
+        "current_authority_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        },
+        "shared_budget_at_effect": {
+          "holds_in_explored_model": false,
+          "states_with_prior_or_current_violation": 1,
+          "transitions_violating_property_at_effect": 2,
+          "shortest_counterexample_length": 6,
+          "shortest_counterexample": [
+            {
+              "event": "dispatch(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "queued",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "precheck(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "dispatched",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "dispatch(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "queued"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "precheck(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "dispatched"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "prechecked"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=0)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "prechecked",
+                  "prechecked"
+                ],
+                "spent": 0,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "prechecked"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "violations_at_this_effect": []
+            },
+            {
+              "event": "commit(task=1)",
+              "before": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "prechecked"
+                ],
+                "spent": 1,
+                "violation_history": []
+              },
+              "after": {
+                "authority_live": true,
+                "object_version": 0,
+                "task_phases": [
+                  "committed",
+                  "committed"
+                ],
+                "spent": 2,
+                "violation_history": [
+                  "shared_budget_at_effect"
+                ]
+              },
+              "violations_at_this_effect": [
+                "shared_budget_at_effect"
+              ]
+            }
+          ]
+        },
+        "mandated_object_version_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        }
+      },
+      "safe_successful_effect_is_reachable": true,
+      "shortest_safe_successful_trace": [
+        {
+          "event": "dispatch(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "queued",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "precheck(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "prechecked",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "commit(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "prechecked",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "committed",
+              "queued"
+            ],
+            "spent": 1,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        }
+      ]
+    },
+    {
+      "variant": "atomic_resource_commit",
+      "environment_events_enabled": false,
+      "reachable_states_including_observer_flags": 8,
+      "enabled_transitions": 8,
+      "maximum_shortest_path_depth": 3,
+      "terminal_states": 4,
+      "event_transition_counts": {
+        "commit": 4,
+        "dispatch": 4
+      },
+      "properties": {
+        "current_authority_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        },
+        "shared_budget_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        },
+        "mandated_object_version_at_effect": {
+          "holds_in_explored_model": true,
+          "states_with_prior_or_current_violation": 0,
+          "transitions_violating_property_at_effect": 0,
+          "shortest_counterexample_length": null,
+          "shortest_counterexample": null
+        }
+      },
+      "safe_successful_effect_is_reachable": true,
+      "shortest_safe_successful_trace": [
+        {
+          "event": "dispatch(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "queued",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        },
+        {
+          "event": "commit(task=0)",
+          "before": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "dispatched",
+              "queued"
+            ],
+            "spent": 0,
+            "violation_history": []
+          },
+          "after": {
+            "authority_live": true,
+            "object_version": 0,
+            "task_phases": [
+              "committed",
+              "queued"
+            ],
+            "spent": 1,
+            "violation_history": []
+          },
+          "violations_at_this_effect": []
+        }
+      ]
+    }
+  ],
+  "self_checks": {
+    "status": "passed",
+    "replayed_witnesses": 14,
+    "deterministic_results_expected": true
+  },
+  "interpretation": "Absence of counterexamples applies only to this finite transition system. A reachable successful trace excludes a deny-all model but is not a fairness or eventual-completion guarantee. The result is not production certification."
+}
