@@ -126,7 +126,7 @@ export class WorktreeManager {
           this.sleepSync(250 * attempt);
           continue;
         }
-        throw new Error(`WORKTREE_CREATE_FAILED: ${lastError.message}`);
+        throw new Error(`WORKTREE_CREATE_FAILED: ${lastError.message}`, { cause: error });
       }
     }
     throw new Error(`WORKTREE_CREATE_FAILED: ${lastError?.message ?? 'unknown'}`);
