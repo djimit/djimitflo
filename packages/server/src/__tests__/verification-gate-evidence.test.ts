@@ -9,6 +9,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { LoopService } from '../services/loop-service';
@@ -19,6 +20,8 @@ let db: Database.Database;
 let loops: LoopService;
 let root: string;
 let worktree: string;
+let repo: string;
+let head: string;
 
 const FINDINGS = JSON.stringify([{ id: 'finding', type: 'todo_marker', severity: 'low', file: 'README.md', message: 'Fixture', evidence: 'Synthetic', suggested_fix: 'None' }]);
 const gateOf = (gates: Array<{ name: string; status: string; evidence: string }>, name: string) => gates.find((g) => g.name === name);
@@ -26,10 +29,10 @@ const gateOf = (gates: Array<{ name: string; status: string; evidence: string }>
 /** A governed change-loop run: one completed maker with a worktree + assignment, one accepted manual checker. */
 function governedRun(makerMeta: Record<string, unknown> = { diff_lines: 1, diff_max_lines: 20 }) {
   db.prepare('INSERT INTO loop_runs(id,loop_name,mode,status,repository_path,findings_json,metadata) VALUES(?,?,?,?,?,?,?)')
-    .run('run', 'doc-drift-and-small-fix-loop', 'closed', 'running', root, FINDINGS, JSON.stringify({ risk_class: 'low' }));
+    .run('run', 'doc-drift-and-small-fix-loop', 'closed', 'running', repo, FINDINGS, JSON.stringify({ risk_class: 'low' }));
   const assignment = path.join(worktree, 'LOOP_WORK.md'); fs.writeFileSync(assignment, 'Synthetic assignment');
   loops.insertWorkerLease({ id: 'run-maker', loopRunId: 'run', role: 'maker', runtime: 'manual', findingId: 'finding', worktreePath: worktree, branchName: null,
-    now: new Date().toISOString(), metadata: { assignment_file: assignment, ...makerMeta, deterministic_checks: [{ name: 'fixture', status: 'pass' }] } });
+    now: new Date().toISOString(), metadata: { assignment_file: assignment, worktree_head: head, ...makerMeta, deterministic_checks: [{ name: 'fixture', status: 'pass' }] } });
   loops.updateWorkerLeaseStatus('run-maker', 'completed', {});
   loops.insertWorkerLease({ id: 'run-checker', loopRunId: 'run', role: 'checker', runtime: 'manual', findingId: 'finding', worktreePath: null, branchName: null,
     now: new Date().toISOString(), metadata: { maker_lease_id: 'run-maker' } });
@@ -39,7 +42,12 @@ function governedRun(makerMeta: Record<string, unknown> = { diff_lines: 1, diff_
 beforeEach(() => {
   vi.spyOn(ExperienceRetrievalService.prototype, 'indexRun').mockResolvedValue();
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'djimitflo-gate-evidence-'));
-  worktree = path.join(root, 'maker'); fs.mkdirSync(worktree);
+  repo = path.join(root, 'repo'); fs.mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'Fixture', '--allow-empty');
+  head = git('rev-parse', 'HEAD');
+  worktree = path.join(root, 'maker'); git('worktree', 'add', '-q', '--detach', worktree, head);
   db = new Database(':memory:'); db.exec(schema); runMigrations(db);
   loops = new LoopService(db, path.join(root, 'evidence'));
 });

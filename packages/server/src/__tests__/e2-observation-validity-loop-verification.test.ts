@@ -8,6 +8,8 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { LoopService } from '../services/loop-service';
@@ -17,6 +19,7 @@ let db: Database.Database;
 let loops: LoopService;
 let root: string;
 let worktree: string;
+let commit: string;
 
 const FINDINGS = JSON.stringify([{ id: 'finding', type: 'todo_marker', severity: 'low', file: 'README.md', message: 'Fixture', evidence: 'Synthetic', suggested_fix: 'None' }]);
 const gate = (gates: Array<{ name: string; status: string }>, name: string) => gates.find((g) => g.name === name)?.status;
@@ -31,7 +34,7 @@ function governedRun(id = 'run') {
   insertRun(id, 'doc-drift-and-small-fix-loop', { risk_class: 'low' });
   const assignment = path.join(worktree, 'LOOP_WORK.md'); fs.writeFileSync(assignment, 'Synthetic assignment');
   loops.insertWorkerLease({ id: `${id}-maker`, loopRunId: id, role: 'maker', runtime: 'manual', findingId: 'finding', worktreePath: worktree, branchName: null,
-    now: new Date().toISOString(), metadata: { assignment_file: assignment, diff_lines: 1, diff_max_lines: 20, deterministic_checks: [{ name: 'fixture', status: 'pass' }] } });
+    now: new Date().toISOString(), metadata: { assignment_file: assignment, diff_lines: 1, diff_max_lines: 20, deterministic_checks: [{ name: 'fixture', status: 'pass' }], worktree_head: commit } });
   loops.updateWorkerLeaseStatus(`${id}-maker`, 'completed', {});
   loops.insertWorkerLease({ id: `${id}-checker`, loopRunId: id, role: 'checker', runtime: 'manual', findingId: 'finding', worktreePath: null, branchName: null,
     now: new Date().toISOString(), metadata: { maker_lease_id: `${id}-maker` } });
@@ -41,7 +44,12 @@ function governedRun(id = 'run') {
 beforeEach(() => {
   vi.spyOn(ExperienceRetrievalService.prototype, 'indexRun').mockResolvedValue();
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'djimitflo-e2-verify-'));
-  worktree = path.join(root, 'maker'); fs.mkdirSync(worktree);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-q', '--allow-empty', '-m', 'fixture');
+  commit = git('rev-parse', 'HEAD');
+  worktree = path.join(root, 'maker');
+  git('worktree', 'add', '-q', '--detach', worktree, commit);
   db = new Database(':memory:'); db.exec(schema); runMigrations(db);
   loops = new LoopService(db, path.join(root, 'evidence'));
 });
@@ -95,13 +103,34 @@ it('missing historical evidence → unknown: a completed maker whose worktree wa
   expect(() => loops.assertNoFailedGates(loops.getLoopRun('run'))).toThrow('LOOP_INSUFFICIENT_EVIDENCE_BLOCKS_CONTINUE');
 });
 
+it('does not pass isolation on a regular file or a directory pretending to be runtime proof', () => {
+  governedRun();
+  const fakeWorktree = path.join(root, 'plain-file');
+  fs.writeFileSync(fakeWorktree, 'not a git worktree');
+  db.prepare('UPDATE worker_leases SET worktree_path = ? WHERE id = ?').run(fakeWorktree, 'run-maker');
+  const stdout = path.join(root, 'directory');
+  fs.mkdirSync(stdout);
+  db.prepare("UPDATE worker_leases SET runtime = 'codex' WHERE id = ?").run('run-checker');
+  loops.patchWorkerLeaseMetadata('run-checker', { exit_status: 0, timed_out: false,
+    runtime_verdict: 'accepted', read_only_contract_passed: true, runtime_adapter: 'codex',
+    runtime_contract: { available: true, status: 'ok' }, stdout_path: stdout });
+  const gates = loops.verifyLoopRun('run').gates;
+  expect(gate(gates, 'worktree_isolation')).toBe('unknown');
+  expect(gate(gates, 'checker_verdict')).toBe('unknown');
+});
+
 it('missing historical evidence → unknown: an accepted runtime checker whose stdout file is gone is unknown; a never-recorded stdout fails', () => {
   governedRun();
-  const stdout = path.join(root, 'checker.stdout'); fs.writeFileSync(stdout, 'accepted');
+  const stdout = path.join(loops.evidenceRoot, 'run', 'checker-output', 'run-checker', 'stdout.log');
+  fs.mkdirSync(path.dirname(stdout), { recursive: true });
+  fs.writeFileSync(stdout, 'accepted');
   db.prepare("UPDATE worker_leases SET runtime = 'codex' WHERE id = ?").run('run-checker');
   loops.patchWorkerLeaseMetadata('run-checker', { exit_status: 0, timed_out: false, runtime_verdict: 'accepted', read_only_contract_passed: true,
-    runtime_adapter: 'codex', runtime_contract: { available: true, status: 'ok' }, stdout_path: stdout });
+    runtime_adapter: 'codex', runtime_contract: { available: true, status: 'ok' }, stdout_path: stdout,
+    stdout_sha256: createHash('sha256').update('accepted').digest('hex') });
   expect(gate(loops.verifyLoopRun('run').gates, 'checker_verdict')).toBe('pass');
+  fs.writeFileSync(stdout, 'modified');
+  expect(gate(loops.verifyLoopRun('run').gates, 'checker_verdict')).toBe('unknown');
   fs.rmSync(stdout);
   expect(gate(loops.verifyLoopRun('run').gates, 'checker_verdict')).toBe('unknown');
   loops.patchWorkerLeaseMetadata('run-checker', { stdout_path: null, runtime_verdict: 'rejected' });
