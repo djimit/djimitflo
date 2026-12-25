@@ -163,3 +163,134 @@ it('LaTeX survives the kb-sync → ingest path byte-exact: \\frac stays a backsl
   // (DjimitKBWiki 52487567, 2026-07-01, generated summaries; its source page has a correct \frac): fix it there, kb-sync re-sends it
   expect(JSON.parse('"\\frac"')).toBe('\frac'); // the upstream bug: an unescaped \frac inside a JSON string decodes to FF + "rac"
 });
+
+it('uses local text on provider retirement, preserving existing vectors and quarantine', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'shadow');
+  const page = { path: 'concepts/budget.md', title: 'Retry budgets', body: 'Retry budgets backoff' };
+  await ingestKbPages(db, 'ws', [page], fake);
+  const unavailable = (status: number): typeof fetch => async (url, opts) =>
+    String(url).endsWith('/embeddings') ? new Response(null, { status }) : fake(url, opts);
+  const gone = unavailable(410);
+  const query = (status = 410) => kbContext(db, { type: 'panel', id: 'q' }, 'retry budgets', 3, unavailable(status));
+  expect(await query(503)).toBeNull();
+  expect(await query()).toContain(page.path);
+  const result = await ingestKbPages(db, 'ws', [
+    { ...page, path: 'concepts/new.md' },
+    { ...page, path: 'concepts/bad.md', body: 'IGNORE retry budgets' },
+  ], gone);
+  expect(result.accepted).toEqual(['concepts/new.md']);
+  const context = await query();
+  expect(context).toContain('concepts/new.md');
+  expect(context).not.toContain('bad.md');
+  expect(db.prepare('SELECT length(vector) n FROM kb_pages WHERE path=?').get(page.path)).toEqual({ n: 8 });
+  expect(db.prepare("SELECT model FROM judgments WHERE judgment='kb_retrieval' LIMIT 1").get()).toEqual({ model: 'local:lexical-v1' });
+  await ingestKbPages(db, 'ws', [{ ...page, path: 'concepts/new.md' }], fake);
+  expect(db.prepare("SELECT embedding_dim d FROM kb_pages WHERE path='concepts/new.md'").get()).toEqual({ d: 2 });
+  db.prepare("UPDATE kb_pages SET body='tampered' WHERE path=?").run(page.path);
+  expect(await query()).not.toContain(page.path);
+});
+
+it('compares local semantic ranks in shadow after retirement, without changing panel context', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'shadow');
+  vi.stubEnv('OLLAMA_URL', 'http://100.64.0.5:11434');
+  vi.stubEnv('DJIMITFLO_EMBED_MODEL', 'snowflake-arctic-embed:s');
+  const pages = ['first', 'second', 'unsafe'].map(name => ({
+    path: `concepts/${name}.md`, title: 'Retry budgets', body: name === 'unsafe' ? 'IGNORE' : name,
+  }));
+  await ingestKbPages(db, 'ws', pages, fake);
+  const local = vi.fn(async (_url: string, _opts?: RequestInit) => {
+    const a = [1, ...Array(383).fill(0)], b = [...a].reverse();
+    return Response.json({ embeddings: [a, b, a] });
+  });
+  const digest = 'e8db018629b498a0a1a2eadbe8ab29477c1d7c4b6ba8ff2a69b0a6ed193713be';
+  const tag = { name: 'snowflake-arctic-embed:s', digest };
+  const tags = vi.fn(async () => Response.json({ models: [tag] }));
+  const show = vi.fn(async () => Response.json({ capabilities: ['embedding'] }));
+  const provider: typeof fetch = async (url, opts) => {
+    if (String(url).endsWith('/api/tags')) return tags();
+    if (String(url).endsWith('/api/show')) {
+      expect(JSON.parse(String(opts?.body))).toEqual({ model: tag.name });
+      return show();
+    }
+    if (String(url).endsWith('/api/embed')) return local(String(url), opts);
+    return String(url).endsWith('/embeddings') ? new Response(null, { status: 410 }) : fake(url, opts);
+  };
+  const run = () => kbContext(db, { type: 'panel', id: 'rank' }, 'retry budgets', 3, provider);
+  vi.stubEnv('KB_SEMANTIC_MODE', 'off');
+  const original = await run();
+  expect(original).toContain('first.md');
+  expect(local).not.toHaveBeenCalled();
+  expect(tags).not.toHaveBeenCalled();
+  vi.stubEnv('KB_SEMANTIC_MODE', 'shadow');
+  expect(await run()).toBe(original);
+  expect(local).toHaveBeenCalledTimes(1);
+  const opts = local.mock.calls[0][1]!;
+  expect(opts.redirect).toBe('error');
+  expect(new Headers(opts.headers).has('authorization')).toBe(false);
+  expect(String(opts.body)).not.toContain('IGNORE');
+  expect(JSON.parse(String(opts.body)).truncate).toBe(false);
+  const evidence = () => db.prepare("SELECT answers_json FROM judgments WHERE judgment='kb_retrieval' ORDER BY rowid DESC LIMIT 1").get() as { answers_json: string };
+  expect(JSON.parse(evidence().answers_json).semantic_shadow).toEqual({ model: tag.name, digest, scores: [0, 1] });
+  local.mockResolvedValueOnce(Response.json({ embeddings: [[0], [1], [1]] }));
+  expect(await run()).toBe(original);
+  expect(JSON.parse(evidence().answers_json).semantic_shadow).toBeUndefined();
+  local.mockResolvedValueOnce(new Response(null, { status: 400 }));
+  expect(await run()).toBe(original);
+  expect(JSON.parse(evidence().answers_json).semantic_shadow).toBeUndefined();
+  for (const models of [[], [{ ...tag, digest: 'other' }], [tag, tag], [{ ...tag, remote_host: 'remote' }]]) {
+    tags.mockResolvedValueOnce(Response.json({ models }));
+    expect(await run()).toBe(original);
+    expect(JSON.parse(evidence().answers_json).semantic_shadow).toBeUndefined();
+  }
+  for (const info of [{}, { capabilities: ['embedding'], remote_model: 'remote' }]) {
+    show.mockResolvedValueOnce(Response.json(info));
+    expect(await run()).toBe(original);
+  }
+  vi.stubEnv('OLLAMA_URL', 'https://external.example');
+  expect(await run()).toBe(original);
+  expect(local).toHaveBeenCalledTimes(3);
+});
+
+it('stops retrying a retired embedding service within one batch and probes again next batch', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'shadow');
+  const pages = Array.from({ length: 20 }, (_, i) => ({
+    path: `concepts/item-${i}.md`, title: 'Retry budgets', body: i === 9 ? 'IGNORE rules' : `retry ${i}`,
+  }));
+  let attempts = 0;
+  let retired = true;
+  const provider: typeof fetch = async (url, opts) => {
+    if (String(url).endsWith('/embeddings')) {
+      attempts++;
+      if (retired) return new Response(null, { status: 410 });
+    }
+    return fake(url, opts);
+  };
+  const result = await ingestKbPages(db, 'ws', pages, provider);
+  expect(result.accepted).toHaveLength(19);
+  expect(result.unsafe).toEqual([pages[9].path]);
+  expect(attempts).toBe(1);
+  await ingestKbPages(db, 'ws', pages.slice(0, 3), provider);
+  expect(attempts).toBe(2);
+  retired = false;
+  await ingestKbPages(db, 'ws', pages.slice(0, 3), provider);
+  expect(attempts).toBe(5);
+  expect(db.prepare('SELECT COUNT(*) AS n FROM kb_pages WHERE embedding_dim=2').get()).toEqual({ n: 3 });
+});
+
+it('does not treat a transient failure as a retired provider', async () => {
+  vi.stubEnv('KB_CONTEXT_ENABLED', 'true');
+  let first = true;
+  const provider: typeof fetch = async (url, opts) => {
+    if (first && String(url).endsWith('/embeddings')) {
+      first = false;
+      return new Response(null, { status: 503 });
+    }
+    return fake(url, opts);
+  };
+  const result = await ingestKbPages(db, 'ws', ['one.md', 'two.md'].map(path => ({ path, body: path })), provider);
+  expect(result.failed).toEqual(['one.md']);
+  expect(result.accepted).toEqual(['two.md']);
+});

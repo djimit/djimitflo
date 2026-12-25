@@ -94,7 +94,7 @@ interface ApprovalLike { id: string; title?: string | null; risk_level?: string 
 const parse = (v: unknown): Record<string, unknown> => (typeof v === 'string' ? (() => { try { return JSON.parse(v) as Record<string, unknown>; } catch { return {}; } })() : (v ?? {}) as Record<string, unknown>);
 
 /** TG-2: what the operator needs to decide, from approval → task → maker lease → loop run → goal → proposal. Null when unlinked. */
-export interface ApprovalContext { lane: string | null; proposal: string | null; files: string[]; run_id: string | null; role: string | null; why: string | null }
+export interface ApprovalContext { goalTitle?: string; lane: string | null; proposal: string | null; files: string[]; run_id: string | null; role: string | null; why: string | null }
 export function approvalContext(db: Database, a: ApprovalLike): ApprovalContext | null {
   try {
     const leaseId = /^loop-worker-(.+)-[0-9a-f]{8}$/.exec(String(a.task_id ?? ''))?.[1];
@@ -104,14 +104,24 @@ export function approvalContext(db: Database, a: ApprovalLike): ApprovalContext 
     const run = db.prepare('SELECT id, loop_name, goal_id, findings_json FROM loop_runs WHERE id = ?').get(lease.loop_run_id) as { id: string; loop_name: string; goal_id: string | null; findings_json: string | null } | undefined;
     const finding = ((parse(run?.findings_json) as unknown as Array<{ id?: string; file?: string }>) ?? []);
     const findingFile = Array.isArray(finding) ? finding.find((f) => f.id === lease.finding_id)?.file ?? null : null;
+    const metadata = parse(a.metadata);
+    const bound = run?.goal_id && metadata.goal_id === run.goal_id && metadata.loop_run_id === run.id && metadata.lease_id === leaseId;
     const proposal = run?.goal_id ? db.prepare(`SELECT s.title, s.grounding_json FROM goals g JOIN self_improvements s ON s.id = g.improvement_id WHERE g.id = ?`)
       .get(run.goal_id) as { title: string; grounding_json: string | null } | undefined : undefined;
+    // Standalone objectives lack a proposal. Only display the bounded headline of a confirmed task.
+    let goalTitle: string | undefined;
+    if (bound && !proposal && process.env.TELEGRAM_GOAL_TITLE_ENABLED === 'true') {
+      const row = db.prepare(`SELECT g.objective FROM goals g JOIN worker_leases w ON w.id=?
+        WHERE g.id=? AND g.improvement_id IS NULL AND json_extract(w.metadata,'$.execution_task_id')=?`)
+        .get(leaseId, run?.goal_id, a.task_id) as { objective: string } | undefined;
+      goalTitle = row?.objective?.split(/[\r\n]/, 1)[0].trim();
+    }
     const grounding = parse(proposal?.grounding_json);
     const files = [...new Set([grounding.artifactPath, findingFile, grounding.target].filter((f): f is string => typeof f === 'string' && f.length > 0))];
     const assessment = parse(parse(a.request_data).assessment);
     const rules = Array.isArray(assessment.matched_rules) ? (assessment.matched_rules as unknown[]).map(String) : [];
     const why = rules.length || assessment.explanation ? [rules.join(', '), assessment.explanation].filter(Boolean).join(' — ') : null;
-    return { lane: run?.loop_name ?? null, proposal: proposal?.title ?? null, files, run_id: run?.id ?? null, role: lease.role, why: why ? String(why) : null };
+    return { ...(goalTitle ? { goalTitle } : {}), lane: run?.loop_name ?? null, proposal: proposal?.title ?? null, files, run_id: run?.id ?? null, role: lease.role, why: why ? String(why) : null };
   } catch { return null; }
 }
 
@@ -121,8 +131,9 @@ export function approvalMessage(a: ApprovalLike, ctx: ApprovalContext | null = n
   const files = ctx?.files.length ? ctx.files : Array.isArray(meta.changed_files) ? meta.changed_files : Array.isArray(meta.scope) ? meta.scope : a.target_path ? [a.target_path] : [];
   const text = [
     'Approval needed',
-    ctx?.proposal ? `Proposal: ${clean(ctx.proposal)}` : `Title: ${clean(a.title)}`,
+    ctx?.proposal ? `Proposal: ${clean(ctx.proposal)}` : ctx?.goalTitle ? `Goal: ${clean(ctx.goalTitle)}` : `Title: ${clean(a.title)}`,
     lane ? `Lane: ${clean(lane, 60)}${ctx?.role ? ` (${clean(ctx.role, 20)})` : ''}` : null,
+    files.length === 1 && files[0] === '(repository-wide objective; no single target file)' ? 'Scope: repository-wide. Review the full objective before approval.' :
     files.length ? `${ctx?.files.length ? 'File' : 'Scope'}: ${files.slice(0, 5).map((f) => clean(f, 100)).join(', ')}${files.length > 5 ? ` +${files.length - 5}` : ''}` : null,
     `Risk: ${clean(a.risk_level, 20) || 'unknown'}${a.action_type ? ` (${clean(a.action_type, 40)})` : ''}`,
     ctx?.why ? `Why ${a.risk_level ? `${clean(a.risk_level, 20)} ` : ''}risk: ${clean(ctx.why, 200)}` : null,
@@ -214,7 +225,14 @@ export interface TriageMessage { key: string; text: string; buttons: TriageButto
 export function triageMessages(inbox: DecisionsInbox): TriageMessage[] {
   const labels = inbox.prescreen.items.filter((i) => !i.label).map((i) => ({
     key: `${TRIAGE_KEY}label:${i.id}`, open: '/decisions#prescreen', human: false,
-    text: ['Optional labelling — pre-screen rejection (D5): was rejecting right?', `Proposal: ${clean(i.title)}`, `Reason: ${clean(i.reason, 300)}`, `Outcome: ${clean(i.status, 40)}`, `Id: ${clean(i.id, 40)}`].join('\n'),
+    text: [
+      'Optional labelling (D5)',
+      i.verdict_mode === 'shadow' ? 'Shadow recommendation. Would rejecting this proposal have been correct?' : 'Would rejecting this proposal have been correct?',
+      `Proposal: ${clean(i.title)}`,
+      i.proposal_created_at ? `Created: ${clean(i.proposal_created_at, 10)}` : null,
+      i.verdict_at ? `Reviewed: ${clean(i.verdict_at, 10)}` : null,
+      `Reason: ${clean(i.reason, 300)}`, `Current status: ${clean(i.status, 40)}`, `Id: ${clean(i.id, 40)}`,
+    ].filter(Boolean).join('\n'),
     buttons: [{ text: 'Correct rejection', data: `pl:${i.id}:o` }, { text: 'Wrong rejection', data: `pl:${i.id}:w` }],
   }));
   const memory = inbox.memory.filter((m) => !m.template_duplicate).map((m) => ({
@@ -244,7 +262,9 @@ export async function pushTriage(db: Database, env: NodeJS.ProcessEnv = process.
     if (budget <= 0) return { result: 'capped', sent, human };
     const pendingCutoff = new Date(now.getTime() - 15 * 60_000).toISOString();
     const seen = db.prepare("SELECT 1 FROM telegram_push_log WHERE approval_id = ? AND (status='delivered' OR (status='pending' AND sent_at >= ?))");
-    const fresh = triageMessages(decisionsInbox(db, now.getTime())).filter((m) => !seen.get(m.key, pendingCutoff)).slice(0, budget);
+    const fresh = triageMessages(decisionsInbox(db, now.getTime()))
+      .filter(m => m.human || env.TELEGRAM_D5_DIGEST_ONLY !== 'true')
+      .filter((m) => !seen.get(m.key, pendingCutoff)).slice(0, budget);
     if (!fresh.length) return { result: 'nothing', sent, human };
     const base = publicBase(env);
     for (const m of fresh) {

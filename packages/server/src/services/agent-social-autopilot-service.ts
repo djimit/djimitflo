@@ -385,19 +385,16 @@ export class AgentSocialAutopilotService {
   }
 }
 
-/**
- * Q2: true when COMMONS_THREAD_GATE_ENABLED and the thread's two most recent contribution verdicts are both 'no'.
- * AUTHZ-F3: only while the commons_contribution judgment itself is on — the rows of a judgment that was switched off are
- * stale and must not gate anything (prod: off since 09-30 while the gate kept reading pre-09-30 verdicts).
- */
+/** ADR 0002: only the last two enforced contribution verdicts can gate a thread, and only while enforcement is active. */
 export function threadGated(db: Database, message: AgentMessage, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.COMMONS_THREAD_GATE_ENABLED !== 'true' || judgmentMode(commonsContribution.id, env) === 'off') return false;
+  if (env.COMMONS_THREAD_GATE_ENABLED !== 'true' || judgmentMode(commonsContribution.id, env) !== 'enforce') return false;
   const threadId = String(message.payload?.thread_id || '');
   if (!threadId) return false;
   try {
     const last = db.prepare(`SELECT j.decision FROM judgments j JOIN agent_messages m ON m.id = j.subject_id
-      WHERE j.judgment = 'commons_contribution' AND json_extract(m.payload_json, '$.thread_id') = ?
-      ORDER BY j.created_at DESC LIMIT 2`).all(threadId) as Array<{ decision: string }>;
+      WHERE j.judgment = 'commons_contribution' AND j.subject_type = 'agent_message' AND j.mode = 'enforce'
+        AND json_extract(m.payload_json, '$.thread_id') = ?
+      ORDER BY j.created_at DESC, j.id DESC LIMIT 2`).all(threadId) as Array<{ decision: string }>;
     return last.length === 2 && last.every((r) => r.decision === 'no');
   } catch { return false; }
 }
