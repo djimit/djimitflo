@@ -5,6 +5,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { GOAL_LIFECYCLE_STATUSES } from '@djimitflo/shared';
 import type { DbHandle } from '../db.js';
 
 export function registerGoalTools(server: McpServer, dbHandle: DbHandle) {
@@ -16,7 +17,7 @@ export function registerGoalTools(server: McpServer, dbHandle: DbHandle) {
       description: 'List goals with their status, risk class, and priority',
       inputSchema: {
         limit: z.number().int().min(1).max(100).default(20).optional(),
-        status: z.enum(['created', 'approved', 'in_progress', 'completed', 'failed']).optional(),
+        status: z.enum(GOAL_LIFECYCLE_STATUSES).optional(),
       },
     },
     async ({ limit = 20, status }) => {

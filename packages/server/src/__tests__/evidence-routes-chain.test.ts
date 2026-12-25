@@ -12,6 +12,8 @@ describe('evidence route chain', () => {
     const db = createTestDb();
     dbs.push(db);
     db.exec(`
+      INSERT INTO users (id, email, password_hash, role, organization_id)
+        VALUES ('user-1', 'user-1@example.test', 'fixture', 'viewer', 'org-a');
       ALTER TABLE tasks ADD COLUMN owner_user_id TEXT;
       ALTER TABLE tasks ADD COLUMN created_by TEXT;
       CREATE TABLE execution_events (
@@ -48,11 +50,28 @@ describe('evidence route chain', () => {
       (id,event_type,timestamp,user_id,task_id,action,resource_type,resource_id,risk_level,metadata,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run('audit-1', 'task.completed', '2026-09-11T00:00:03.000Z', 'user-1', 'task-evidence-1', 'complete', 'task', 'task-evidence-1', 'low', '{}', '2026-09-11T00:00:03.000Z', '2026-09-11T00:00:03.000Z');
 
-    const auth = { requireAuth: (req: any, _res: any, next: any) => { req.user = { sub: 'user-1', role: 'viewer' }; next(); } } as any;
+    const auth = { requireAuth: (req: any, _res: any, next: any) => { req.user = {
+      sub: req.header('x-fixture-user') || 'user-1',
+      role: req.header('x-fixture-role') || 'viewer',
+      organization_id: req.header('x-fixture-org') || 'org-a',
+    }; next(); } } as any;
     const app = express().use(express.json()).use('/evidence', createEvidenceRoutes(db, auth));
     const evidence = await request(app).get('/evidence/task/task-evidence-1?evidence_type=execution_summary');
     expect(evidence.status).toBe(200);
     expect(evidence.body.evidence).toHaveLength(1);
+    const chain = await request(app).get('/evidence/chain/task-evidence-1');
+    expect(chain.status).toBe(200);
+    expect(chain.body).toMatchObject({ task: { id: 'task-evidence-1' }, evidence: [{ id: 'evidence-1' }], graph_edges: null });
+    expect(chain.body.task.description).toBeUndefined();
+    for (const [sub, role, org, status] of [
+      ['other', 'viewer', 'org-a', 404], ['other', 'viewer', 'org-b', 404],
+      ['user-1', 'viewer', 'org-b', 404], ['admin', 'admin', 'org-a', 200], ['admin', 'admin', 'org-b', 404],
+    ] as const) {
+      const verdict = await request(app).get('/evidence/chain/task-evidence-1')
+        .set('x-fixture-user', sub).set('x-fixture-role', role).set('x-fixture-org', org);
+      expect(verdict.status).toBe(status);
+      if (status === 404) expect(verdict.body.task).toBeUndefined();
+    }
     const changes = await request(app).get('/evidence/file-changes/task-evidence-1');
     expect(changes.status).toBe(200);
     expect(changes.body.file_changes[0]).toMatchObject({ file_path: 'README.md', change_type: 'modified' });

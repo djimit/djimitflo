@@ -17,25 +17,44 @@ export function createEvidenceRoutes(db: Database, auth: AuthMiddleware): Router
     return (req as any).user;
   }
 
-  function loadTaskOr404(taskId: string, res: Response): any | null {
-    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
-    if (!task) {
-      res.status(404).json({ error: { message: 'Task not found', code: 'TASK_NOT_FOUND' } });
-      return null;
-    }
-    return task;
-  }
-
   function checkTaskAccess(req: Request, res: Response, taskId: string): boolean {
-    const user = getUser(req);
-    const task = loadTaskOr404(taskId, res);
-    if (!task) return false;
-    if (!AuthorizationService.canReadTask(user, task)) {
+    if (!AuthorizationService.canReadTaskEvidence(db, getUser(req), taskId)) {
       res.status(404).json({ error: { message: 'Task not found', code: 'TASK_NOT_FOUND' } });
       return false;
     }
     return true;
   }
+
+  // This is the canonical evidence-chain endpoint, including for MCP.
+  router.get('/chain/:taskId', requireAuth, (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const taskId = param(req, 'taskId');
+      const chain = db.transaction(() => {
+        if (!checkTaskAccess(req, res, taskId)) return null;
+        return {
+          task: db.prepare('SELECT id, title, status, risk_level, execution_mode, created_at FROM tasks WHERE id = ?').get(taskId),
+          evidence: db.prepare(`
+            SELECT id, task_id, evidence_type, severity, title, summary, source, captured_at
+            FROM execution_evidence WHERE task_id = ? ORDER BY created_at DESC, id LIMIT 100
+          `).all(taskId),
+          events: db.prepare(`
+            SELECT id, task_id, event_type, level, timestamp
+            FROM execution_events WHERE task_id = ? ORDER BY created_at DESC, id LIMIT 50
+          `).all(taskId),
+          approvals: db.prepare(`
+            SELECT id, task_id, status, risk_level, request_type, decided_at
+            FROM approvals WHERE task_id = ? ORDER BY created_at DESC, id LIMIT 100
+          `).all(taskId),
+          // The legacy graph lacks ownership on both endpoints. No graph rows
+          // can be safely included until both endpoints can be authorised.
+          graph_edges: null,
+        };
+      })();
+      if (chain) res.json(chain);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // GET /evidence/task/:taskId
   router.get('/task/:taskId', requireAuth, (req: Request, res: Response, next: NextFunction) => {

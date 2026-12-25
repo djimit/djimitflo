@@ -13,18 +13,19 @@ export interface DbHandle {
   db: Database.Database;
   path?: string;
   mode?: 'snapshot' | 'live';
+  expectedInstanceId?: string;
   close: () => void;
 }
 
 export function requireLiveMode(handle: DbHandle): void {
-  if (handle.mode !== 'live') {
+  if (handle.mode !== 'live' || handle.db.readonly) {
     throw new Error('DJIMITFLO_LIVE_DATA_REQUIRED');
   }
   const provenance = databaseProvenance(handle);
   if (!provenance.instance_id) throw new Error('DJIMITFLO_DATABASE_ID_REQUIRED');
-  const expected = process.env.DJIMITFLO_EXPECTED_INSTANCE_ID;
+  const expected = handle.expectedInstanceId || process.env.DJIMITFLO_EXPECTED_INSTANCE_ID;
   if (expected && provenance.instance_id !== expected) {
-    throw new Error(`DJIMITFLO_DATABASE_ID_MISMATCH:${provenance.instance_id}`);
+    throw new Error('DJIMITFLO_DATABASE_ID_MISMATCH');
   }
 }
 
@@ -80,18 +81,24 @@ export function createDatabase(dbPath?: string): DbHandle {
     throw new Error(`Database not found at: ${path}`);
   }
 
-  const db = new Database(path);
-  db.pragma('foreign_keys = ON');
+  const mode = process.env.DJIMITFLO_DATA_MODE === 'live' ? 'live' : 'snapshot';
+  const expectedInstanceId = process.env.DJIMITFLO_EXPECTED_INSTANCE_ID?.trim();
+  if (mode === 'live' && !expectedInstanceId) throw new Error('DJIMITFLO_EXPECTED_INSTANCE_ID_REQUIRED');
 
-  return {
-    db,
-    path,
-    mode: process.env.DJIMITFLO_DATA_MODE === 'live' ? 'live' : 'snapshot',
-    close: () => db.close(),
-  };
+  const db = new Database(path, { fileMustExist: true, readonly: mode === 'snapshot' });
+  const handle: DbHandle = { db, path, mode, expectedInstanceId, close: () => db.close() };
+  try {
+    db.pragma('foreign_keys = ON');
+    if (mode === 'live') requireLiveMode(handle);
+    return handle;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+
 }
 
-/** The production database path inside the djimitflo container; any other path is a copy or a snapshot. */
+/** The production path is necessary but does not establish a production binding by itself. */
 export const PROD_DB_PATH = '/data/djimitflo.sqlite';
 
 /**
@@ -103,11 +110,14 @@ export function dataLabel(handle: DbHandle): { data_as_of: string | null; is_pro
   let asOf: string | null = null;
   try { asOf = (handle.db.prepare('SELECT MAX(created_at) AS t FROM loop_runs').get() as { t: string | null } | undefined)?.t ?? null; } catch { /* no loop_runs */ }
   if (!asOf) { try { asOf = existsSync(path) ? statSync(path).mtime.toISOString() : null; } catch { asOf = null; } }
-  return { data_as_of: asOf, is_production: path === PROD_DB_PATH, db_path: path };
+  const isProduction = path === PROD_DB_PATH && handle.db.name === PROD_DB_PATH &&
+    handle.mode === 'live' && !handle.db.readonly && process.env.NODE_ENV === 'production' &&
+    Boolean(handle.expectedInstanceId && handle.expectedInstanceId === stateValue(handle, 'database_instance_id'));
+  return { data_as_of: asOf, is_production: isProduction, db_path: path };
 }
 
 /** Served by the live API, not by this DB: their answers are not a snapshot and carry no data label. */
-const API_ONLY_TOOLS = new Set(['djimitflo_council_ask', 'djimitflo_generate_export']);
+const API_ONLY_TOOLS = new Set(['djimitflo_council_ask', 'djimitflo_generate_export', 'djimitflo_get_evidence_chain']);
 
 /**
  * The server as seen by a DB-backed tool registrar: every tool it registers answers with one extra text block holding

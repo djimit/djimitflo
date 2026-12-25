@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { createTestDb } from './helpers/test-db';
+import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
+import { runMigrations } from '../database/migrate';
 import { EvidenceService } from '../services/evidence-service';
 import { ExportService } from '../services/export-service';
 import { ApprovalService } from '../services/approval-service';
@@ -11,7 +12,7 @@ import { createEvidenceRoutes } from '../routes/evidence';
 import { errorHandler } from '../middleware/error-handler';
 import { AuditEventType, EvidenceSeverity, EvidenceType, ExportFormat } from '@djimitflo/shared';
 
-let db: ReturnType<typeof createTestDb>;
+let db: Database.Database;
 let service: EvidenceService;
 const user = { sub: 'fixture-admin', role: 'admin', email: 'fixture@example.test' } as any;
 function app() {
@@ -21,11 +22,18 @@ function app() {
   return instance;
 }
 beforeEach(() => {
-  db = createTestDb(); db.exec(schema); service = new EvidenceService(db);
+  db = new Database(':memory:'); db.pragma('foreign_keys = ON'); db.exec(schema); runMigrations(db); service = new EvidenceService(db);
   db.prepare("INSERT INTO users (id,email,password_hash,role) VALUES ('fixture-admin','fixture@example.test','fixture','admin')").run();
   db.prepare("INSERT INTO tasks (id,title,description,status,priority,risk_level,execution_mode,metadata) VALUES ('fixture','Fixture task','No provider execution','awaiting_approval','medium','medium','review_only',?)").run(JSON.stringify({ executorKind: 'codex' }));
 });
 afterEach(() => { db.close(); vi.useRealTimers(); });
+
+function addApproval(id: string, status: string, input: { metadata?: object; requestedBy?: string; createdAt?: string; expiresAt?: string } = {}) {
+  db.prepare(`INSERT INTO approvals
+    (id,task_id,status,risk_level,request_type,request_message,request_data,metadata,requested_by,created_at,expires_at)
+    VALUES (?,'fixture',?,'medium','high_risk_action','Synthetic approval','{}',?,?,COALESCE(?,datetime('now')),?)`)
+    .run(id, status, JSON.stringify(input.metadata ?? {}), input.requestedBy ?? 'system', input.createdAt ?? null, input.expiresAt ?? null);
+}
 
 it('reports a pending approval without inventing denial, start time, or policy allowance', async () => {
   const response = await request(app()).get('/evidence/summary/fixture');
@@ -58,7 +66,8 @@ it('exports current completion even if the first summary was materialized during
 });
 
 it('does not let an older grant hide a currently pending or denied approval', () => {
-  db.prepare("INSERT INTO approvals(id,task_id,status) VALUES ('old','fixture','approved'),('current','fixture','pending')").run();
+  addApproval('old', 'approved');
+  addApproval('current', 'pending');
   expect(service.getExecutionSummary('fixture')).toMatchObject({ approval_granted: null, metadata: { approval_status: 'pending' } });
   db.prepare("UPDATE tasks SET status='cancelled' WHERE id='fixture'").run();
   db.prepare("UPDATE approvals SET status='denied' WHERE id='current'").run();
@@ -87,11 +96,10 @@ it('preserves task access masking before materializing a summary', async () => {
 
 it('reports a fresh matching execution grant without losing older denials or unrelated manual history', () => {
   db.prepare("UPDATE tasks SET status='completed' WHERE id='fixture'").run();
-  const insert = db.prepare('INSERT INTO approvals(id,task_id,status,metadata,created_at) VALUES (?, ?, ?, ?, ?)');
-  insert.run('old-denial', 'fixture', 'denied', JSON.stringify({ executorKind: 'codex' }), '2026-09-09T10:00:00Z');
-  insert.run('current-grant', 'fixture', 'approved', JSON.stringify({ executorKind: 'codex' }), '2026-09-09T11:00:00Z');
-  insert.run('manual-denial', 'fixture', 'denied', JSON.stringify({ manual_action: true }), '2026-09-09T12:00:00Z');
-  insert.run('other-runtime-denial', 'fixture', 'denied', JSON.stringify({ executorKind: 'opencode' }), '2026-09-09T13:00:00Z');
+  addApproval('old-denial', 'denied', { metadata: { executorKind: 'codex' }, createdAt: '2026-09-09T10:00:00Z' });
+  addApproval('current-grant', 'approved', { metadata: { executorKind: 'codex' }, createdAt: '2026-09-09T11:00:00Z' });
+  addApproval('manual-denial', 'denied', { metadata: { manual_action: true }, createdAt: '2026-09-09T12:00:00Z' });
+  addApproval('other-runtime-denial', 'denied', { metadata: { executorKind: 'opencode' }, createdAt: '2026-09-09T13:00:00Z' });
   const summary = service.getExecutionSummary('fixture')!;
   expect(summary).toMatchObject({ final_status: 'completed', approval_granted: true, metadata: { approval_status: 'approved', approval_id: 'current-grant', approval_scope: 'recorded_execution_approval' } });
   expect(summary.metadata.approval_history).toEqual(expect.arrayContaining([
@@ -107,7 +115,7 @@ it('reports a fresh matching execution grant without losing older denials or unr
 
 it('does not turn unrelated manual-only decisions into an execution approval requirement', () => {
   db.prepare("UPDATE tasks SET status='pending' WHERE id='fixture'").run();
-  db.prepare("INSERT INTO approvals(id,task_id,status,metadata) VALUES ('manual','fixture','denied',?)").run(JSON.stringify({ manual_action: true }));
+  addApproval('manual', 'denied', { metadata: { manual_action: true } });
   expect(service.getExecutionSummary('fixture')).toMatchObject({ approval_required: false, approval_granted: null, metadata: { approval_status: 'not_recorded', approval_id: null } });
 });
 
@@ -121,8 +129,7 @@ it('keeps canonical request history stable and records a later actual approval d
   const requestedAt = '2026-09-09T10:00:00.000Z';
   const decidedAt = '2026-09-09T10:01:00.000Z';
   vi.useFakeTimers(); vi.setSystemTime(new Date(requestedAt));
-  db.prepare('INSERT INTO approvals(id,task_id,status,requested_by,created_at,expires_at) VALUES (?,?,?,?,?,?)')
-    .run('timeline', 'fixture', 'pending', 'maker', requestedAt, '2026-09-09T11:00:00.000Z');
+  addApproval('timeline', 'pending', { requestedBy: 'maker', createdAt: requestedAt, expiresAt: '2026-09-09T11:00:00.000Z' });
   const audit = new AuditService(db);
   audit.record({ event_type: AuditEventType.APPROVAL_REQUESTED, action: 'approval_requested', resource_type: 'approval', resource_id: 'timeline', task_id: 'fixture' });
   const before = service.getAuditTrail('fixture').filter(entry => entry.resource_id === 'timeline');
@@ -139,7 +146,7 @@ it('keeps canonical request history stable and records a later actual approval d
 it('labels legacy projections and uses actual decision timestamps without rewriting the request', () => {
   const requestedAt = '2026-09-09T10:00:00Z';
   const decidedAt = '2026-09-09T10:02:00Z';
-  db.prepare('INSERT INTO approvals(id,task_id,status,requested_by,created_at) VALUES (?,?,?,?,?)').run('legacy', 'fixture', 'pending', 'legacy-maker', requestedAt);
+  addApproval('legacy', 'pending', { requestedBy: 'legacy-maker', createdAt: requestedAt });
   const before = service.getAuditTrail('fixture');
   expect(before).toHaveLength(1);
   expect(before[0]).toMatchObject({ event_type: 'approval.requested', actor: 'legacy-maker', timestamp: requestedAt, metadata: { source: 'legacy_approval_projection', timestamp_source: 'created_at' } });
