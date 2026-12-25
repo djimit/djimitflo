@@ -73,28 +73,53 @@ export function loggedQueries(db: Database): LoggedQuery[] {
 
 interface TaskRow { id: string; answers_json: string; created_at: string }
 function taskRows(db: Database): TaskRow[] {
-  return db.prepare(`SELECT id, answers_json, created_at FROM judgments WHERE judgment = 'e1_retrieval_task' AND subject_type = ? AND state_hash = 'e1_retrieval'
+  return db.prepare(`SELECT id, answers_json, created_at FROM judgments WHERE judgment = 'e1_retrieval_task' AND mode = 'frozen' AND subject_type = ? AND state_hash = 'e1_retrieval'
     ORDER BY created_at, rowid`).all(SUBJECT) as TaskRow[];
 }
 /** A task as frozen; refuses one whose candidates no longer hash to the pinned snapshot sha. */
 function loadTask(row: TaskRow): E1Task {
   const task = JSON.parse(row.answers_json) as E1Task;
-  if (!Array.isArray(task.candidates) || snapshotSha(task.candidates) !== task.snapshot_sha256) throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
+  if (!Array.isArray(task.candidates) || new Set(task.candidates.map(c => c.id)).size !== task.candidates.length
+      || snapshotSha(task.candidates) !== task.snapshot_sha256) throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
   return task;
 }
 interface LabelRow { task_id: string; decision: string; answers_json: string }
 function labelRows(db: Database): Map<string, LabelRow> {
-  const rows = db.prepare(`SELECT subject_id AS task_id, decision, answers_json FROM judgments WHERE judgment = 'operator_label' AND subject_type = ? AND state_hash = 'e1_retrieval'
+  const rows = db.prepare(`SELECT subject_id AS task_id, decision, answers_json FROM judgments WHERE judgment = 'operator_label' AND mode = 'operator_label' AND subject_type = ? AND state_hash = 'e1_retrieval'
     ORDER BY created_at, rowid`).all(SUBJECT) as LabelRow[];
-  return new Map(rows.map((r) => [r.task_id, r]));
+  const labels = new Map(rows.map((r) => [r.task_id, r]));
+  if (labels.size !== rows.length) throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
+  return labels;
+}
+
+/** An operator decision is meaningful only for the exact candidates shown to that operator. */
+function reviewedIds(label: LabelRow, task: E1Task): string[] {
+  let answer;
+  try { answer = JSON.parse(label.answers_json); } catch { throw new Error('E1_SNAPSHOT_SHA_MISMATCH'); }
+  const ids = answer?.relevant;
+  const candidates = new Set(task.candidates.map(c => c.id));
+  if (answer?.snapshot_sha256 !== task.snapshot_sha256 || answer?.label_source !== E1_LABEL_SOURCE
+      || !Array.isArray(ids) || new Set(ids).size !== ids.length || !ids.every(id => candidates.has(id))
+      || answer.none_relevant !== (ids.length === 0) || label.decision !== (ids.length ? 'yes' : 'no')) {
+    throw new Error('E1_SNAPSHOT_SHA_MISMATCH');
+  }
+  return ids;
 }
 
 function freeze(results: ContextResult[]): FrozenCandidate[] {
-  const ids = new Map<string, number>();
-  return results.map((r) => {
-    const key = r.concept_id || r.title || sha(r.excerpt ?? '').slice(0, 16);
-    const base = `${r.source}:${key}`; const n = (ids.get(base) ?? 0) + 1; ids.set(base, n);
-    const c: FrozenCandidate = { id: n > 1 ? `${base}#${n}` : base, source: r.source, score: typeof r.score === 'number' && Number.isFinite(r.score) ? r.score : 0,
+  const bases = results.map(r => `${r.source}:${r.concept_id || r.title || sha(r.excerpt ?? '').slice(0, 16)}`);
+  const reserved = new Set(bases);
+  const nextSuffix = new Map<string, number>();
+  return results.map((r, index) => {
+    const base = bases[index];
+    let id = base;
+    let suffix = nextSuffix.get(base) ?? 1;
+    if (suffix > 1) {
+      // A later hit may have a literal key ending in "#2". Keep its first occurrence intact.
+      do { id = `${base}#${suffix++}`; } while (reserved.has(id));
+    } else { suffix = 2; }
+    nextSuffix.set(base, suffix);
+    const c: FrozenCandidate = { id, source: r.source, score: typeof r.score === 'number' && Number.isFinite(r.score) ? r.score : 0,
       title: clip((r.title ?? '').replace(/ \(related\)$/, ''), 200), excerpt: clip((r.excerpt ?? '').replace(/^\s*#{1,6} [^\n]*\n+/, ''), 1_500) }; // a leading section heading names the source
     if (r.trust_level) c.trust_level = r.trust_level;
     return c;
@@ -146,6 +171,10 @@ function blind(taskId: string, task: E1Task): BlindTask {
 /** The next unlabelled task, blind, plus progress. Reading never writes. */
 export function e1LabelQueue(db: Database): E1LabelQueue {
   const rows = taskRows(db); const labels = labelRows(db);
+  for (const row of rows) {
+    const label = labels.get(row.id);
+    if (label) reviewedIds(label, loadTask(row));
+  }
   const next = rows.find((r) => !labels.has(r.id));
   return { task: next ? blind(next.id, loadTask(next)) : null,
     progress: { labelled: rows.filter((r) => labels.has(r.id)).length, tasks: rows.length, target: E1_TARGET_LABELS, max_tasks: E1_MAX_TASKS } };
@@ -172,7 +201,7 @@ export function recordE1Label(db: Database, input: E1LabelInput, actor: string, 
     const ids = handles.map((h) => byHandle.get(h)!).sort();
     const prior = labelRows(db).get(taskId);
     if (prior) {
-      const before = (JSON.parse(prior.answers_json) as { relevant: string[] }).relevant;
+      const before = reviewedIds(prior, task);
       if (JSON.stringify([...before].sort()) !== JSON.stringify(ids)) throw new Error('E1_ALREADY_LABELLED');
       return { recorded: false, task_id: taskId, relevant: ids.length };
     }
@@ -193,7 +222,7 @@ export function exportE1Labels(db: Database): { label_source: string; protocol: 
   for (const row of rows) {
     const task = loadTask(row); seed ??= task.seed;
     const label = labels.get(row.id); if (!label) continue;
-    const relevant = (JSON.parse(label.answers_json) as { relevant: string[] }).relevant.map(exportId);
+    const relevant = reviewedIds(label, task).map(exportId);
     queries.push({ id: row.id, relevant, candidates: task.candidates.map((c): E1Candidate => ({ id: exportId(c.id), source: c.source, score: c.score, ...(c.trust_level ? { trust_level: c.trust_level } : {}) })) });
   }
   return { label_source: E1_LABEL_SOURCE, protocol: 'docs/research/eco/E1-RRF_PROTOCOL.md', seed, tasks: rows.length, queries };
