@@ -143,6 +143,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   MERGE_SURVIVAL_V2: 'off',
   MERMAID_VALIDATE_MODE: 'off (`shadow`)',
   MODEL_SELECTOR_MODE: 'off (`shadow` samples a cheaper candidate per panel review and discards it; `enforce` uses the cheapest qualified model)',
+  MUTATION_LOC_CAP_MODE: 'off (`shadow`; cap default 200, minimum 30)',
   NE_GENERATOR_CHECK_MODE: 'off (`shadow`)',
   NEEDS_GROUNDING_TRIAGE_ENABLED: 'off',
   OLLAMA_ACCOUNT_KEY_ENV: '`SOCIAL_COMPAT_API_KEY`',
