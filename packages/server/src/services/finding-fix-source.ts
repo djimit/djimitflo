@@ -138,19 +138,21 @@ export class FindingFixSourceService {
     let created = 0;
     for (const f of fresh) {
       if (created >= room) break;
-      if (this.propose(improvements, scan, f)) created += 1;
+      if (this.propose(improvements, scan, f, env)) created += 1;
     }
     return { created, skipped: created ? '' : 'no new finding', found: scan.findings.length };
   }
 
-  private propose(improvements: SelfImprovementService, scan: Extract<ScanResult, { ok: true }>, f: Finding): boolean {
-    const command = `FINDING_FIX_ID=${f.id} FINDING_FIX_RULE=${f.rule} FINDING_FIX_FILE=${f.file} FINDING_FIX_PACK=${scan.packSha} npm run test:finding-fix:grounded`;
-    const budget = 'one maker lease, <= 10 minutes, <= 30k tokens, one checker lease; one file, <= 30 changed lines';
+  private propose(improvements: SelfImprovementService, scan: Extract<ScanResult, { ok: true }>, f: Finding, env: NodeJS.ProcessEnv): boolean {
+    // Maker shells can drop the image environment. Never interpolate arbitrary host paths into a shell command.
+    const scanner = env.FINDING_FIX_ESLINT_FROM === '/opt/finding-fix-eslint' ? 'FINDING_FIX_ESLINT_FROM=/opt/finding-fix-eslint ' : '';
+    const command = `${scanner}FINDING_FIX_ID=${f.id} FINDING_FIX_RULE=${f.rule} FINDING_FIX_FILE=${f.file} FINDING_FIX_PACK=${scan.packSha} npm run test:finding-fix:grounded`;
+    const budget = 'one maker lease, respect the daemon timeout (default 5 minutes), <= 30k tokens, one checker lease; one file, <= 30 changed lines';
     const description = `Fix only finding ${f.rule} at ${f.file}:${f.line}. Rule: ${scan.ruleDocs[f.rule] ?? f.rule}. `
       + `Flagged line (occurrence ${f.occurrence + 1} of this text in the file): \`${f.snippet}\` — ${f.message} `
       + `Edit only ${f.file}. Do not add suppression comments (eslint-disable, @ts-ignore, nosec, codeql[...]), do not touch tests, configs, ignore files or other files, and do not delete unrelated code. `
       + `RUNTIME COMMAND: from the repository root run \`${command}\` — it exits 0 when this finding is gone, the ${f.rule} count in the file dropped, no new finding of any pack rule appears in the file `
-      + `and the diff stays within 30 changed / 15 removed lines; lint, type-check and the changed tests run as the usual checks. ARTIFACT: the command's JSON line plus the one-file diff. BUDGET: ${budget}.`;
+      + `and the diff stays within 30 changed / 15 removed lines; the daemon runs lint, type-check and changed tests separately. Do not reinstall the scanner or repeat those checks. Report a missing scanner or pack mismatch as a blocker. ARTIFACT: the command's JSON line plus the one-file diff. BUDGET: ${budget}.`;
     return Boolean(improvements.generateFromGroundedGap({
       type: 'refactor',
       title: `Fix only finding ${f.rule} at ${f.file}:${f.line}`,

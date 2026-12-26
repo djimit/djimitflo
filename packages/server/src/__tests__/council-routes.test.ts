@@ -2,7 +2,7 @@ import express from 'express';
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { schema } from '../database/schema';
 import { createCouncilRoutes } from '../routes/council';
 import { errorHandler } from '../middleware/error-handler';
@@ -72,6 +72,43 @@ describe('Council routes', () => {
     });
     return { status: response.status, body: await response.json() };
   }
+
+  it('previews a bounded repair without dispatch, promotion or changes to the classification', async () => {
+    const classify = async (extra: Record<string, unknown> = {}) => (await request('/classify', {
+      method: 'POST', body: JSON.stringify({ description: 'refactor resource ledger', repair: { failure: 'test', retries: 0 }, ...extra }),
+    })).body;
+    try {
+      vi.stubEnv('REPAIR_ROUTING_MODE', 'off');
+      const original = await classify();
+      expect(original).not.toHaveProperty('repair_preview');
+      vi.stubEnv('REPAIR_ROUTING_MODE', 'on');
+      expect(await classify()).toEqual(original);
+      vi.stubEnv('REPAIR_ROUTING_MODE', 'shadow');
+      const { repair_preview, ...classification } = await classify();
+      expect(classification).toEqual(original);
+      expect(repair_preview).toMatchObject({
+        action: 'repair', model: 'qwen2.5:32b-instruct-q4_K_M', promote: false,
+        checks: ['development', 'held_out', 'independent_review'],
+      });
+      expect((await classify({ description: 'fix typo', repair: { failure: 'typecheck', retries: 0 } })).repair_preview)
+        .toMatchObject({ action: 'diagnose', model: 'openmythos-r16:latest' });
+      expect((await classify({ repair: { failure: 'timeout', retries: 0 } })).repair_preview.model).toBeNull();
+      for (const extra of [{ realtime: true }, { budget_constraint: 'low' }, { risk_class: 'high' },
+        { risk_class: 'critical' }, { description: 'production fix', risk_class: 'low' },
+        { repair: { failure: 'test', retries: 1 } }]) {
+        expect((await classify(extra)).repair_preview.action).toBe('defer');
+      }
+      for (const extra of [{ risk_class: '' }, { risk_class: false }, { risk_class: null }, { risk_class: 0 },
+        { budget_constraint: 'unknown' }, { realtime: 0 }, { privacy_sensitive: 'false' }, { domains: [1] }]) {
+        expect(await classify(extra)).not.toHaveProperty('repair_preview');
+      }
+      for (const repair of [null, {}, { failure: 'test' }, { failure: 'test', retries: -1 },
+        { failure: 'test', retries: '0' }, { failure: 'other', retries: 0 }]) {
+        expect(await classify({ repair })).not.toHaveProperty('repair_preview');
+      }
+      expect(modelRequests).toHaveLength(0);
+    } finally { vi.unstubAllEnvs(); }
+  });
 
   it('validates every route and completes a council session end to end', async () => {
     expect((await request('/sessions', { method: 'POST', body: '{}' })).status).toBe(400);

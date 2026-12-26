@@ -1,7 +1,13 @@
+import textGuardTemplate from './TextGuard.html?raw';
+import textGuardScript from './textguard-client.js?url&no-inline';
 import { Library } from 'lucide-react';
 import { api, type KnowledgeFitness, type KnowledgeOverview, type SkillCardsView } from '../lib/api';
 import { useResource } from '../hooks/useResource';
 import { fmt as num } from '../lib/format';
+
+// The release build opts into local preview. Explicit off or unknown modes stay hidden.
+const textGuardMode = import.meta.env.VITE_TEXTGUARD_MODE ?? (import.meta.env.PROD ? 'shadow' : 'off');
+const textGuardDocument = textGuardTemplate.replace('TEXTGUARD_SCRIPT_URL', textGuardScript);
 
 const fetchKnowledge = () => api.getKnowledgeOverview();
 const fetchSkills = () => api.getSkillCards();
@@ -21,6 +27,19 @@ export function KnowledgePage() {
         <Library className="w-7 h-7" />
         <h1 className="text-2xl font-bold">Knowledge</h1>
       </div>
+      {textGuardMode === 'shadow' && (
+        <details className="rounded-xl border p-3">
+          <summary className="cursor-pointer font-semibold">TextGuard · Tekst plakken en opschonen</summary>
+          <iframe
+            title="TextGuard"
+            className="mt-3 w-full rounded-lg border-0"
+            style={{ height: 'min(85vh, 960px)' }}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={textGuardDocument}
+          />
+        </details>
+      )}
       <p className="text-sm text-foreground-secondary">
         Discoveries from the fleet, the scout, the knowledge base and the operator's reading list; jev's relevance verdict on each; and what reached the panels. Last 30 days, read-only.
       </p>

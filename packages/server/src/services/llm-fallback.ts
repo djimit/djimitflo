@@ -21,6 +21,8 @@ export interface LlmEndpoint { id: string; kind: 'ollama' | 'openai'; baseUrl: s
 /** Token usage as the provider reported it; null = the provider did not say (never 0 by default). */
 export interface LlmUsage { tokensIn: number | null; tokensOut: number | null; provider: string; model: string }
 export interface GenerateOptions {
+  /** A comparison may only sample the original Ollama model and must not change live failover state. */
+  primaryProbe?: boolean;
   prompt: string; model: string; temperature?: number; maxTokens?: number; timeoutMs: number;
   /** B29: what the call is for (the caller's identity, e.g. 'self_improvement:refinement') and the experiment arm it runs
    *  in, recorded on the ledger row of every attempt. A call without one is recorded as 'untagged:generateText'. */
@@ -72,7 +74,7 @@ async function callEndpoint(endpoint: LlmEndpoint, options: GenerateOptions, fet
     });
     if (!response.ok) {
       // OLLAMA_AUTO_FAILOVER / PANEL_FALLBACK_RUNTIME: the body says whether this is the Ollama Cloud usage limit (off: unread, unchanged)
-      const limit = limitWatching() ? noteOllamaOutput(getLlmLedger(), await response.text().catch(() => ''), `llm:${options.purpose ?? 'untagged'}`) : null;
+      const limit = !options.primaryProbe && limitWatching() ? noteOllamaOutput(getLlmLedger(), await response.text().catch(() => ''), `llm:${options.purpose ?? 'untagged'}`) : null;
       throw new Error(`Ollama request failed: ${response.status}${limit ? ` ${limitMarker(limit)}` : ''}`);
     }
     // Ollama reports prompt_eval_count / eval_count; absent = unknown (null), never 0
@@ -106,7 +108,11 @@ export async function generateText(
   if (!deps.endpoints.length) throw new Error('no LLM endpoint configured (OLLAMA_URL unset)');
   const now = deps.now ?? Date.now;
   const fetchFn = deps.fetchFn ?? fetch;
-  const ordered = [...deps.endpoints].sort((a, b) => Number(isLlmEndpointDown(a.id, now())) - Number(isLlmEndpointDown(b.id, now())));
+  const primary = deps.endpoints[0];
+  if (options.primaryProbe && (primary.kind !== 'ollama' || primary.model || isLlmEndpointDown(primary.id, now()))) {
+    throw new Error('primary Ollama probe unavailable');
+  }
+  const ordered = options.primaryProbe ? [primary] : [...deps.endpoints].sort((a, b) => Number(isLlmEndpointDown(a.id, now())) - Number(isLlmEndpointDown(b.id, now())));
   const errors: string[] = [];
   for (const endpoint of ordered) {
     try {
@@ -116,12 +122,13 @@ export async function generateText(
         purpose: transportPurpose(options), callId: options.callId, experimentId: options.experimentId ?? null },
         () => callEndpoint(endpoint, options, fetchFn),
         (r) => (options.onUsage ? { outChars: r.text.length } : { outChars: r.text.length, tokensIn: r.tokensIn, tokensOut: r.tokensOut }));
-      downUntil.delete(endpoint.id);
+      if (!options.primaryProbe) downUntil.delete(endpoint.id);
       try { options.onUsage?.({ tokensIn: reply.tokensIn, tokensOut: reply.tokensOut, provider: endpoint.id, model }); } catch { /* usage never breaks the call */ }
       return reply.text;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       errors.push(endpoint === deps.endpoints[0] ? message : `${endpoint.id}: ${message}`);
+      if (options.primaryProbe) break;
       if (isQuotaFailure(message)) downUntil.set(endpoint.id, now() + QUOTA_BREAKER_MS);
       else if (isConnectivityFailure(message)) downUntil.set(endpoint.id, now() + BREAKER_MS);
     }

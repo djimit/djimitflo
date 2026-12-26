@@ -1,3 +1,4 @@
+import { embeddingFailure } from './learning-history';
 import type { Database } from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
@@ -84,7 +85,7 @@ const qdrantIntentOf = ({ task, content, machineId, agentType }: TaskContext): Q
  * Returns null (never throws) so a missing embedding model degrades the Qdrant
  * leg only; UAMS/OKF are unaffected.
  */
-async function embedText(text: string, model: string): Promise<number[] | null> {
+async function embedText(db: Database, text: string, model: string): Promise<number[] | null> {
   const base = (process.env.OLLAMA_URL || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
   const call = async (path: string, body: Record<string, unknown>): Promise<Response> =>
     fetch(`${base}${path}`, {
@@ -96,12 +97,13 @@ async function embedText(text: string, model: string): Promise<number[] | null> 
   try {
     let res = await call('/api/embed', { model, input: text });
     if (res.status === 404) res = await call('/api/embeddings', { model, prompt: text });
-    if (!res.ok) return null;
+    if (!res.ok) return embeddingFailure(db, res.status === 404 ? 'http_404'
+      : res.status >= 500 ? 'http_5xx' : res.status >= 400 ? 'http_4xx' : 'http_other');
     const payload = (await res.json()) as { embedding?: number[]; embeddings?: number[][] };
-    const vector = payload.embedding || payload.embeddings?.[0];
-    return vector?.length && vector.every((v) => Number.isFinite(v)) ? vector : null;
-  } catch {
-    return null;
+    const vector = payload?.embedding || payload?.embeddings?.[0];
+    return Array.isArray(vector) && vector.length && vector.every(Number.isFinite) ? vector : embeddingFailure(db, 'invalid_vector');
+  } catch (error) {
+    return embeddingFailure(db, isTimeout(error) ? 'timeout' : error instanceof SyntaxError ? 'invalid_json' : 'transport');
   }
 }
 
@@ -404,7 +406,7 @@ export class MemorySyncService {
     const model = intent?.model ?? memoryEmbedModel();
 
     try {
-      const vector = await embedText(`${taskId} ${content}`, model);
+      const vector = await embedText(this.db, `${taskId} ${content}`, model);
       if (!vector) {
         console.warn(`Qdrant sync skipped for task ${taskId}: embedding unavailable (set DJIMITFLO_EMBED_MODEL to a served model)`);
         return failed('embedding unavailable');
