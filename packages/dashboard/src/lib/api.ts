@@ -730,7 +730,8 @@ export type DraftPrs = { total: number | null; unsettled: number | null; by_sett
   rows: Array<{ run_id: string; lane: string; pr_url: string; pr_number: number | null; age_days: number; outcome: string | null; survived: boolean | null; auto_merge: string | null;
     settlement: LoopPrSettlementState; settlement_reason: string; settlement_terminal: boolean; settlement_age_days: number | null;
     /** open on GitHub (never polled = open): waits for the operator's merge or close; false = only waits or done (older servers: absent) */
-    needs_operator?: boolean }> };
+    needs_operator?: boolean;
+    retention_review?: { source_pr: number; cause: 'component_retired'; removal_commit: string } | null }> };
 export type DependencyLane = { mode: 'off' | 'shadow' | 'act'; effective_mode: 'off' | 'shadow' | 'act'; revoked_at: string | null; revoked_reason: string | null; max_per_day: number; merged_24h: number; open: number; rows: Array<{ pr_number: number; title: string; html_url: string | null; bump: string; age_days: number | null; check_state: string | null; decision: string; reason: string | null; updated_at: string }> };
 
 export type DecisionsInbox = {
@@ -1698,7 +1699,32 @@ export type CommonsStats = { proposals_latest_at?: string | null; failure_recurr
   grounding_stops?: Record<'no_refinement' | 'pending_panel' | 'panel_failed' | 'panel_backlog' | 'rejected' | 'goal' | 'maker' | 'outcome', number> | null;
   /** AC-03: per grounded child, what its panel said (services/honest-numbers.ts commonsChildOutcomes); null = could not be read */
   child_outcomes?: CommonsChildOutcomes | null; residents?: Array<{ agent: string; last: string }>; autopilot_idle?: boolean; guild?: Array<{ agent: string; groundings: number; valid: number; verified: number }> };
+export type CommonsContributionReview = {
+  responders?: Array<{ agent: string; responses: number; proposals: number; verified_status: number; goals: number }> | null;
+  agenda?: {
+    since: string; searches: number; repeats: number; recovered: number;
+    incomplete: number; evictions: number; repeat_ms: number;
+    six_hour?: { repeats: number; recovered: number; evictions: number; repeat_ms: number };
+  } | null;
+  gaps?: Array<{
+    reason: 'review_refinement' | 'more_evidence' | 'check_grounding' | 'question_only' | 'no_question';
+    total: number;
+    ids: string[];
+  }> | null;
+  mode: 'shadow';
+  start: string;
+  end: string;
+  counts: Record<string, number> | null;
+  queue: Array<{
+    id: string;
+    status: 'needs_grounding' | 'needs_more_evidence';
+    reason: 'validated_target' | 'has_evidence' | 'needs_evidence';
+    age_days: number;
+    refs: number;
+  }> | null;
+};
 export type SocialCommons = { agents: SocialAgentPresence[]; threads: SocialThread[]; total_threads?: number; stats?: CommonsStats;
+  contribution_review?: CommonsContributionReview;
   thread_counts?: Record<CommonsThreadKind, number>;
   page?: { kind: CommonsThreadKind | 'all'; limit: number; offset: number; total: number; has_more: boolean };
   /** AC-10: null = could not be read on this server */
@@ -2279,6 +2305,10 @@ class ApiClient {
   async getImprovementProposals(status?: ImprovementProposal['status']): Promise<{ proposals: ImprovementProposal[] }> {
     const query = status ? `?status=${encodeURIComponent(status)}` : '';
     return this.request(`/self-improve/proposals${query}`);
+  }
+
+  async getImprovementProposal(id: string): Promise<ImprovementProposal> {
+    return this.request(`/self-improve/proposals/${encodeURIComponent(id)}`);
   }
 
   async approveImprovementProposal(id: string): Promise<{ proposal: ImprovementProposal; goalCreated: boolean }> {
@@ -3197,7 +3227,7 @@ export type ImprovementProposal = {
   description: string;
   rationale: string;
   source: 'reflection' | 'invention' | 'gap_analysis' | 'feedback' | 'refinement';
-  status: 'proposed' | 'scheduled' | 'executing' | 'verified' | 'evaluating' | 'applied' | 'rejected' | 'no_change' | 'regressed' | 'needs_more_evidence';
+  status: 'proposed' | 'scheduled' | 'executing' | 'verified' | 'evaluating' | 'applied' | 'rejected' | 'no_change' | 'regressed' | 'needs_more_evidence' | 'needs_grounding' | 'archived' | 'infra_failed';
   priority: number;
   evidenceRefs: string[];
   panelId: string | null;

@@ -1,3 +1,5 @@
+import { repairEvidence, repairShadow } from './repair-evidence';
+import { historyReport, historyShadow } from './learning-history';
 import { postGoalForecastScores } from './forecast-post-goal';
 import { makerForecastScore } from './maker-forecast';
 import type { Database } from 'better-sqlite3';
@@ -76,10 +78,12 @@ import { loopStopConditionEvidence } from './loop-stop-conditions';
  * Aggregates only: no prompts, diffs, tokens or hosts.
  */
 export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
+  { name: 'VITE_TEXTGUARD_MODE', acting: false }, // dashboard build only, no loop effect
   { name: 'UX_NAVIGATION_DISCOVERY_MODE', acting: false }, // dashboard navigation UI only (routes/health.ts); no loop decision reads it
   { name: 'SKILL_FIRST_MODE', acting: true },
   { name: 'DJIMITSEC_SCAN_MODE', acting: true },
   { name: 'DJIMITSEC_SCAN_TRIGGERS', acting: true },
+  { name: 'OPENCODE_MEMORY_MODE', acting: false },
   { name: 'RUNTIME_PROCESS_GROUP_KILL', acting: true },
   { name: 'LOOP_BANDIT_ENABLED', acting: true }, { name: 'LOOP_BANDIT_SPECIES', acting: true }, { name: 'LOOP_BANDIT_MAX_SHARE', acting: true },
   { name: 'LOOP_EVOLVE_ENABLED', acting: true }, { name: 'LOOP_EVOLVE_SPECIES', acting: true },
@@ -134,9 +138,14 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'LANE_POLICY_MODE', acting: false },
   { name: 'KNOWLEDGE_GAP_MODE', acting: false },
   { name: 'EVOLUTION_FEEDBACK_MODE', acting: false },
+  { name: 'COMMONS_CONTRIBUTION_REVIEW_MODE', acting: false },
+  { name: 'NEEDS_GROUNDING_TRIAGE_ENABLED', acting: true }, { name: 'COMMONS_AGENDA_GROUNDING', acting: true },
   { name: 'COMMONS_EVIDENCE_ROOM_MODE', acting: false },
   { name: 'COMMONS_FALSIFIER_MODE', acting: false },
+  { name: 'RETENTION_REVIEW_MODE', acting: false },
+  { name: 'COMMONS_APPROVAL_CONTEXT_MODE', acting: false },
   { name: 'COMMONS_INVESTIGATION_MODE', acting: false },
+  { name: 'COMMONS_TARGET_TO_MAKER', acting: true },
   { name: 'ASG_MODE', acting: true },
   { name: 'SETTLEMENT_EXECUTION_MODE', acting: true },
   { name: 'JEV_CHALLENGER_MODEL', acting: false },
@@ -163,13 +172,17 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'SKILL_ROUTE_MODE', acting: true },
   { name: 'SKILL_VALIDATION_REQUIRES_TESTS', acting: true },
   { name: 'SKILL_ARTIFACT_EVOLUTION_MODE', acting: true },
+  { name: 'TELEGRAM_D5_DIGEST_ONLY', acting: true }, { name: 'TELEGRAM_GOAL_TITLE_ENABLED', acting: true },
+  { name: 'CONTENT_DRAFT_CALL_LINK_MODE', acting: false },
   { name: 'EGRESS_CLASS_MODE', acting: false },
   // re-20261105 E17 / P1-8: acting flags that were in no registry, or filed as non-evolution although they steer the loop
   { name: 'PROPOSAL_GROUNDING_REQUIRED', acting: true }, { name: 'SELF_IMPROVEMENT_GOAL_ON_APPROVE', acting: true },
   { name: 'REMOTE_MAKER_ENABLED', acting: true }, { name: 'GOVERNANCE_GATE_ENABLED', acting: true }, { name: 'LOOP_DAEMON_AUTOMATED_SECURITY_CHECKER_ENABLED', acting: true },
-  { name: 'MUTATION_GAP_ENABLED', acting: true }, { name: 'MUTATION_GAP_MAX_PER_DAY', acting: true },
+  { name: 'MUTATION_GAP_ENABLED', acting: true }, { name: 'MUTATION_GAP_MAX_PER_DAY', acting: true }, { name: 'MUTATION_LOC_CAP_MODE', acting: true },
   { name: 'TEST_GAP_SOURCE_ENABLED', acting: true }, { name: 'TEST_GAP_EXPORTS_ENABLED', acting: true }, { name: 'TEST_GAP_PACKAGES_ENABLED', acting: true }, { name: 'TEST_GAP_DASHBOARD_ENABLED', acting: true }, { name: 'TEST_GAP_MAX_PER_DAY', acting: true },
   // judgmentMode() builds TYPESAFE_<judgment id>_MODE at run time (TYPESAFE_PROPOSAL_PRESCREEN_MODE is listed above)
+  { name: 'KB_SEMANTIC_MODE', acting: false },
+  { name: 'KB_CANDIDATE_EVIDENCE_MODE', acting: false },
   { name: 'TYPESAFE_KB_PASSAGE_RELEVANCE_MODE', acting: true }, { name: 'TYPESAFE_DECISION_CONTEXT_MODE', acting: true },
   { name: 'TYPESAFE_DISCOVERY_RELEVANCE_MODE', acting: true }, { name: 'TYPESAFE_REFLECTION_TRIAGE_MODE', acting: true },
   { name: 'TYPESAFE_COMMONS_CONTRIBUTION_MODE', acting: true }, { name: 'TYPESAFE_FAILURE_CAUSE_MODE', acting: true },
@@ -177,6 +190,8 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'FLEET_SHELL_ENABLED', acting: true },
   { name: 'OPENCODE_BRAKE_CACHE_READ_WEIGHT', acting: true },
   { name: 'BENCHMARK_SCHEDULE_MODE', acting: false },
+  { name: 'REPAIR_ROUTING_MODE', acting: false },
+  { name: 'LEARNING_HISTORY_MODE', acting: false },
   { name: 'LOOP_STOP_CONDITIONS_MODE', acting: false }, // M2: shadow evaluation of loop contracts' stop_conditions; records only, stops nothing
 ];
 
@@ -275,6 +290,7 @@ export function inferenceEvidence(db: Database, since: string, env: NodeJS.Proce
       quarantined: count('SELECT COUNT(*) AS n FROM specialist_review_quarantine WHERE model LIKE ? AND created_at >= ?'),
       note: `fallback reviews (model ${PANEL_FALLBACK_PREFIX}<model>, reviewer ':panel_fallback') pass the same validation/quarantine and are excluded from panel calibration` },
     budget: budgetEvidence(db, env, now),
+    ...(repairShadow(env) ? { repair_preview: repairEvidence(db, since, env, now) } : {}),
   };
 }
 
@@ -600,6 +616,7 @@ export function buildEvolutionEvidence(db: Database, env: NodeJS.ProcessEnv = pr
     experiments,
     // G3.5: per learning mechanism the effect + CI its experiment's evidence already computes, status, 'loops closed k/N' (read-only)
     learning_ledger: ledger,
+    ...(historyShadow(env) ? { learning_history: historyReport(db) } : {}),
     // P0-3 (FLEET_EVENT_SIGNATURES): agent.outcome signature verdicts per host (window) and the host key list, no secrets (read-only)
     fleet_signatures: fleetSignatureEvidence(db, env, since),
     // AR5 (COMMONS_FALSIFIER_MODE, shadow): evidence-room tests red at base → green on a later main, per agent; insufficient below n 5
@@ -647,14 +664,14 @@ export function buildEvolutionEvidence(db: Database, env: NodeJS.ProcessEnv = pr
 }
 
 /**
- * The evidence route's cache: one build per (db, window, ope) for EVIDENCE_CACHE_MS. A build reads ~2 500 statements and
+ * The evidence route's cache: one build per (db, window, ope, history mode) for EVIDENCE_CACHE_MS. A build reads ~2 500 statements and
  * blocks the event loop for seconds; the page polls, the numbers move on the scale of minutes. `fresh` rebuilds now.
  */
 export const EVIDENCE_CACHE_MS = 5 * 60_000;
 const evidenceCache = new WeakMap<Database, Map<string, { at: number; value: ReturnType<typeof buildEvolutionEvidence> }>>();
 export function cachedEvolutionEvidence(db: Database, env: NodeJS.ProcessEnv = process.env, now = Date.now(), days = 30,
   opts: { ope?: boolean; fresh?: boolean } = {}): ReturnType<typeof buildEvolutionEvidence> {
-  const key = `${Math.min(90, Math.max(1, Math.floor(days) || 30))}|${opts.ope ? 1 : 0}`;
+  const key = `${Math.min(90, Math.max(1, Math.floor(days) || 30))}|${opts.ope ? 1 : 0}|${historyShadow(env) ? 1 : 0}|${repairShadow(env) ? 1 : 0}`;
   let byKey = evidenceCache.get(db);
   if (!byKey) { byKey = new Map(); evidenceCache.set(db, byKey); }
   const hit = byKey.get(key);

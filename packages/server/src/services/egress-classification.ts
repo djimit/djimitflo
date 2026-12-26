@@ -55,10 +55,20 @@ function hostOf(url: string | undefined): string | null {
   try { return new URL(url).hostname; } catch { return null; }
 }
 
+interface RouteEvidence { model_origin?: 'ollama_cloud_alias'; executor?: null }
+
 /** Host and destination class of one recorded call. A ':cloud' model with no provider is an Ollama Cloud model (panel review). */
-export function resolveDestination(call: { provider?: string | null; model?: string | null }, env: NodeJS.ProcessEnv = process.env): { host: string | null; cls: DestinationClass } {
+export function resolveDestination(call: { provider?: string | null; model?: string | null }, env: NodeJS.ProcessEnv = process.env): { host: string | null; cls: DestinationClass } & RouteEvidence {
   const provider = (call.provider ?? '').trim();
-  const at = (host: string | null) => ({ host, cls: host ? classifyHost(host) : 'unknown' as DestinationClass });
+  const ollamaAlias = (provider === 'ollama' || provider.startsWith('ollama:')) && /:cloud$/i.test(call.model?.trim() ?? '');
+  const at = (host: string | null) => {
+    const cls: DestinationClass = host ? classifyHost(host) : 'unknown';
+    // The local Ollama endpoint can delegate this alias; the ledger cannot identify its executor.
+    if (ollamaAlias && (cls === 'local' || cls === 'unknown')) {
+      return { host, cls: 'unknown' as const, model_origin: 'ollama_cloud_alias' as const, executor: null };
+    }
+    return { host, cls };
+  };
   const host = hostOf(provider.replace(/^(ollama|openai):/, ''));
   if (host) return at(host);
   const named = NAMED[provider];
@@ -133,12 +143,12 @@ export function dataClassOfSource(consumer: string, source: string | null | unde
   return dataClassOf(consumer);
 }
 
-export interface EgressJudgment { host: string | null; dest: DestinationClass; data: DataClassification; source: string | null; would_deny: boolean }
+export interface EgressJudgment extends RouteEvidence { host: string | null; dest: DestinationClass; data: DataClassification; source: string | null; would_deny: boolean }
 export function egressJudgment(call: { consumer: string; provider?: string | null; model?: string | null; dataSource?: string | null }, env: NodeJS.ProcessEnv = process.env): EgressJudgment {
-  const { host, cls } = resolveDestination(call, env);
+  const { host, cls, ...routeEvidence } = resolveDestination(call, env);
   const data = dataClassOfSource(call.consumer, call.dataSource);
   const privateData = data === DataClassification.CONFIDENTIAL || data === DataClassification.RESTRICTED;
-  return { host, dest: cls, data, source: call.dataSource ?? null, would_deny: privateData && cls !== 'local' };
+  return { host, ...routeEvidence, dest: cls, data, source: call.dataSource ?? null, would_deny: privateData && cls !== 'local' };
 }
 
 /** egress_class column value for a ledger row; null when the flag is off (no judgment recorded). */

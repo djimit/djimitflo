@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { ContributionReview } from './agent-commons/ContributionReview';
+import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { fireEvent, render } from '@testing-library/react';
+import { api, type ImprovementProposal } from '../lib/api';
 import type { CommonsProposalDisposition, CommonsProposalPolicy, SocialAgentPresence, SocialMessage, SocialThread } from '../lib/api';
 import { agentHue, Constellation, CONSTELLATION_LEGEND, ConstellationEdgeTable, Conversation, GroundedChildOutcomes, layoutConstellation, luredAgents, ProposalPolicyBanner, ReadinessTable, resolveActiveThread, runtimeParticipation } from './AgentCommonsPage';
 
@@ -214,4 +217,81 @@ it('UX-28: the split-out agent list labels presence in English and lists every a
   const html = renderToStaticMarkup(createElement(AgentList, { agents: [agents[0], { ...agents[1], capabilities: ['research'] }], focusAgent: null, onFocus: () => undefined }));
   for (const text of ['>A<', '>B<', '>codex<', '>silent<', '>research<']) expect(html).toContain(text);
   expect(renderToStaticMarkup(createElement(AgentList, { agents: [{ ...agents[0], runtime: null }], focusAgent: null, onFocus: () => undefined }))).toContain('>present<');
+});
+
+describe('shadow contribution review', () => {
+  const window = { mode: 'shadow' as const, start: '2026-12-15', end: '2026-12-22' };
+
+  it('hides absent review data and distinguishes unavailable data from an empty queue', () => {
+    expect(renderToStaticMarkup(createElement(ContributionReview, {}))).toBe('');
+    const html = renderToStaticMarkup(createElement(ContributionReview, { review: { ...window, counts: null, queue: null } }));
+    expect(html).toContain('Counts unavailable');
+    expect(html).toContain('Backlog unavailable');
+    const empty = renderToStaticMarkup(createElement(ContributionReview, { review: { ...window, counts: {}, queue: [] } }));
+    expect(empty).toContain('No suggestions');
+    expect(empty).toContain('Unknown');
+  });
+
+  it('renders measured zeroes and escapes proposal IDs in the manual backlog', () => {
+    const html = renderToStaticMarkup(createElement(ContributionReview, { review: {
+      ...window, counts: { responses: 0, 'decision/rate_limited': 3 },
+      queue: [{ id: '<proposal>', status: 'needs_grounding', reason: 'validated_target', age_days: 9, refs: 2 }],
+    } }));
+    for (const value of ['>0<', '>3<', '&lt;proposal&gt;', 'Needs grounding', 'Previously validated target', '9d old', '2 refs', window.start, window.end]) expect(html).toContain(value);
+  });
+});
+
+it('loads the selected proposal only on inspection and removes details when its queue row disappears', async () => {
+  const proposal: ImprovementProposal = {
+    id: 'item/1', type: 'feature', title: '<title>', description: 'Recorded description for GraphStore', rationale: '',
+    source: 'reflection', status: 'proposed', priority: 1, evidenceRefs: ['ref-1'], panelId: null,
+    approvedBy: null, refinedAt: null, refinedFromId: null, createdAt: '', updatedAt: '',
+  };
+  const fetchDetail = vi.spyOn(api, 'getImprovementProposal').mockResolvedValue(proposal);
+  const review = { mode: 'shadow' as const, start: '', end: '', counts: null,
+    queue: [{ id: proposal.id, status: 'needs_grounding' as const, reason: 'has_evidence' as const, age_days: 1, refs: 1 }] };
+  const ui = render(createElement(ContributionReview, { review }));
+  try {
+    expect(fetchDetail).not.toHaveBeenCalled();
+    fireEvent.click(ui.getByRole('button', { name: 'Inspect proposal item/1' }));
+    expect(fetchDetail).toHaveBeenCalledWith('item/1');
+    expect(await ui.findByText('<title>')).toBeTruthy();
+    expect(ui.getByText('Recorded description for GraphStore')).toBeTruthy();
+    expect(ui.getByRole('note').textContent).toContain('Confirm which repository');
+    expect(ui.getByText(/Evidence references · ref-1/)).toBeTruthy();
+    ui.rerender(createElement(ContributionReview, { review: { ...review, queue: [] } }));
+    expect(ui.queryByText('<title>')).toBeNull();
+  } finally {
+    ui.unmount();
+    fetchDetail.mockRestore();
+  }
+});
+
+it('shows cohort gaps separately and labels a partial sample', () => {
+  const html = renderToStaticMarkup(createElement(ContributionReview, { review: {
+    mode:'shadow',start:'2026-12-15',end:'2026-12-22',counts:{},queue:[],
+    gaps:[{reason:'review_refinement',total:11,ids:['child']}],
+  } }));
+  for (const label of ['Review the existing refinement','1 of 11','Inspect proposal child']) expect(html).toContain(label);
+});
+
+it('reports new evidence after a miss separately from repeat costs', () => {
+  const review = {mode:'shadow' as const,start:'',end:'',counts:null,queue:null};
+  const renderAgenda = (agenda: import('../lib/api').CommonsContributionReview['agenda']) =>
+    renderToStaticMarkup(createElement(ContributionReview,{review:{...review,agenda}}));
+  expect(renderAgenda(undefined)).not.toContain('Grounding searches');
+  expect(renderAgenda(null)).toContain('No recent observations');
+  const html = renderAgenda({since:'2026-12-22',searches:4,incomplete:1,recovered:1,repeats:1,evictions:0,repeat_ms:12});
+  expect(html).toContain('12 ms');
+  expect(html).toContain('Skipping retries could hide newly available files');
+});
+
+it('separates responder links from agent selection and reports longer-window recoveries', () => {
+  const html = renderToStaticMarkup(createElement(ContributionReview,{review:{
+    mode:'shadow',start:'',end:'',queue:[],counts:{responder_count:1,ambiguous_origins:2},
+    responders:[{agent:'<peer>',responses:3,proposals:1,goals:0,verified_status:0}],
+    agenda:{since:'today',searches:2,incomplete:0,repeats:0,recovered:0,evictions:0,repeat_ms:0,
+      six_hour:{repeats:0,recovered:1,evictions:0,repeat_ms:0}},
+  }}));
+  for (const label of ['&lt;peer&gt;','Ambiguous origins: 2','Six-hour comparison','Skipping retries could hide']) expect(html).toContain(label);
 });

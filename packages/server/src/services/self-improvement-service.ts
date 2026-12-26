@@ -362,6 +362,37 @@ export class SelfImprovementService {
   }
 
   /**
+   * Operator re-panel of a proposal that was parked before the retry above existed: its panel holds no valid review, so the
+   * idea was never judged (prod: 10 of 21 grounded Commons children). Also reopens one that queue hygiene archived as parked.
+   * Same reset as the first failure above and it counts as that one retry: the `panel_failed` record written here sends a
+   * second all-failure panel to infra_failed. The proposal goes back to 'proposed'; the normal panel decides, no gate is skipped.
+   */
+  repanelMachineFailed(id: string, actor: string, reason: string): ImprovementProposal {
+    if (!actor.trim()) throw new Error('SELF_IMPROVEMENT_REPANEL_ACTOR_REQUIRED');
+    if (reason.trim().length < 5) throw new Error('SELF_IMPROVEMENT_REPANEL_REASON_REQUIRED');
+    const proposal = this.getImprovement(id);
+    const hygieneArchived = proposal.status === 'archived' && proposal.evidenceRefs.some((ref) => ref.startsWith('hygiene:parked_'));
+    if (proposal.status !== 'needs_more_evidence' && !hygieneArchived) throw new Error('SELF_IMPROVEMENT_REPANEL_STATUS_NOT_ALLOWED');
+    const panelId = proposal.panelId;
+    if (!panelId || !this.panels.allReviewsMachineFailed(panelId)) throw new Error('SELF_IMPROVEMENT_REPANEL_PANEL_HAS_VERDICT');
+    if (this.db.prepare("SELECT 1 FROM judgments WHERE judgment = 'panel_failed' AND subject_id = ? LIMIT 1").get(id)) throw new Error('SELF_IMPROVEMENT_REPANEL_ALREADY_RETRIED');
+    try {
+      this.db.transaction(() => {
+        this.db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
+          VALUES (?, 'panel_failed', 'self_improvement', ?, ?, 'enforce', 'infra', ?, ?)`)
+          .run(randomUUID(), id, panelId, `infra: every specialist review failed to generate or parse; panel reset for one retry by ${actor.trim()}: ${reason.trim().slice(0, 200)}`, new Date().toISOString());
+        this.panels.resetMachineFailedReviews(panelId);
+        this.transition(id, 'proposed');
+      })();
+    } catch (error) {
+      // the partial unique fingerprint index: an active proposal with the same fingerprint already exists
+      if (error instanceof Error && /UNIQUE constraint/i.test(error.message)) throw new Error('SELF_IMPROVEMENT_REPANEL_DUPLICATE_ACTIVE');
+      throw error;
+    }
+    return this.getImprovement(id);
+  }
+
+  /**
    * D5: the pre-screen (enforce mode) parks a confident 'no' before any panel review. Audited as a `prescreen_park` judgment
    * whose reason starts with `prescreen:` — that row is what makes the parked proposal requeue-able (D2) and keeps it out of
    * dissent refinement (it has no panel dissent). Only from 'proposed'; null when the proposal moved on meanwhile.

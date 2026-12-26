@@ -1,3 +1,4 @@
+import { historyShadow, observeExperience } from './learning-history';
 import type { Database } from 'better-sqlite3';
 
 export interface ExperienceResult {
@@ -16,6 +17,7 @@ export interface ExperienceResult {
 }
 
 interface LoopRunRow {
+  metadata?: string;
   id: string;
   goal_id: string | null;
   status: string;
@@ -28,6 +30,7 @@ interface GoalRow {
 }
 
 interface LeaseRow {
+  id?: string;
   loop_run_id: string;
   role: string;
   runtime: string;
@@ -79,7 +82,9 @@ export class ExperienceRetrievalService {
   }
 
   async indexRun(loopRunId: string, options: { certified?: boolean; lessons?: string[] } = {}): Promise<void> {
-    const run = this.db.prepare('SELECT id, goal_id, status, created_at FROM loop_runs WHERE id = ?').get(loopRunId) as LoopRunRow | undefined;
+    const shadow = historyShadow();
+    const run = this.db.prepare(shadow ? 'SELECT id, goal_id, status, created_at, metadata FROM loop_runs WHERE id = ?'
+      : 'SELECT id, goal_id, status, created_at FROM loop_runs WHERE id = ?').get(loopRunId) as LoopRunRow | undefined;
     if (!run) return;
 
     let objective = run.id;
@@ -88,7 +93,8 @@ export class ExperienceRetrievalService {
       if (goal) objective = goal.objective;
     }
 
-    const leases = this.db.prepare('SELECT loop_run_id, role, runtime, capability_id, status, metadata FROM worker_leases WHERE loop_run_id = ?').all(loopRunId) as LeaseRow[];
+    const leases = this.db.prepare(shadow ? 'SELECT id, loop_run_id, role, runtime, capability_id, status, metadata FROM worker_leases WHERE loop_run_id = ?'
+      : 'SELECT loop_run_id, role, runtime, capability_id, status, metadata FROM worker_leases WHERE loop_run_id = ?').all(loopRunId) as LeaseRow[];
     // Review leases are evidence about a maker, not additional executions.
     const makers = leases.filter(l => l.role === 'maker' && (l.status === 'completed' || l.status === 'failed'));
     const primaryMaker = makers.find(l => l.status === 'completed') || makers[0];
@@ -112,6 +118,7 @@ export class ExperienceRetrievalService {
       'INSERT OR REPLACE INTO experience_embeddings (run_id, objective, outcome, retries, runtime, capability_id, lessons, total_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(loopRunId, objective, outcome, retries, runtime, capabilityId, JSON.stringify(options.lessons || []), totalTokens, run.created_at);
 
+    if (shadow) observeExperience(this.db, run, makers, outcome, options.lessons ?? []);
     try {
       await this.upsertToQdrant(loopRunId, objective, outcome);
     } catch { /* best-effort */ }

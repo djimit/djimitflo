@@ -211,6 +211,21 @@ describe('finding-fix lane source', () => {
     expect(JSON.parse(row.a)).toMatchObject({ total: null, by_rule: null });
   });
 
+  it('includes the image scanner in maker commands even when the maker environment is clean', () => {
+    // Discover with local dev dependencies while simulating the production scanner setting.
+    write('discover.mjs', `import { execFileSync } from 'node:child_process';
+      delete process.env.FINDING_FIX_ESLINT_FROM;
+      process.stdout.write(execFileSync(process.execPath, [${JSON.stringify(SCRIPT)}, ...process.argv.slice(2)]));`);
+    const e = env({ FINDING_FIX_LANE: 'on', FINDING_FIX_GATE_SCRIPT: path.join(repo, 'discover.mjs'),
+      FINDING_FIX_ESLINT_FROM: '/opt/finding-fix-eslint' });
+    expect(lane().run(new Date(), e).created).toBe(1);
+    const [first] = proposals();
+    const g = JSON.parse(first.g);
+    expect(g.runtimeCommand).toMatch(/^FINDING_FIX_ESLINT_FROM=\/opt\/finding-fix-eslint FINDING_FIX_ID=/);
+    expect(g.acceptanceTest).toBe(g.runtimeCommand);
+    expect(first.description).toContain(g.runtimeCommand);
+  });
+
   it('on: one in flight, two per day, a finding never proposed twice; the run gets the gate env and the 60-line diff cap', () => {
     // rows get the real creation time (datetime('now')), so the lane's daily window must use the real clock too (pinned dates expired on 2026-10-21)
     const now = new Date();
@@ -225,6 +240,7 @@ describe('finding-fix lane source', () => {
     expect(first.description).toContain("throw new Error('load failed');");
     const refs = JSON.parse(first.refs) as string[];
     expect(refs).toEqual(expect.arrayContaining([expect.stringMatching(/^finding-fix:primary\/[0-9a-f]{16}$/), 'finding-rule:preserve-caught-error', `finding-file:${TARGET}`, expect.stringMatching(/^finding-pack:[0-9a-f]{16}$/)]));
+    expect(JSON.parse(first.g).runtimeCommand).toMatch(/^FINDING_FIX_ID=/);
     expect(JSON.parse(first.g).runtimeCommand).toContain('npm run test:finding-fix:grounded');
     expect(oracleLaneSkipsPanel({ source: 'gap_analysis', evidenceRefs: refs }, { ORACLE_LANES_SKIP_PANEL: 'true' })).toBe(false);
 

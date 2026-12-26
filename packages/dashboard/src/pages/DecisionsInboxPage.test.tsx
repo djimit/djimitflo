@@ -210,3 +210,18 @@ it('auto-requeue off or an older server: no policy note; a failed policy query r
   const html = renderToStaticMarkup(<MemoryRouter><RequeueAutoNote auto={null} /></MemoryRouter>);
   expect(html).toContain('unknown');
 });
+
+it('links the reviewed source of a class hold and distinguishes an unreviewed loss', async () => {
+  const sha = '3a4445b942cb88a7a0367f3b8103c72719aeb227';
+  vi.spyOn(api, 'getDraftPrs').mockResolvedValueOnce({ total: 2, unsettled: 1, by_settlement: null, closed_unmerged: 0, rows: [
+    draftRow({ run_id: 'held', pr_number: 1372, auto_merge: 'revoked_hold',
+      retention_review: { source_pr: 1200, cause: 'component_retired', removal_commit: sha } }),
+    draftRow({ run_id: 'loss', pr_number: 9999, settlement: 'SETTLED_REGRESSED', retention_review: null }),
+  ] });
+  render(<DraftPrsSection />);
+  expect(await screen.findByText(/Class hold trigger/)).toBeTruthy();
+  expect(screen.getByRole('link', { name: '#1200' }).getAttribute('href')).toBe('https://github.com/djimit/djimitflo/pull/1200');
+  expect(screen.getByRole('link', { name: '3a4445b9' }).getAttribute('href')).toBe('https://github.com/djimit/djimitflo/commit/' + sha);
+  expect(screen.getByText('Cause unreviewed')).toBeTruthy();
+  expect(screen.getByText('revoked hold')).toBeTruthy();
+});

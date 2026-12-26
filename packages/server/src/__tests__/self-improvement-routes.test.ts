@@ -116,4 +116,25 @@ describe('self-improvement routes', () => {
     expect(latest.status).toBe(200);
     expect(await latest.json()).toMatchObject({ totalClaims: 1, source: 'api', applied: false });
   });
+
+  it('re-panels a parked proposal whose panel has no valid review, as the authenticated operator', async () => {
+    const { SelfImprovementAgentReviewService } = await import('../services/self-improvement-agent-review-service');
+    db.exec(`CREATE TABLE IF NOT EXISTS judgments (id TEXT PRIMARY KEY, judgment TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
+      state_hash TEXT NOT NULL, mode TEXT NOT NULL, decision TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL)`);
+    const service = new SelfImprovementService(db);
+    const [proposal] = service.generateFromReflection({ whatFailed: [], lessonsLearned: [], proposedImprovements: ['Fix error handling in the loop worker'] });
+    const reviewer = new SelfImprovementAgentReviewService(db, async () => 'garbage');
+    await reviewer.reviewMissingSpecialists(proposal.panelId!, 'run-1');
+    await reviewer.reviewMissingSpecialists(proposal.panelId!, 'run-2');
+    db.prepare("UPDATE self_improvements SET status = 'needs_more_evidence' WHERE id = ?").run(proposal.id);
+    const post = (id: string, body: unknown) => fetch(`${baseUrl}/proposals/${id}/repanel`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+    expect((await post(proposal.id, {})).status).toBe(400);
+    expect((await post('missing', { reason: 'panel never answered' })).status).toBe(404);
+    const ok = await post(proposal.id, { reason: 'panel never answered' });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).status).toBe('proposed');
+    expect((db.prepare("SELECT reason FROM judgments WHERE judgment = 'panel_failed' AND subject_id = ?").get(proposal.id) as { reason: string }).reason).toContain('by route-admin: panel never answered');
+    expect((await post(proposal.id, { reason: 'panel never answered' })).status).toBe(409);
+  });
 });

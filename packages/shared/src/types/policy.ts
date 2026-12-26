@@ -158,6 +158,15 @@ export interface ApprovalContext {
   runtime: string | null;
   working_directory: string | null;
   prompt_preview: string | null;
+  research?: {
+    review_status: string;
+    replies: number;
+    accepted_checks: number;
+    adverse_checks: number;
+    review_scope: 'proposal' | 'parent';
+    goal_token_limit: number | null;
+    checker_runtime: string | null;
+  };
 }
 
 export interface RiskAssessment {
