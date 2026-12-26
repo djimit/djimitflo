@@ -9,6 +9,7 @@ import { IntegrationInboxService } from '../services/integration-inbox-service';
 import { ComplianceAuditService } from '../services/compliance-audit-service';
 import { GithubPrReviewService } from '../services/github-pr-review-service';
 import { LoopService } from '../services/loop-service';
+import { WorkItemService } from '../services/work-item-service';
 import { markSyntheticRun } from '../services/synthetic-runs';
 import { createError } from '../middleware/error-handler';
 import type { DjimitSecTriggerService } from '../services/djimitsec-trigger-service';
@@ -20,6 +21,7 @@ const issuePayload = z.object({
     number: z.number().int().positive(), title: z.string().trim().min(1).max(256),
     body: z.string().max(200_000).nullable().optional(), html_url: z.string().max(2048).optional(),
     labels: z.array(z.union([z.string(), z.object({ name: z.string() })])).max(1000).default([]),
+    user: z.object({ login: z.string().max(100) }).nullable().optional(),
   }),
   label: z.object({ name: z.string() }).nullable().optional(),
 });
@@ -61,6 +63,17 @@ function configuredRepository(name: string): string | null {
   } catch { return null; }
 }
 
+/**
+ * GITHUB_TRUSTED_ISSUE_AUTHORS (comma-separated GitHub logins, default empty = nobody): an issue OPENED by one of these
+ * accounts becomes a goal at intake, so the loop daemon picks it up without the operator's convert-to-goal step. Every
+ * other issue keeps waiting for the operator. The login comes from the HMAC-verified payload; the repository is public,
+ * so this list must hold accounts whose issue text is as trusted as an operator's own goal. Later gates are unchanged.
+ */
+function trustedIssueAuthor(login: string | undefined): boolean {
+  const trusted = (process.env.GITHUB_TRUSTED_ISSUE_AUTHORS || '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean);
+  return Boolean(login) && trusted.includes(login!.toLowerCase());
+}
+
 function validSignature(body: Buffer, signature: string | undefined, secret: string): boolean {
   if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) return false;
   const expected = Buffer.from(createHmac('sha256', secret).update(body).digest('hex'));
@@ -73,6 +86,7 @@ export function createGitHubWebhookRoutes(db: Database, scanTriggers?: () => Dji
   router.use(rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-8', legacyHeaders: false }));
   router.use(raw({ type: 'application/json', limit: '256kb', inflate: false }));
   const inbox = new IntegrationInboxService(db);
+  const workItems = new WorkItemService(db);
   const audit = new ComplianceAuditService(db);
   const loops = new LoopService(db);
   const prReview = new GithubPrReviewService(db, loops);
@@ -127,10 +141,13 @@ export function createGitHubWebhookRoutes(db: Database, scanTriggers?: () => Dji
           risk_class: riskClass, recommended_loop: 'repo-maintenance-loop',
           metadata: { github: { delivery_id: deliveryId, labels, issue_url: issue.html_url }, repository_path: repositoryPath, external_content: true },
         });
-        const response = { status: 'imported', delivery_id: deliveryId, source_ref: sourceRef, work_item_id: imported.work_item.id, created: imported.created, execution_started: false, operator_review_required: true };
+        // 'opened' only: the text of a later 'labeled' delivery may have been edited by someone other than the author
+        const autoPlan = action === 'opened' && imported.created && trustedIssueAuthor(issue.user?.login);
+        const goalId = autoPlan ? workItems.convertToGoal(imported.work_item.id).goal_id : null;
+        const response = { status: 'imported', delivery_id: deliveryId, source_ref: sourceRef, work_item_id: imported.work_item.id, created: imported.created, execution_started: false, operator_review_required: !autoPlan, ...(goalId ? { goal_id: goalId } : {}) };
         audit.appendEntry({
           actor: 'github-webhook', action: 'github_issue_imported', resource: imported.work_item.id, outcome: 'success',
-          evidence: { source_ref: sourceRef, delivery_id: deliveryId, payload_sha256: payloadHash, created: imported.created, authentication: 'github_hmac_sha256', execution_started: false },
+          evidence: { source_ref: sourceRef, delivery_id: deliveryId, payload_sha256: payloadHash, created: imported.created, authentication: 'github_hmac_sha256', execution_started: false, ...(goalId ? { goal_id: goalId, trusted_author: issue.user?.login } : {}) },
           event: { eventType: 'integration.imported', resourceType: 'work_item', riskLevel: imported.work_item.risk_class },
         });
         db.prepare('INSERT INTO github_webhook_deliveries (id,event,source_ref,payload_sha256,result_json) VALUES (?,?,?,?,?)').run(deliveryId, action, sourceRef, payloadHash, JSON.stringify(response));

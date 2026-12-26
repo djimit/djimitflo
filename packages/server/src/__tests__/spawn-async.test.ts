@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { spawnAsync } from '../services/spawn-async';
 
 describe('spawnAsync (event-loop-freeze plan)', () => {
@@ -12,6 +12,18 @@ describe('spawnAsync (event-loop-freeze plan)', () => {
     expect(r.status).toBeNull();
     expect(r.error?.message).toContain('ETIMEDOUT');
   });
+  it.skipIf(process.platform === 'win32')('terminates the test runner holding npm stdout on timeout', async () => {
+    vi.stubEnv('RUNTIME_PROCESS_GROUP_KILL', 'on');
+    try {
+      // The descendant inherits the pipe and would otherwise outlive the npm-like wrapper.
+      const nested = "process.stdout.write('ready'); setTimeout(() => process.stdout.write('late'), 3500)";
+      const wrapper = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(nested)}], { stdio: 'inherit' })`;
+      const result = await spawnAsync(process.execPath, ['-e', wrapper], { timeout: 1500 });
+      expect(result.error?.message).toContain('ETIMEDOUT');
+      expect(result.status).toBeNull();
+      expect(result.stdout).toBe('ready');
+    } finally { vi.unstubAllEnvs(); }
+  }, 12_000);
   it('a missing binary resolves (status null + error) instead of throwing', async () => {
     const r = await spawnAsync('definitely-not-a-binary-xyz', []);
     expect(r.status).toBeNull();

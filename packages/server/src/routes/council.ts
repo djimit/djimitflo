@@ -244,15 +244,17 @@ export function createCouncilRoutes(db: Database, auth?: AuthMiddleware): Router
     if (_req.body.risk_class && !RISKS.has(_req.body.risk_class)) {
       throw createError(400, 'Invalid risk class', 'COUNCIL_RISK_CLASS_INVALID');
     }
-    const classification = router_.classify({
+    const task = {
       description: _req.body.description,
       risk_class: _req.body.risk_class,
       domains: _req.body.domains,
       privacy_sensitive: _req.body.privacy_sensitive,
       realtime: _req.body.realtime,
       budget_constraint: _req.body.budget_constraint,
-    });
-    res.json(classification);
+    };
+    const classification = router_.classify(task);
+    const preview = router_.previewRepair(task, _req.body.repair);
+    res.json(preview ? { ...classification, repair_preview: preview } : classification);
   }));
 
   // ═══════════════════════════════════════════════════════════════

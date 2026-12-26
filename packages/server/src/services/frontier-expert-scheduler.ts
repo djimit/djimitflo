@@ -209,7 +209,7 @@ export class FrontierExpertScheduler {
       "SELECT metadata FROM audit_events WHERE action = ? AND resource_id = ?"
     ).all(PEER_REVIEW_ACTION, expertId) as Array<{ metadata: string }>;
     return rows.some((row) => {
-      let report: { expert_version?: number; reviewer_id?: string; reviewer_version?: number; runtime?: string } = {};
+      let report: { expert_version?: number; reviewer_id?: string; reviewer_version?: number; runtime?: string };
       try { report = JSON.parse(row.metadata || '{}'); } catch { return false; }
       return report.expert_version === expertVersion
         && report.reviewer_id === reviewerId

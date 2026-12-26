@@ -151,7 +151,7 @@ export class CouncilRegistry {
       throw new Error('COUNCIL_NO_ELIGIBLE_MODELS');
     }
 
-    let selected: CouncilModelRecord[] = [];
+    let selected: CouncilModelRecord[];
 
     if (config.mode === 'fast') {
       selected = this.selectSingle(activeModels, config);

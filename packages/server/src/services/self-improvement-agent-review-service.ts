@@ -129,10 +129,11 @@ function reviewTimeoutMs(): number {
   return Number(process.env.SELF_IMPROVEMENT_REVIEW_TIMEOUT_MS) || 120_000;
 }
 
-async function callOllama(prompt: string, model = defaultModel(), usage?: (u: LlmUsage) => void): Promise<string> {
+async function callOllama(prompt: string, model = defaultModel(), usage?: (u: LlmUsage) => void, primaryProbe = false): Promise<string> {
   return generateText(
-    { prompt, model, temperature: 0.2, maxTokens: 1024, timeoutMs: reviewTimeoutMs(), purpose: 'panel_review:review', onUsage: usage },
-    { endpoints: llmEndpoints(defaultOllamaUrl()) },
+    { prompt, model, temperature: 0.2, maxTokens: 1024, timeoutMs: reviewTimeoutMs(), primaryProbe, onUsage: usage,
+      ...(primaryProbe ? { purpose: 'panel_review:shadow' } : { purpose: 'panel_review:review' }) },
+    { endpoints: llmEndpoints(defaultOllamaUrl(), primaryProbe ? {} : process.env) },
   );
 }
 
@@ -168,7 +169,7 @@ export function callClaudePanel(prompt: string, model = `${PANEL_FALLBACK_PREFIX
     child.on('error', (err) => { clearTimeout(timer); reject(new Error(`panel_fallback: ${err.message}`)); });
     child.on('close', (code) => {
       clearTimeout(timer);
-      let out: { result?: unknown; is_error?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } } | null = null;
+      let out: { result?: unknown; is_error?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } } | null;
       try { out = JSON.parse(stdout.trim()); } catch { out = null; }
       if (code !== 0 || !out || out.is_error === true || typeof out.result !== 'string') {
         const detail = (typeof out?.result === 'string' ? out.result : stderr || stdout).trim().split('\n').pop()?.slice(0, 200) ?? '';
@@ -193,7 +194,7 @@ const SENSITIVE_PATH = /(^|\/)(\.env|node_modules|\.git)(\/|$)|secret|credential
  * repository root, no sensitive names, size-capped and secret-scrubbed before it reaches any model.
  */
 export function readTargetExcerpt(target: unknown, repoRoot = process.env.REVIEW_EVIDENCE_REPO_PATH || process.env.LOOP_DAEMON_REPOSITORY_PATH): string | null {
-  if (typeof target !== 'string' || !repoRoot || !/^[A-Za-z0-9_.\/-]+$/.test(target) || target.includes('..') || target.startsWith('/') || SENSITIVE_PATH.test(target)) return null;
+  if (typeof target !== 'string' || !repoRoot || !/^[A-Za-z0-9_./-]+$/.test(target) || target.includes('..') || target.startsWith('/') || SENSITIVE_PATH.test(target)) return null;
   const root = path.resolve(repoRoot);
   const file = path.resolve(root, target);
   if (!file.startsWith(root + path.sep)) return null;
@@ -327,7 +328,10 @@ export class SelfImprovementAgentReviewService {
     if (pick !== incumbent && !('review' in outcome)) outcome = await this.ask(prompt, profile.id, incumbent);
     if (mode === 'shadow' && this.random() < shadowRate()) {
       const candidate = shadowCandidate(this.db, CONSUMER, incumbent);
-      if (candidate) await this.ask(prompt, profile.id, candidate, 'review' in outcome ? outcome.review.stance : null);
+      if (candidate && 'review' in outcome && outcome.provenance.model === incumbent) {
+        const probe: ModelCaller = this.callModel === callOllama ? (p, m, usage) => callOllama(p, m, usage, true) : this.callModel;
+        await this.ask(prompt, profile.id, candidate, outcome.review.stance, probe);
+      }
     }
     return outcome;
   }
@@ -343,12 +347,14 @@ export class SelfImprovementAgentReviewService {
     // B29: tokens of this call (summed over the re-ask) as the provider reported them; recorded on the selector row
     // (the transport row then carries none, so they count once). No row (selector off) = the transport row keeps them.
     let usage: { tokensIn: number | null; tokensOut: number | null; provider: string | null } = { tokensIn: null, tokensOut: null, provider: null };
+    let actualModel = model;
     const sink = (u: LlmUsage) => {
+      actualModel = u.model;
       const add = (a: number | null, b: number | null) => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
       usage = { tokensIn: add(usage.tokensIn, u.tokensIn), tokensOut: add(usage.tokensOut, u.tokensOut), provider: u.provider };
     };
     const record = (ok: boolean, chars: number, status: string, stance?: string) => {
-      if (model) recordModelCall(this.db, { consumer: CONSUMER, model, ok, latencyMs: Date.now() - started, outChars: chars, shadow: shadow ? 1 : 0,
+      if (model) recordModelCall(this.db, { consumer: CONSUMER, model: actualModel ?? model, ok, latencyMs: Date.now() - started, outChars: chars, shadow: shadow ? 1 : 0,
         agree: shadow && incumbentStance && stance ? stance === incumbentStance : null, status,
         provider: usage.provider ?? (model.startsWith(PANEL_FALLBACK_PREFIX) ? 'subscription-cli:claude' : null), tokensIn: usage.tokensIn, tokensOut: usage.tokensOut,
         taskKind: 'review', purpose: `panel_review:${shadow ? 'shadow' : model.startsWith(PANEL_FALLBACK_PREFIX) ? 'fallback' : 'review'}` });
@@ -365,7 +371,7 @@ export class SelfImprovementAgentReviewService {
         const retry = await callModel(`${prompt}\n\nYour previous answer was rejected: ${checked.error}. Respond again with ONLY the JSON object in exactly this shape:\n${REVIEW_SHAPE}`, model, model ? sink : undefined);
         if (retry.trim()) { raw = retry; checked = validateReview(raw); }
       }
-      const provenance: Provenance = { model: model ?? defaultModel(), prompt_sha256: promptSha, raw_sha256: sha256(raw), attempt };
+      const provenance: Provenance = { model: actualModel ?? defaultModel(), prompt_sha256: promptSha, raw_sha256: sha256(raw), attempt };
       if (!checked.ok) {
         record(false, raw.length, `invalid_${checked.kind}`);
         console.warn(`self-improvement review for ${who}${shadow ? ' (shadow)' : ''}: invalid answer after re-ask (${checked.error}; ${raw.length} chars): ${JSON.stringify(raw.slice(0, 160))}`);

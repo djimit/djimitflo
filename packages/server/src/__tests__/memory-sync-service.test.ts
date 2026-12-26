@@ -1,3 +1,4 @@
+import { historyReport } from '../services/learning-history';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -185,3 +186,29 @@ describe('MemorySyncService', () => {
     expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toContain('OKF concept write failed');
   });
 });
+
+it.each(['timeout','transport','invalid_json','invalid_vector','http_404','http_5xx','http_4xx'])(
+  'observes bounded embedding failure class %s without payloads', async reason => {
+    const db = fakeDb();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubEnv('LEARNING_HISTORY_MODE', 'shadow');
+    vi.stubEnv('QDRANT_URL', 'http://qdrant.test:6333');
+    vi.stubEnv('UAMS_URL', '');
+    vi.stubEnv('MEMORY_DELIVERY_RECEIPTS', 'off');
+    const fetch = vi.fn(async () => {
+      if (reason === 'timeout') throw new DOMException('private', 'TimeoutError');
+      if (reason === 'transport') throw new Error('private');
+      if (reason === 'invalid_json') return new Response('private');
+      if (reason === 'invalid_vector') return Response.json({ embeddings: [[null]] });
+      return new Response('', { status: reason === 'http_404' ? 404 : reason === 'http_5xx' ? 503 : 401 });
+    });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      await new MemorySyncService(db).onTaskCompleted('task-1');
+      expect(historyReport(db).embedding_errors).toEqual({ [reason]: 1 });
+      expect(fetch).toHaveBeenCalledTimes(reason === 'http_404' ? 2 : 1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
