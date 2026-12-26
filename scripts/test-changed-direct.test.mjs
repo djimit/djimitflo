@@ -25,4 +25,13 @@ assert.deepEqual(select(['packages/server/src/services/lonely.ts'], tests, read)
 // anything that is not a workspace source file is not narrowed
 for (const f of ['package.json', 'packages/server/package.json', 'packages/server/vitest.config.ts', 'scripts/x.mjs'])
   assert.match(select(['packages/server/src/services/a.ts', f], tests, read).fallback, /not a workspace source file/);
+
+const sideEffect = 'packages/server/src/__tests__/registration.test.ts';
+assert.deepEqual(select(['packages/server/src/register.ts'], [sideEffect], () => "import '../register.js';"),
+  { byWorkspace: { server: [sideEffect] } });
+
+// A rename must also check direct users of the old path, including side-effect imports.
+assert.deepEqual(select(['packages/server/src/register.ts', 'packages/server/src/services/a.ts'],
+  [...tests, sideEffect], f => f === sideEffect ? "import '../register.js';" : read(f)),
+  { byWorkspace: { server: [tests[0], tests[1], sideEffect] } });
 console.log('test-changed-direct: ok');

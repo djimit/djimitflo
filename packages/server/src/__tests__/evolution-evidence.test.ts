@@ -278,3 +278,9 @@ it('P0-8: counts runs the strict daemon rule and certification judge differently
   expect(gateRuleDisagreements(db, ago(30))).toBe(1);
   expect(buildEvolutionEvidence(db, {}, NOW).gate_rule_disagreements).toBe(1);
 });
+
+it('reports OpenCode memory observations as non-acting', () => {
+  db = new Database(':memory:');
+  const e = buildEvolutionEvidence(db, { OPENCODE_MEMORY_MODE: 'shadow' }, NOW);
+  expect(e.flags).toContainEqual({ name: 'OPENCODE_MEMORY_MODE', acting: false, value: 'shadow' });
+});

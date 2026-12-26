@@ -9,7 +9,7 @@ and prepare a second uid.
 
 Maker CLIs (opencode, claude, codex, ...) spawned by the execution engine inside `djimitflo-live` must not be able to:
 
-- write the control-plane DB (`DB_PATH`, `/data/djimitflo.sqlite`) or create files next to it, or
+- read or write the control-plane DB (`DB_PATH`, `/data/djimitflo.sqlite`) or create files next to it, or
 - read the server process's environment (`/proc/<server pid>/environ`).
 
 The executor env allowlist (`executor-env.ts`) already keeps server secrets out of the child's own env. It cannot stop
@@ -21,10 +21,10 @@ the uid. A different uid is the boundary.
 | Mode | What runs | Behaviour change |
 |---|---|---|
 | `off` (default) | nothing | none: spawn args, env and lease flow are unchanged (test: `maker-uid-separation.test.ts` compares the engine inputs for unset, `off` and `shadow`) |
-| `shadow` | before every in-container maker lease (all runtimes but `remote`), one `/bin/sh` probe (`PROBE_SCRIPT`) spawned like the maker: the worktree as cwd, the same allowlisted executor env, the server as parent | none: lease metadata `uid_separation` = `{ uid, gid, db_exists, db_writable, db_readable, db_dir_writable, proc1_environ_readable, parent_environ_readable, separated, refused: false }`. `separated` is null when any answer is unknown (no `/proc`) |
+| `shadow` | before every in-container maker lease (all runtimes but `remote`), one `/bin/sh` probe (`PROBE_SCRIPT`) spawned like the maker: the worktree as cwd, the same allowlisted executor env, the server as parent | none: lease metadata `uid_separation` = `{ uid, gid, db_exists, db_writable, db_readable, db_dir_writable, proc1_environ_readable, parent_environ_readable, separated, refused: false }`. `separated` is null for incomplete evidence unless an exposure is known (no `/proc`) |
 | `on` | the same probe | a maker starts only when `separated === true`. Otherwise the lease fails at stage `prepare` (`maker_uid_separation_not_separated` / `_unknown` / `_probe_failed`) with loop event `maker_uid_separation_refused`. Fail closed |
 
-Run-as-maker is **not** built in this step. So today `on` refuses every in-container maker. That is intended:
+The image includes run-as-maker. The executor does not invoke it yet. A positive probe requires UID and GID 1002, an existing database and all access checks closed. So today `on` refuses every in-container maker. That is intended:
 `on` never runs a maker it cannot show is separated. Route makers remote (`REMOTE_MAKER_ENABLED`) before setting it.
 
 Image delta: one layer near the end of the runner stage reserves uid/gid 1002 `maker`: no home, shell `nologin`, not in
@@ -102,3 +102,27 @@ Steps, one PR each, each behind `MAKER_UID_SEPARATION=on`:
    `SELECT id, json_extract(metadata,'$.uid_separation') FROM worker_leases WHERE role='maker' ORDER BY created_at DESC LIMIT 5`.
    Today's expected baseline is `uid 1001, separated false`. That is the gap, now recorded per lease.
 4. Do not set `on` until the follow-up's step 6 is met. Until then it refuses every in-container maker.
+
+## Offline shadow check for finding fixes
+
+Run on a trusted Docker host with the reviewed Djimitflo image already present. The host runner never needs
+a Docker socket inside Djimitflo. There is no daemon, provider call, production lease or promotion. Removing
+the two maker-isolation scripts and the test entry is sufficient to retire this pilot.
+
+```sh
+node scripts/maker-isolation.mjs
+node scripts/maker-isolation.mjs --apply "$IMAGE_ID" < approved-finding.json
+```
+
+Use the full local image ID (sha256 followed by a colon and 64 hex digits) verified against the build receipt.
+The input object holds the original source text in `base`, recorded single-file Git patch in `diff`, its SHA-256
+in `sha256`, and the proposal's `file`, `id`, `rule` and `pack`. Supply only approved evidence. Never pass
+credentials. The runner checks the source and result against the patch's Git blob prefixes and verifies the
+patch digest. These are consistency checks. Authenticate the evidence source separately.
+
+Each run starts a fresh non-root container with private, memory-backed work, home and temporary directories.
+There are no host mounts or network routes. Docker removes the container after execution. The inner deadline
+also applies if the client disconnects. The trusted image's finding gate runs against a one-file Git fixture.
+A measured result returns JSON with `shadow: true` and a boolean `pass`. A process error, missing pack,
+unverified cleanup or incomplete evidence gives no verdict. Never count replays toward the 20 live leases.
+This does not isolate a live model, run project-controlled package scripts, or replace the production checks.

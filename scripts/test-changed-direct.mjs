@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const TEST_RE = /\.test\.[cm]?[jt]sx?$/;
 const SRC_RE = /^packages\/([^/]+)\/src\/.+\.[cm]?[jt]sx?$/;
-const SPEC_RE = /(?:from\s*|import\s*\(\s*|require\s*\(\s*|vi\.(?:do)?[mM]ock\s*\(\s*|importActual\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
+const SPEC_RE = /(?:from\s*|\bimport\s*(?:\(\s*)?|require\s*\(\s*|vi\.(?:do)?[mM]ock\s*\(\s*|importActual\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
 const noExt = (p) => p.replace(/\.[cm]?[jt]sx?$/, '');
 
 /** select(changed, testFiles, read) → { fallback: reason } | { byWorkspace: { <ws>: [test paths relative to the repo] } } */
@@ -43,7 +43,7 @@ function main() {
   const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).split('\n').filter(Boolean);
   const npm = (...a) => spawnSync('npm', a, { stdio: 'inherit' }).status ?? 1;
   // same change set as `vitest --changed`: uncommitted and untracked files
-  const changed = [...new Set([...git('diff', '--name-only', 'HEAD'), ...git('ls-files', '--others', '--exclude-standard')])];
+  const changed = [...new Set([...git('diff', '--no-renames', '--name-only', 'HEAD'), ...git('ls-files', '--others', '--exclude-standard')])];
   const tests = git('ls-files', '--cached', '--others', '--exclude-standard', 'packages').filter((f) => TEST_RE.test(f));
   const sel = select(changed, tests, (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } });
   if (sel.fallback) { console.log(`direct-tests: fallback to test:changed (${sel.fallback})`); process.exit(npm('run', 'test:changed')); }

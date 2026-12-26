@@ -84,6 +84,17 @@ describe('writeWorkAssignment → the lease carries the receipt', () => {
   });
   afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(worktree, { recursive: true, force: true }); db.close(); });
 
+  it('gives OpenCode the root command only when the server Vitest config exists', () => {
+    const run = { ...RUN, repository_path: worktree, metadata: {} } as unknown as LoopRunRecord;
+    fs.mkdirSync(path.join(worktree, 'packages/server'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, 'packages/server/vitest.config.mts'), '');
+    for (const runtime of ['opencode', 'codex']) {
+      loops.writeWorkAssignment(worktree, run, FINDING, runtime);
+      const text = fs.readFileSync(loops.workAssignmentPath(worktree), 'utf8');
+      expect(text.includes('npx vitest run --root packages/server')).toBe(runtime === 'opencode');
+    }
+  });
+
   it('assignment_receipt = sha256 of the written LOOP_WORK.md + rules and examples blocks; the text is unchanged', () => {
     const run = { id: 'run-1', loop_name: 'doc-drift-and-small-fix-loop', goal_id: 'g-1', mode: 'closed', status: 'planning', metadata: {}, gates: [], next_actions: [], plan: {}, state_file: null, repository_path: worktree } as unknown as LoopRunRecord;
     loops.writeWorkAssignment(worktree, run, FINDING, 'opencode');

@@ -130,7 +130,7 @@ COPY tools/npm-tar8 /tmp/npm-tar8
 RUN \
     npm install --global npm@12.0.2 && \
     npm install --global --prefix /tmp/npm-patches \
-      brace-expansion@5.0.11 ip-address@10.3.1 tar@8.1.2 undici@7.30.1 && \
+      brace-expansion@5.0.11 http-cache-semantics@4.3.0 ip-address@10.3.1 tar@8.1.2 undici@7.30.1 && \
     cd /usr/local/lib/node_modules/npm && \
     git apply --no-index /tmp/npm-tar8/npm-12.0.2.patch && \
     rm -rf node_modules/tar && \

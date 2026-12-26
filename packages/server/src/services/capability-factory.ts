@@ -40,7 +40,7 @@ const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const REL_PATH = /^[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*$/;
 const NEW_FILE_ROOT = /^packages\/[A-Za-z0-9_.-]+\/src\/.+/;
 // one runnable test command, no shell syntax: npm test / npm run test[:x] / npx vitest run, plus plain arguments
-const TEST_COMMAND = /^(?:npm (?:run )?test(?::[\w:-]+)?|npx vitest run)(?: [\w.\/@=:-]+){0,12}$/;
+const TEST_COMMAND = /^(?:npm (?:run )?test(?::[\w:-]+)?|npx vitest run)(?: [\w./@=:-]+){0,12}$/;
 
 export interface CapabilityRequestInput { title: string; description: string; target_file: string; acceptance: string; repo?: string;
   /** OMEGA slice 2 (CAPABILITY_FACTORY_REUSE_EXECUTE=on): run the matched capability instead of only answering `reused` */

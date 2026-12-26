@@ -23,6 +23,14 @@ it('maker timeout: 600 s for the mutation lane, else LOOP_MAKER_TIMEOUT_MS (defa
   expect(daemonMakerTimeoutMs(false, { LOOP_MAKER_TIMEOUT_MS: '9999999' })).toBe(600_000);
 });
 
+it('MUTATION_MAKER_TIMEOUT_MS raises only the mutation lane, between 600 s and 900 s', () => {
+  expect(daemonMakerTimeoutMs(true, { MUTATION_MAKER_TIMEOUT_MS: '900000' })).toBe(900_000);
+  expect(daemonMakerTimeoutMs(true, { MUTATION_MAKER_TIMEOUT_MS: '9999999' })).toBe(900_000);
+  expect(daemonMakerTimeoutMs(true, { MUTATION_MAKER_TIMEOUT_MS: '1000' })).toBe(600_000);
+  expect(daemonMakerTimeoutMs(true, { MUTATION_MAKER_TIMEOUT_MS: 'x' })).toBe(600_000);
+  expect(daemonMakerTimeoutMs(false, { MUTATION_MAKER_TIMEOUT_MS: '900000' })).toBe(300_000);
+});
+
 it('A3+EV3: a maker that timed out or crashed without a change is infra_failed; one that exited non-zero after changing files regressed', async () => {
   const Database = (await import('better-sqlite3')).default;
   const { schema } = await import('../database/schema');

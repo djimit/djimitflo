@@ -110,3 +110,19 @@ it('RX-10: a stale_loop closure (queue hygiene) is not a quality failure — set
   await checkLoopPrs(db2, fake({ pull: { state: 'closed', merged_at: null } }).fetchImpl, V2, NOW);
   expect(db2.prepare("SELECT success FROM skill_outcomes").get()).toEqual({ success: 0 });
 });
+
+it('a PR whose only file was deleted from main (tested component retired) is not_scored, not regressed', async () => {
+  const db = db1();
+  const { fetchImpl } = fake({ pull: merged, files: [{ filename: 'gone.test.ts', patch: `+${LINE(1)}` }], contents: {} });
+  await checkLoopPrs(db, fetchImpl, V2, NOW);
+  expect(outcome(db)).toMatchObject({ not_scored: 'file_removed', removed_files: 1 });
+  expect(outcome(db).survived).toBeUndefined();
+});
+
+it('a deleted file does not dilute the files that remain: rewritten lines still regress', async () => {
+  const db = db1();
+  const { fetchImpl } = fake({ pull: merged, files: [{ filename: 'gone.test.ts', patch: `+${LINE(1)}` }, { filename: 'a.test.ts', patch: `+${LINE(2)}` }],
+    contents: { 'a.test.ts': { content: b64('// rewritten'), encoding: 'base64' } } });
+  await checkLoopPrs(db, fetchImpl, V2, NOW);
+  expect(outcome(db)).toMatchObject({ retained: 0, survived: false, removed_files: 1 });
+});
