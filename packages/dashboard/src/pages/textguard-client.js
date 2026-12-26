@@ -14,6 +14,22 @@ function classify(c, first) {
     return [null, c, 'Opmaak of besturing'];
   return null;
 }
+// Local, rule-based tidy (no model, no network): trailing spaces, repeated spaces and a space before , . ; : ! ? are fixed
+// in prose lines. Fenced code, indented code and lines with inline code or a URL are left exactly as they are.
+function tidy(text) {
+  let fenced = false, lines = 0;
+  const out = text.split('\n').map(line => {
+    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
+    if (fenced || /^( {4}|\t)/.test(line)) return line;
+    let fixed = line.replace(/[ \t]+$/, '');
+    if (!/`|:\/\//.test(fixed)) {
+      fixed = fixed.replace(/(\S) {2,}(?=\S)/g, '$1 ').replace(/(\S) +([,.;:!?])(?=\s|$)/g, '$1$2');
+    }
+    if (fixed !== line) lines++;
+    return fixed;
+  });
+  return [out.join('\n'), lines];
+}
 function metrics(text) {
   if (!text) return 'Geen tekst';
   const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
@@ -54,6 +70,7 @@ function render() {
     } else result += c;
     if (c === '\n') { line++; column=1; } else column++;
   }
+  if (enabled.has('tidy')) { const [t, n] = tidy(result); result = t; changed += n; }
   output.value = result;
   byId('count').textContent = count + ' bevindingen';
   byId('changed').textContent = changed + ' wijzigingen';

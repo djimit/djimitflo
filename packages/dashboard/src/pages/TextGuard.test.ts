@@ -41,6 +41,15 @@ describe('TextGuard', () => {
     close();
   });
 
+  it('tidies spacing in prose but leaves code and URLs alone', () => {
+    const { doc, set, close } = createTool();
+    expect(set('Dit  is een zin , met fout .  \nTwee   spaties!')).toBe('Dit is een zin, met fout.\nTwee spaties!');
+    expect(set('```\na  =  1 ;\n```\n    x  ,  y\n`a  b` ,c\nzie https://x.nl/a  b .')).toBe('```\na  =  1 ;\n```\n    x  ,  y\n`a  b` ,c\nzie https://x.nl/a  b .');
+    doc.querySelector<HTMLInputElement>('#tidy')!.click();
+    expect(set('a  b')).toBe('a  b');
+    close();
+  });
+
   it('counts repeats, caps details and clears stale copy on oversized input', () => {
     const { doc, src, out, set, close } = createTool();
     set('Een twee drie. Een twee drie.');
