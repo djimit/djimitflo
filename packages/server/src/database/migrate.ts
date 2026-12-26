@@ -1459,6 +1459,7 @@ function createSelfImprovementTables(db: BetterSqlite3Database) {
   addMissingColumns(db, 'llm_model_calls', [{ name: 'provider', definition: 'TEXT' }, { name: 'tokens_in', definition: 'INTEGER' }, { name: 'tokens_out', definition: 'INTEGER' },
     { name: 'task_kind', definition: 'TEXT' }, { name: 'run_id', definition: 'TEXT' }, { name: 'status', definition: 'TEXT' },
     { name: 'attempts', definition: 'INTEGER' }]);
+  addMissingColumns(db, 'llm_model_calls', [{ name: 'call_id', definition: 'TEXT' }]);
   // B29: purpose, experiment arm and cost of every model call (marginal 0 only for a known flat subscription / local / free tier)
   addMissingColumns(db, 'llm_model_calls', [{ name: 'purpose', definition: 'TEXT' }, { name: 'experiment_id', definition: 'TEXT' },
     { name: 'cost_basis', definition: 'TEXT' }, { name: 'list_price_cost', definition: 'REAL' }, { name: 'marginal_cost', definition: 'REAL' }]);

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { laneOfTitle, lanePaused, recordLaneFeedback } from '../services/lane-feedback';
-import { TestGapSourceService, discoverDashboardGaps, discoverExportGaps, discoverMutationGaps, discoverPackageGaps, discoverTestGaps, mutationCheckEnv } from '../services/test-gap-source-service';
+import { TestGapSourceService, discoverDashboardGaps, discoverExportGaps, discoverMutationGaps, discoverPackageGaps, discoverTestGaps, mutationCheckEnv, mutationLocCap, mutationLocCapMode } from '../services/test-gap-source-service';
 
 let db: Database.Database; let repo: string;
 const body = (n: number, exp = 'export class X {}') => `${exp}\n${'// filler\n'.repeat(n)}`;
@@ -27,7 +27,7 @@ beforeEach(() => {
   write('packages/server/src/index.ts', ['alpha', 'beta', 'gamma', 'tiny', 'huge', 'noexports'].map((n) => `import * as ${n} from './services/${n}';`).join('\n'));
   process.env.LOOP_DAEMON_REPOSITORY_PATH = repo; process.env.PROPOSAL_GROUNDING_REQUIRED = 'true';
 });
-afterEach(() => { delete process.env.LOOP_DAEMON_REPOSITORY_PATH; delete process.env.PROPOSAL_GROUNDING_REQUIRED; delete process.env.TEST_GAP_MAX_PER_DAY; delete process.env.MUTATION_GAP_ENABLED; db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
+afterEach(() => { delete process.env.MUTATION_LOC_CAP_MODE; delete process.env.MUTATION_LOC_CAP; delete process.env.LOOP_DAEMON_REPOSITORY_PATH; delete process.env.PROPOSAL_GROUNDING_REQUIRED; delete process.env.TEST_GAP_MAX_PER_DAY; delete process.env.MUTATION_GAP_ENABLED; db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
 
 it('finds untested, mid-sized services that export something, smallest first', () => {
   expect(discoverTestGaps(repo).map((g) => g.service)).toEqual(['alpha', 'beta']);
@@ -241,4 +241,22 @@ describe('G2/G3 lane feedback (goal engineering)', () => {
     for (let i = 0; i < 3; i++) recordLaneFeedback(db, { prNumber: 903, verdict: 'down', actor: 'u1' });
     expect(svc.runMutationGaps().skipped).toBe('lane paused by operator feedback');
   });
+});
+
+it('MUTATION_LOC_CAP_MODE: off by default; shadow records one would_skip per service above the cap and still proposes it', () => {
+  expect(mutationLocCapMode({})).toBe('off');
+  expect(mutationLocCapMode({ MUTATION_LOC_CAP_MODE: 'on' })).toBe('off');
+  expect(mutationLocCap({ MUTATION_LOC_CAP: '5' })).toBe(200); // below the lane minimum: ignored
+  process.env.MUTATION_GAP_ENABLED = 'true'; process.env.MUTATION_LOC_CAP = '30';
+  const svc = new TestGapSourceService(db);
+  expect(svc.runMutationGaps().created).toBe(1); // off: no judgment
+  expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'mutation_loc_cap'").get()).toEqual({ n: 0 });
+  db.prepare("DELETE FROM self_improvements").run();
+  process.env.MUTATION_LOC_CAP_MODE = 'shadow';
+  expect(svc.runMutationGaps().created).toBe(1); // shadow: proposed exactly as before
+  const rows = db.prepare("SELECT subject_id, mode, decision FROM judgments WHERE judgment = 'mutation_loc_cap'").all();
+  expect(rows).toEqual([{ subject_id: 'gamma', mode: 'shadow', decision: 'would_skip' }]);
+  db.prepare("DELETE FROM self_improvements").run();
+  expect(svc.runMutationGaps().created).toBe(1);
+  expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'mutation_loc_cap'").get()).toEqual({ n: 1 }); // once per service
 });

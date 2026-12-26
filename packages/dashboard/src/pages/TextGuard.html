@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>TextGuard | Djimitflo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#152e38;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:clamp(14px,3vw,34px)}
+header,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+small,.metric,.eyebrow{font-size:13px;color:#49616d} .eyebrow{letter-spacing:.14em;font-weight:700;color:#07695d}
+h1{font-size:30px;letter-spacing:-1px;margin:2px 0}p{margin:7px 0 16px}
+.actions{justify-content:flex-start}button{font:inherit;font-weight:600;font-size:14px;color:inherit;background:white;border:1px solid #bdcdd1;border-radius:8px;cursor:pointer;padding:9px 14px}
+button:hover{border-color:#08786a}button:disabled{opacity:.55;cursor:default}
+.primary{color:white;background:#066c60;border-color:#066c60} :focus-visible{outline:3px solid #2482c4;outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:15px 0}
+article,section{background:white;border:1px solid #d5e0e3;border-radius:12px;padding:16px;min-width:0}
+article{display:flex;flex-direction:column;gap:10px}textarea{width:100%;height:218px;border:1px solid #c8d6db;border-radius:7px;padding:12px;resize:vertical;font:16px/1.6 system-ui;background:#fcfdfe;color:inherit}
+#out{background:#f6fbf9}.metric{font-variant-numeric:tabular-nums}strong{font-size:16px}
+.options{display:flex;flex-wrap:wrap;gap:9px 18px;margin:10px 0}input{accent-color:#066c60;width:17px;height:17px;vertical-align:middle}
+summary{cursor:pointer;font-weight:600}details{margin-top:12px;border-top:1px solid #d5e0e3;padding-top:12px}
+#findings{max-height:190px;overflow:auto;padding-left:22px;font-size:14px}#status{color:#075c51;font-weight:600;font-size:14px}
+#status:empty{display:none}.badge{background:#dcf4ee;padding:4px 10px;border-radius:20px;color:#075c51;font-size:13px}
+@media(max-width:680px){.grid{grid-template-columns:1fr}textarea{height:155px}article,section{padding:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="eyebrow">DJIMITFLO / KNOWLEDGE</div><h1>TextGuard</h1></div>
+<div class="actions"><span class="badge">Lokaal in je browser</span><button id="demo">Voorbeeld</button><button id="clear">Alles wissen</button></div></header>
+<p>Plak gewone tekst en vergelijk beide versies. Controleer citaten, code en woordgrenzen vóór je kopieert.</p>
+<section>
+<strong>Opschoning</strong>
+<div class="options">
+<label><input type="checkbox" id="hidden" checked> Nulbreedtespaties en zachte afbreektekens verwijderen</label>
+<label><input type="checkbox" id="spaces" checked> Bijzondere spaties vervangen</label>
+<label><input type="checkbox" id="punct" checked> Rechte aanhalingstekens en korte streepjes</label>
+<label><input type="checkbox" id="controls" checked> Richtingscodes en verborgen tags verwijderen</label>
+</div>
+<small>Alle opties staan standaard aan, zodat de opgeschoonde kopie direct bruikbaar is. De laatste optie kan leesrichting en vlagemoji veranderen; zet hem uit als je die nodig hebt. Taalverbinders en varianttekens blijven behouden.</small>
+</section>
+<div class="grid">
+<article>
+<div class="row"><label for="src"><strong>Origineel</strong></label><small id="count"></small></div>
+<textarea id="src" dir="auto" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Plak hier je tekst…"></textarea>
+<div id="before" class="metric"></div>
+</article>
+<article>
+<div class="row"><label for="out"><strong>Opgeschoonde kopie</strong></label><small id="changed"></small></div>
+<textarea id="out" readonly dir="auto" autocomplete="off" spellcheck="false" placeholder="Hier verschijnt je resultaat…"></textarea>
+<div id="after" class="metric"></div>
+<div class="row"><button id="copy" class="primary" disabled>Kopieer resultaat</button><span id="status" role="status"></span></div>
+</article>
+</div>
+<section>
+<div class="row"><strong>Watermerken en tekstpatronen</strong><small>Statistisch watermerk · niet toetsbaar</small></div>
+<p>Verborgen tekens en woordherhaling bewijzen geen AI-gebruik. Zonder passende detector, tokenizer en sleutel is verwijdering van een statistisch watermerk niet te bevestigen.</p>
+<details id="audit"><summary id="summary">Tekeninspectie</summary><ol id="findings"></ol></details>
+<details><summary>Hoe worden de cijfers berekend?</summary>
+<p>Tekens zijn Unicode-codepunten. Woorden zijn reeksen letters, cijfers en combinatietekens. Herhaling telt de extra keren dat dezelfde drie opeenvolgende woorden voorkomen, onafhankelijk van hoofdletters en leestekens. Deze cijfers beschrijven de tekst en zijn geen AI-score.</p>
+<small>Maximaal 100.000 UTF-16-eenheden. Het tekstvak gebruikt standaard regeleinden. TextGuard verstuurt of bewaart je tekst niet. Wissen leegt het systeemklembord niet.</small></details>
+</section>
+</main>
+<script src="TEXTGUARD_SCRIPT_URL"></script>
+</body>
+</html>
