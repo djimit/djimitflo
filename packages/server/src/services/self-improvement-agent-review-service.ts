@@ -169,7 +169,7 @@ export function callClaudePanel(prompt: string, model = `${PANEL_FALLBACK_PREFIX
     child.on('error', (err) => { clearTimeout(timer); reject(new Error(`panel_fallback: ${err.message}`)); });
     child.on('close', (code) => {
       clearTimeout(timer);
-      let out: { result?: unknown; is_error?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } } | null = null;
+      let out: { result?: unknown; is_error?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } } | null;
       try { out = JSON.parse(stdout.trim()); } catch { out = null; }
       if (code !== 0 || !out || out.is_error === true || typeof out.result !== 'string') {
         const detail = (typeof out?.result === 'string' ? out.result : stderr || stdout).trim().split('\n').pop()?.slice(0, 200) ?? '';
