@@ -169,7 +169,7 @@ export function callClaudePanel(prompt: string, model = `${PANEL_FALLBACK_PREFIX
     child.on('error', (err) => { clearTimeout(timer); reject(new Error(`panel_fallback: ${err.message}`)); });
     child.on('close', (code) => {
       clearTimeout(timer);
-      let out: { result?: unknown; is_error?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } } | null = null;
+      let out: { result?: unknown; is_error?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown } } | null;
       try { out = JSON.parse(stdout.trim()); } catch { out = null; }
       if (code !== 0 || !out || out.is_error === true || typeof out.result !== 'string') {
         const detail = (typeof out?.result === 'string' ? out.result : stderr || stdout).trim().split('\n').pop()?.slice(0, 200) ?? '';
@@ -194,7 +194,7 @@ const SENSITIVE_PATH = /(^|\/)(\.env|node_modules|\.git)(\/|$)|secret|credential
  * repository root, no sensitive names, size-capped and secret-scrubbed before it reaches any model.
  */
 export function readTargetExcerpt(target: unknown, repoRoot = process.env.REVIEW_EVIDENCE_REPO_PATH || process.env.LOOP_DAEMON_REPOSITORY_PATH): string | null {
-  if (typeof target !== 'string' || !repoRoot || !/^[A-Za-z0-9_.\/-]+$/.test(target) || target.includes('..') || target.startsWith('/') || SENSITIVE_PATH.test(target)) return null;
+  if (typeof target !== 'string' || !repoRoot || !/^[A-Za-z0-9_./-]+$/.test(target) || target.includes('..') || target.startsWith('/') || SENSITIVE_PATH.test(target)) return null;
   const root = path.resolve(repoRoot);
   const file = path.resolve(root, target);
   if (!file.startsWith(root + path.sep)) return null;
