@@ -153,7 +153,7 @@ export class RepoExplainerScheduler {
       const bundleMeta = row.bundle_metadata ? JSON.parse(row.bundle_metadata) : {};
       const lastBundleCommit = bundleMeta.source_commit ?? null;
       let reason: RefreshCandidate["reason"];
-      let score = 0;
+      let score: number;
 
       if (!row.last_bundle_id) {
         reason = "never_generated";
