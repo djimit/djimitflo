@@ -8,7 +8,8 @@ export function endpointBackoff(operation: 'safety' | 'query', unavailable: numb
   return (transport: typeof fetch, model: string) => {
     const mode = process.env.NVIDIA_BACKOFF_MODE;
     if (mode !== 'shadow' && mode !== 'on') return;
-    const key = createHmac('sha256', nonce).update(JSON.stringify([mode, process.env.NVIDIA_BASE_URL, model, process.env.NVIDIA_API_KEY])).digest('hex');
+    const key = createHmac('sha256', process.env.NVIDIA_API_KEY ?? '')
+      .update(nonce).update(JSON.stringify([mode, process.env.NVIDIA_BASE_URL, model])).digest('hex');
     const prior = pauses.get(transport);
     const paused = prior?.key === key && Date.now() < prior.until;
     if (paused) console.info('nvidia_backoff', { operation, mode, status: unavailable });
