@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
+import { endpointBackoff } from './nvidia-backoff';
 import { nvidiaFetch } from './content-safety';
 import { recordLlmCall } from './model-selector';
 import { dimsMatch } from './embedding-dims';
@@ -27,9 +28,12 @@ export async function embed(text: string, fetchFn: typeof fetch = fetch, inputTy
   return result === 'gone' ? null : result;
 }
 
+const queryPause = endpointBackoff('query', 410);
 export async function nvidiaVector(text: string, fetchFn: typeof fetch, inputType: 'passage' | 'query', source?: string) {
   // UX-18: one ledger row per embedding call (consumer 'embeddings'); sizes only
   const t0 = Date.now(); const model = nvidiaModel();
+  const pause = inputType === 'query' ? queryPause(fetchFn, model) : undefined;
+  if (pause?.skip) return 'gone' as const;
   const ledger = (ok: boolean, status: string) => recordLlmCall({ consumer: 'embeddings', model, provider: 'nvidia', ok, latencyMs: Date.now() - t0, outChars: 0,
     tokensIn: Math.ceil(Math.min(text.length, 8_000) / 4), taskKind: inputType, status, dataSource: source });
   try {
@@ -38,6 +42,7 @@ export async function nvidiaVector(text: string, fetchFn: typeof fetch, inputTyp
       headers: { Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, input: [text.slice(0, 8_000)], input_type: inputType, encoding_format: 'float' }),
     }, fetchFn);
+    pause?.observe(res.status);
     if (!res.ok) { ledger(false, `HTTP ${res.status}`); return res.status === 410 ? 'gone' as const : null; }
     const v = ((await res.json()) as { data?: Array<{ embedding?: number[] }> }).data?.[0]?.embedding;
     const vector = validVector(v);

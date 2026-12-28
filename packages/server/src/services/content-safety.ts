@@ -1,3 +1,4 @@
+import { endpointBackoff } from './nvidia-backoff';
 import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import { recordModelCall } from './model-selector';
@@ -92,6 +93,7 @@ export function parseSafety(content: string): { verdict: 'safe' | 'unsafe' | nul
  * daily KB sync re-checks them; nothing was ever blocked by this shadow check.
  */
 let pausedUntil = 0;
+const safetyPause = endpointBackoff('safety', 404);
 export const resetContentSafetyPause = (): void => { pausedUntil = 0; };
 
 /**
@@ -147,6 +149,8 @@ export async function checkContentSafety(db: Database, subject: { type: string; 
   const model = process.env.CONTENT_SAFETY_MODEL || 'nvidia/nemotron-3.5-content-safety';
   const started = Date.now();
   const mode = acting || (promptBound && process.env.CONTENT_SAFETY_MODE === 'enforce') ? 'enforce' : 'shadow';
+  const pause = !acting && !promptBound && process.env.CONTENT_SAFETY_MODE === 'shadow' ? safetyPause(fetchFn, model) : undefined;
+  if (pause?.skip) return null;
   const { chunks, total } = safetyChunks(text);
   let sentChars = 0;
   // prod 2026-09-27: 1 241 of 1 312 KB pages got no verdict and nothing said why; failures are recorded as 'error' now
@@ -177,6 +181,7 @@ export async function checkContentSafety(db: Database, subject: { type: string; 
         headers: { Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, messages: [{ role: 'user', content: chunk }], max_tokens: 60 }),
       }, call);
+      pause?.observe(res.status);
       sentChars += chunk.length;
       if (res.status === 429) {
         // prod 02-10 07:21Z: a bus burst fired 600+ checks at once; 531 came back 429 after the first one paused → one row, not 531
