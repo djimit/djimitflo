@@ -16,6 +16,12 @@ export function endpointBackoff(operation: 'safety' | 'query', unavailable: numb
     return {
       skip: paused && mode === 'on',
       observe(status: number) {
+        // A simulated skip never sends a request in active mode. Its response cannot
+        // extend or clear the simulated window. Count missed HTTP recovery separately.
+        if (paused && mode === 'shadow') {
+          if (status >= 200 && status < 300) console.info('nvidia_backoff_recovery', { operation, status });
+          return;
+        }
         if (status === unavailable) pauses.set(transport, { key, until: Date.now() + 600_000 });
         else if (pauses.get(transport)?.key === key) pauses.delete(transport);
       },
