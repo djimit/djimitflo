@@ -432,6 +432,7 @@ export class LoopWorkerExecutorService {
     const textRisk = this.loopService.highRiskReason(run, leaseFinding) ?? (this.loopService.isHighRiskRun(run) ? 'run_findings_text' : null);
     const changedFilesRisk = this.loopService.changedFilesRiskReason(changedFiles);
     const metadataPatch: Record<string, unknown> = {
+      ...(result.taskObservation ? { task_observation: result.taskObservation } : {}),
       risk_inputs: { text_risk_reason: textRisk, changed_files_risk_reason: changedFilesRisk, effective_risk: textRisk || changedFilesRisk ? 'high' : 'low' },
       completed_at: new Date().toISOString(), stdout_path: stdoutPath, stderr_path: stderrPath,
       diff_lines: diffLines, diff_max_lines: diffMaxLines, changed_files: changedFiles, exit_status: exitStatus, timed_out: timedOut,
@@ -641,6 +642,7 @@ export class LoopWorkerExecutorService {
 
     this.loopService.updateWorkerLeaseStatus(checker.id, exitStatus === 0 && !timedOut ? 'completed' : 'failed', {
       verdict, notes: this.loopService.extractCheckerNotes(result.stdout || '') || `Checker runtime ${exitStatus === 0 && !timedOut ? 'completed' : 'failed'}.`,
+      ...(result.taskObservation ? { task_observation: result.taskObservation } : {}),
       maker_lease_id: maker.id, completed_at: new Date().toISOString(), stdout_path: stdoutPath, stderr_path: stderrPath,
       exit_status: exitStatus, timed_out: timedOut, runtime_pid: result.runtimePid, runtime_signal: result.signal,
       runtime_timed_out: result.timedOut, runtime_timed_out_at: result.timedOutAt, runtime_adapter: runtime,
@@ -767,7 +769,7 @@ export class LoopWorkerExecutorService {
       if (previousMetadata.execution_recovery_hold === true) throw new Error('LOOP_WORKER_EXECUTION_RECOVERY_REQUIRED');
       const previousResult = previousMetadata.executionResult as ExecutionResult | undefined;
       if (previousResult && ['completed', 'failed', 'cancelled'].includes(previousTask!.status)) {
-        return this.toRuntimeResult(previousResult);
+        return this.toRuntimeResult(previousResult, previousTaskId, run.id, lease, true);
       }
       if (previousTask?.status === 'awaiting_approval') {
         this.loopService.updateWorkerLeaseStatus(lease.id, 'prepared', {});
@@ -842,7 +844,7 @@ export class LoopWorkerExecutorService {
     }
 
     const completed = await execution.completion;
-    return this.toRuntimeResult(completed);
+    return this.toRuntimeResult(completed, taskId, run.id, lease, false);
   }
 
   /**
@@ -885,7 +887,25 @@ export class LoopWorkerExecutorService {
     return findingText;
   }
 
-  private toRuntimeResult(completed: ExecutionResult): RuntimeExecutionResult {
+  // The approval path can consume a result long after its task finished. Never use consumption time as timeout time.
+  private taskObservation(taskId: string, runId: string, lease: WorkerLeaseRecord, resumed: boolean): RuntimeExecutionResult['taskObservation'] {
+    try {
+      const row = this.db.prepare(`SELECT started_at, failed_at, completed_at, execution_time_ms,
+        json_extract(metadata, '$.timeoutMs') AS budget, json_extract(metadata, '$.model') AS argument
+        FROM tasks WHERE id = ? AND json_extract(metadata, '$.lease_id') = ? AND json_extract(metadata, '$.loop_run_id') = ?`)
+        .get(taskId, lease.id, runId);
+      if (!row) return;
+      return {
+        resumed, started_at: row.started_at, failed_at: row.failed_at, completed_at: row.completed_at,
+        elapsed_ms: Number.isSafeInteger(row.execution_time_ms) && row.execution_time_ms >= 0 ? row.execution_time_ms : null,
+        timeout_ms: Number.isSafeInteger(row.budget) && row.budget > 0 ? row.budget : null,
+        model_source: typeof row.argument === 'string' && row.argument.trim() ? 'explicit_argument'
+          : typeof lease.metadata.model_id === 'string' && !lease.metadata.model_id.endsWith(':default') ? 'configured_only' : 'unknown',
+      };
+    } catch { return; } // Missing telemetry cannot change the gate result.
+  }
+
+  private toRuntimeResult(completed: ExecutionResult, taskId: string, runId: string, lease: WorkerLeaseRecord, resumed: boolean): RuntimeExecutionResult {
     const message = `${completed.message}\n${completed.error || ''}`;
     const timedOut = /timed out/i.test(message);
     // exitCode stays the status-derived 0/1 the gates have always read; the child's own exit and signal are recorded beside it
@@ -898,7 +918,9 @@ export class LoopWorkerExecutorService {
       tokenBudgetHit: /token budget exceeded/i.test(message),
       runtimeMessage: completed.status === 'completed' ? '' : `${completed.message || ''}${completed.error ? `\n${completed.error.split('\n')[0]}` : ''}`.slice(0, 1_000),
       timedOut,
-      ...(timedOut ? { timedOutAt: new Date().toISOString() } : {}),
+      ...(process.env.WORKER_TIMING_MODE === 'shadow'
+        ? { taskObservation: this.taskObservation(taskId, runId, lease, resumed) }
+        : timedOut ? { timedOutAt: new Date().toISOString() } : {}),
       stdout: completed.stdout || '',
       stderr: completed.stderr || completed.error || '',
     };
