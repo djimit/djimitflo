@@ -422,6 +422,7 @@ export const FITNESS_EXEMPT_FLAGS: Readonly<Record<string, string>> = {
   SELF_IMPROVEMENT_GOAL_ON_APPROVE: 'scheduling: create the goal at panel approval instead of the hourly cycle',
   GOVERNANCE_GATE_ENABLED: 'safety gate: tightens allow to require_approval from a governance score; never selects a learner',
   OLLAMA_OUTAGE_FALLBACK_RUNTIME: 'inference failover runtime (infrastructure); fallback runs are excluded from the experiments',
+  NVIDIA_BACKOFF_MODE: 'provider retry scheduling after missing shadow safety or retired query endpoints (infrastructure), no learner selection',
   OLLAMA_AUTO_FAILOVER: 'inference failover (infrastructure)',
   OLLAMA_FAILOVER_PROBE_MODEL: 'inference failover probe (infrastructure)',
   PANEL_FALLBACK_RUNTIME: 'panel inference fallback (infrastructure); fallback reviews are excluded from panel calibration',
