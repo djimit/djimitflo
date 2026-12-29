@@ -1,3 +1,5 @@
+import { setLlmLedger } from '../services/model-selector';
+import { resetLlmBreaker } from '../services/llm-fallback';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -240,4 +242,24 @@ describe('run', () => {
 
 it('CONTENT_DRAFTS_MODE is an evolution flag (runbook drift test covers the table)', () => {
   expect(EVOLUTION_FLAGS).toContainEqual({ name: 'CONTENT_DRAFTS_MODE', acting: true });
+});
+
+it.each([undefined, 'shadow'])('records the optional draft judgment link across fallback attempts (mode %s)', async (mode) => {
+  addSignal('link');
+  setLlmLedger(db);
+  resetLlmBreaker();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).includes('primary')
+    ? new Response(null, { status: 503 }) : Response.json({ response: '{}' })));
+  try {
+    await runContentDraftOnce(db, { now: NOW, env: { CONTENT_DRAFTS_MODE: 'shadow', CONTENT_DRAFT_CALL_LINK_MODE: mode,
+      OLLAMA_URL: 'http://primary', OLLAMA_FALLBACK_URL: 'http://backup', SELF_IMPROVEMENT_REVIEW_MODEL: 'fixture' } });
+    const judgment = db.prepare("SELECT id FROM judgments WHERE judgment='content_draft'").get() as { id: string };
+    const calls = db.prepare('SELECT consumer, ok, call_id, run_id FROM llm_model_calls ORDER BY id').all();
+    const callId = mode ? judgment.id : null;
+    expect(calls).toEqual([
+      { consumer: 'fallback', ok: 0, call_id: callId, run_id: null },
+      { consumer: 'fallback', ok: 1, call_id: callId, run_id: null },
+      { consumer: 'content_drafts', ok: 1, call_id: callId, run_id: null },
+    ]);
+  } finally { setLlmLedger(null); resetLlmBreaker(); vi.unstubAllGlobals(); }
 });

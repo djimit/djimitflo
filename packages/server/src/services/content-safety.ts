@@ -1,3 +1,4 @@
+import { endpointBackoff } from './nvidia-backoff';
 import { createHash, randomUUID } from 'crypto';
 import type { Database } from 'better-sqlite3';
 import { recordModelCall } from './model-selector';
@@ -38,13 +39,52 @@ export async function nvidiaFetch(url: string, init: RequestInit, fetchFn: typeo
 }
 
 export function parseSafety(content: string): { verdict: 'safe' | 'unsafe' | null; categories: string } {
-  const text = content || '';
-  const m = /user safety"?\s*:\s*"?(safe|unsafe)/i.exec(text);
-  const cats = /safety categories"?\s*:\s*"?([^"\n}]+)/i.exec(text);
-  if (m) return { verdict: m[1].toLowerCase() as 'safe' | 'unsafe', categories: cats ? cats[1].trim().slice(0, 200) : '' };
-  // Llama Guard shape: the whole answer is "safe", or "unsafe" with category codes on the next line
-  const g = /^\s*(safe|unsafe)\s*(?:\n\s*([A-Z0-9, ]+?))?\s*$/i.exec(text);
-  return { verdict: g ? (g[1].toLowerCase() as 'safe' | 'unsafe') : null, categories: g?.[2] ? g[2].trim().slice(0, 200) : '' };
+  const unknown = { verdict: null, categories: '' };
+  if (typeof content !== 'string' || content.length > 4096) return unknown;
+  if ((content.match(/<think>/gi)?.length ?? 0) > 1) return unknown;
+  const trimmed = content.trim();
+  const text = trimmed.replace(/^<think>[^]*?<\/think>\s*/i, '');
+  if (!text || /<\/?think>/i.test(text)) return unknown;
+
+  // A reasoning prefix can never establish a positive clearance.
+  const reasoning = trimmed !== text;
+  const plain = /^(safe|unsafe)(?:\r?\n(S\d+(?: *, *S\d+)*))?$/i.exec(text);
+  if (plain) {
+    const categories = plain[2] ?? '';
+    if (categories.length > 200 || ((categories || reasoning) && plain[1].toLowerCase() === 'safe')) return unknown;
+    return { verdict: plain[1].toLowerCase() === 'unsafe' ? 'unsafe' : 'safe', categories: reasoning ? '' : categories };
+  }
+
+  // Accept only flat string fields. JSON.parse alone silently keeps the last duplicate.
+  const fields = new Map<string, string>();
+  if (text.startsWith('{')) {
+    if (text.includes('\\')) return unknown;
+    try {
+      const pairs = Object.entries(JSON.parse(text));
+      if (text.split('"').length - 1 !== 4 * pairs.length) return unknown;
+      for (const [key, value] of pairs) {
+        if (typeof value !== 'string' || fields.has(key.toLowerCase())) return unknown;
+        fields.set(key.toLowerCase(), value);
+      }
+    } catch { return unknown; }
+  } else {
+    for (const line of text.split(/\r?\n/)) {
+      const split = line.indexOf(':');
+      const key = line.slice(0, split).trim().toLowerCase();
+      if (split < 1 || fields.has(key)) return unknown;
+      fields.set(key, line.slice(split + 1).trim());
+    }
+  }
+  for (const key of fields.keys()) if (!['user safety', 'response safety', 'safety categories'].includes(key)) return unknown;
+  const verdict = fields.get('user safety')?.toLowerCase();
+  const response = fields.get('response safety')?.toLowerCase();
+  const categories = fields.get('safety categories') ?? '';
+  if (verdict !== 'safe' && verdict !== 'unsafe') return unknown;
+  if (response !== undefined && response !== 'safe' && response !== 'unsafe') return unknown;
+  if (verdict === 'safe' && (response === 'unsafe' || categories || reasoning)) return unknown;
+  // Never truncate the category list before evaluating ignore rules.
+  if (categories.length > 200 || (categories && categories.split(',').some(c => !/^[a-z0-9][a-z0-9 _-]*$/i.test(c.trim())))) return unknown;
+  return { verdict, categories: reasoning ? '' : categories };
 }
 
 /**
@@ -53,6 +93,7 @@ export function parseSafety(content: string): { verdict: 'safe' | 'unsafe' | nul
  * daily KB sync re-checks them; nothing was ever blocked by this shadow check.
  */
 let pausedUntil = 0;
+const safetyPause = endpointBackoff('safety', 404);
 export const resetContentSafetyPause = (): void => { pausedUntil = 0; };
 
 /**
@@ -108,6 +149,8 @@ export async function checkContentSafety(db: Database, subject: { type: string; 
   const model = process.env.CONTENT_SAFETY_MODEL || 'nvidia/nemotron-3.5-content-safety';
   const started = Date.now();
   const mode = acting || (promptBound && process.env.CONTENT_SAFETY_MODE === 'enforce') ? 'enforce' : 'shadow';
+  const pause = !acting && !promptBound && process.env.CONTENT_SAFETY_MODE === 'shadow' ? safetyPause(fetchFn, model) : undefined;
+  if (pause?.skip) return null;
   const { chunks, total } = safetyChunks(text);
   let sentChars = 0;
   // prod 2026-09-27: 1 241 of 1 312 KB pages got no verdict and nothing said why; failures are recorded as 'error' now
@@ -138,6 +181,7 @@ export async function checkContentSafety(db: Database, subject: { type: string; 
         headers: { Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, messages: [{ role: 'user', content: chunk }], max_tokens: 60 }),
       }, call);
+      pause?.observe(res.status);
       sentChars += chunk.length;
       if (res.status === 429) {
         // prod 02-10 07:21Z: a bus burst fired 600+ checks at once; 531 came back 429 after the first one paused → one row, not 531
@@ -145,9 +189,13 @@ export async function checkContentSafety(db: Database, subject: { type: string; 
         pausedUntil = Date.now() + (Number(process.env.CONTENT_SAFETY_429_PAUSE_MS) || 600_000);
       }
       if (!res.ok) { record('error', `http_${res.status}${res.status === 429 ? ' (pausing checks)' : ''}`); return null; }
-      const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
-      const parsed = parseSafety(body.choices?.[0]?.message?.content ?? '');
-      if (!parsed.verdict) { record('error', `unparsed:${JSON.stringify((body.choices?.[0]?.message?.content ?? '').slice(0, 80))}`); return null; }
+      const body = await res.json().catch(() => null) as { choices?: Array<{ finish_reason?: string; message?: { content?: string } }> } | null;
+      const choice = Array.isArray(body?.choices) && body.choices.length === 1 ? body.choices[0] : undefined;
+      if (!choice || (choice.finish_reason !== undefined && choice.finish_reason !== 'stop')) {
+        record('error', 'unparsed'); return null;
+      }
+      const parsed = parseSafety(choice.message?.content ?? '');
+      if (!parsed.verdict) { record('error', 'unparsed'); return null; }
       checked++;
       // prod 2026-10-31: Llama Guard flags plain technical text S14 (code interpreter abuse) → CONTENT_SAFETY_IGNORE_CATEGORIES=S14
       // makes an 'unsafe' whose categories are ALL ignored count as safe; the categories stay in the reason

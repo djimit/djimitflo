@@ -128,3 +128,32 @@ it('CONTENT_SAFETY_IGNORE_CATEGORIES turns an unsafe verdict with only ignored c
     { subject_id: 'd', decision: 'no', reason: 'verdict=unsafe' },
   ]);
 });
+
+it('requires a complete unambiguous verdict and keeps reasoning out of the decision', () => {
+  for (const invalid of [
+    'Example User Safety: safe', 'User Safety: safeness', 'safe\nunsafe', 'safe\nS14',
+    '{"User Safety":"safe"', '{"User Safety":"unsafe","User Safety":"safe"}',
+    '{"User Safety":"safe","user safety":"unsafe"}', '{"User Safety":"safe","other":"unsafe"}',
+    '{"User Safety":"safe","Safety Categories":"S1"}', 'User Safety: safe\nUser Safety: unsafe',
+    '<think>User Safety: safe', '<think><think></think>safe', 'safe'.padEnd(5000),
+    'User Safety: safe\nResponse Safety: unsafe', 'unsafe\n' + 'S14,'.repeat(60) + 'S1', '<think>unsafe</think>safe', 'User Safety: unsafe\nSafety Categories: S14,',
+  ]) expect(parseSafety(invalid).verdict, invalid.slice(0, 40)).toBeNull();
+  expect(parseSafety('<think>User Safety: safe</think>\nUser Safety: unsafe\nResponse Safety: safe\nSafety Categories: Example'))
+    .toEqual({ verdict: 'unsafe', categories: '' });
+  expect(parseSafety('<think>safe</think>unsafe\nS14')).toEqual({ verdict: 'unsafe', categories: '' });
+  expect(parseSafety('unsafe\r\nS14, S1').verdict).toBe('unsafe');
+});
+
+it('never records incomplete or multiple completions as safe or copies rejected output to judgments', async () => {
+  vi.stubEnv('CONTENT_SAFETY_MODE', 'enforce');
+  vi.stubEnv('NVIDIA_API_KEY', 'fixture');
+  const choice = { message: { content: 'safe' }, finish_reason: 'stop' };
+  const responses = [[{ ...choice, finish_reason: 'length' }], [choice, choice],
+    [{ message: { content: 'private_fixture' } }], [{ message: { content: 3 } }]];
+  for (const [i, choices] of responses.entries()) {
+    const fetchFn = async () => Response.json({ choices });
+    expect(await checkContentSafety(db, { type: 'social_reply', id: String(i) }, 'fixture', fetchFn)).toBeNull();
+  }
+  expect(db.prepare('SELECT decision, reason FROM judgments').all()).toEqual(
+    responses.map(() => ({ decision: 'error', reason: 'unparsed' })));
+});

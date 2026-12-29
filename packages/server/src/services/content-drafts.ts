@@ -268,15 +268,15 @@ const childEnv = (env: NodeJS.ProcessEnv, extra: Record<string, string> = {}) =>
   ({ PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: env.HOME ?? os.tmpdir(), GIT_TERMINAL_PROMPT: '0', ...extra });
 const authHeader = (token: string) => `http.extraheader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
 
-async function defaultGenerate(db: Database, prompt: string, env: NodeJS.ProcessEnv, mode: ContentDraftsMode) {
+async function defaultGenerate(db: Database, prompt: string, env: NodeJS.ProcessEnv, mode: ContentDraftsMode, callId?: string) {
   const model = env.SELF_IMPROVEMENT_REFINEMENT_MODEL || env.SELF_IMPROVEMENT_REVIEW_MODEL;
   if (!model || !env.OLLAMA_URL) throw new Error('OLLAMA_URL and SELF_IMPROVEMENT_REFINEMENT_MODEL / SELF_IMPROVEMENT_REVIEW_MODEL are required');
   let usage: LlmUsage | null = null;
   const started = Date.now();
-  const text = await generateText({ prompt, model, temperature: 0.3, maxTokens: 6000, timeoutMs: 300_000, purpose: 'content_drafts:generate', onUsage: (u) => { usage = u; } },
+  const text = await generateText({ prompt, model, callId, temperature: 0.3, maxTokens: 6000, timeoutMs: 300_000, purpose: 'content_drafts:generate', onUsage: (u) => { usage = u; } },
     { endpoints: llmEndpoints(env.OLLAMA_URL, env) });
   const u = usage as LlmUsage | null;
-  recordModelCall(db, { consumer: 'content_drafts', model: u?.model ?? model, provider: u?.provider ?? null, ok: true, latencyMs: Date.now() - started, outChars: text.length,
+  recordModelCall(db, { consumer: 'content_drafts', callId, model: u?.model ?? model, provider: u?.provider ?? null, ok: true, latencyMs: Date.now() - started, outChars: text.length,
     shadow: mode === 'shadow' ? 1 : 0, agree: null, tokensIn: u?.tokensIn ?? null, tokensOut: u?.tokensOut ?? null, taskKind: 'generate', purpose: 'content_drafts:generate' });
   return { text, tokensIn: u?.tokensIn ?? null, tokensOut: u?.tokensOut ?? null, model: u?.model ?? model };
 }
@@ -342,17 +342,20 @@ export async function runContentDraftOnce(db: Database, partial: Partial<RunDeps
   if (mode === 'off') return null;
   const now = partial.now ?? Date.now();
   const fetchFn: typeof fetch = partial.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
-  const generate = partial.generate ?? ((p: string) => defaultGenerate(db, p, env, mode));
   const prepareSite = partial.prepareSite ?? (() => cloneSite(env));
   const runBuild = partial.runBuild ?? ((dir: string) => siteBuild(dir, env));
   const publish = partial.publish ?? ((i: Parameters<RunDeps['publish']>[0]) => openDraftPr(i, env, fetchFn));
 
   const { signal } = selectContentSignal(db, now);
   if (!signal) return null;
+  const judgmentId = randomUUID();
+  const callId = env.CONTENT_DRAFT_CALL_LINK_MODE === 'shadow' ? judgmentId : undefined;
+  const generate = partial.generate ?? ((p: string) => defaultGenerate(db, p, env, mode, callId));
+
   const started = Date.now();
   const record = (r: DraftResult, g: { hash?: string; tokensIn?: number | null; tokensOut?: number | null; model?: string } = {}): DraftResult => {
     db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, input_tokens, output_tokens, latency_ms, model, created_at)
-      VALUES (?, 'content_draft', 'content_signal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), signal.dedupe_key, g.hash ?? '', mode, r.decision, r.reason.slice(0, 300),
+      VALUES (?, 'content_draft', 'content_signal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(judgmentId, signal.dedupe_key, g.hash ?? '', mode, r.decision, r.reason.slice(0, 300),
       JSON.stringify({ event_id: signal.event_id, slug: r.slug, pr_url: r.pr_url, checks: r.report?.checks ?? null, words: r.report?.words ?? null, advisory: r.report?.advisory ?? [],
         tokens_in: g.tokensIn ?? null, tokens_out: g.tokensOut ?? null }),
       g.tokensIn ?? 0, g.tokensOut ?? 0, Date.now() - started, g.model ?? null, new Date(now).toISOString());

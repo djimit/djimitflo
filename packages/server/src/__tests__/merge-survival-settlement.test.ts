@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
-import { checkLoopPrs, POLL_INTERVAL_MS, POLL_SLACK_MS, SETTLEMENT_STATES, settlementState, survivalCounts, type SettlementOutcome } from '../services/merge-survival';
+import { checkLoopPrs, POLL_INTERVAL_MS, POLL_SLACK_MS, prClaimEvidence, SETTLEMENT_STATES, settlementState, survivalCounts, type SettlementOutcome } from '../services/merge-survival';
+import { revokeClass } from '../services/loop-auto-merge-state';
 import { listDraftPrs } from '../services/loop-draft-pr-service';
 import { evolutionLineage, postVerificationRegressions } from '../services/evolution-lineage';
 import { buildEvolutionEvidence } from '../services/evolution-evidence';
@@ -68,6 +69,44 @@ describe('settlementState: exactly one state per PR, age separate', () => {
       expect(r.state).not.toMatch(/\d/);
     }
   });
+});
+
+it('routes merger and retention questions to independent dated records', () => {
+  const cases: Array<[SettlementOutcome | null, boolean | null, boolean | null]> = [
+    [null, null, null],
+    [{ state: 'open' }, null, null],
+    [{ state: 'closed_unmerged', settled_at: iso(NOW) }, false, null],
+    [{ state: 'closed_unmerged', settled_at: iso(NOW + D) }, null, null],
+    [merged(2 * D), true, null],
+    [merged(-D), null, null],
+    [merged(20 * D, { settled_at: iso(NOW + D), survived: true }), true, null],
+    [settledAt(20 * D, true), true, true],
+    [settledAt(20 * D, false), true, false],
+  ];
+  for (const [record, merger, retention] of cases) {
+    expect(prClaimEvidence('merger', record, NOW)).toEqual({ evidence: 'merge_state_record', verdict: merger });
+    expect(prClaimEvidence('retention', record, NOW)).toEqual({ evidence: 'dated_survival_verdict', verdict: retention });
+  }
+});
+
+it('does not convert loose or impossible dates into PR evidence', () => {
+  for (const merged_at of ['1', '2026-02-30T12:00:00Z', '2026-01-01T24:00:00Z', '2026-01-01T04:05:06']) {
+    const record = { state: 'merged', merged_at, settled_at: iso(NOW), survived: true };
+    expect(prClaimEvidence('merger', record, NOW).verdict, merged_at).toBeNull();
+    expect(prClaimEvidence('retention', record, NOW).verdict, merged_at).toBeNull();
+  }
+  expect(prClaimEvidence('merger', { state: 'merged', merged_at: '2024-02-29T13:00:00+01:00' }, NOW).verdict).toBe(true);
+});
+
+it('excludes future and contradictory observations in both the Decisions table and totals', () => {
+  fresh();
+  prRun('future', merged(20 * D, { settled_at: iso(NOW + H), survived: true }));
+  prRun('early', merged(20 * D, { settled_at: iso(NOW - 10 * D), survived: false }));
+  prRun('closed', { state: 'closed_unmerged', settled_at: iso(NOW + H) });
+  const result = listDraftPrs(db, 50, NOW);
+  expect(result.by_settlement?.PIPELINE_ANOMALY).toBe(3);
+  expect(result.closed_unmerged).toBe(0);
+  expect(result.rows.map(row => row.survived)).toEqual([null, null, null]);
 });
 
 describe('14-day boundary on merged_at (fixed NOW)', () => {
@@ -219,4 +258,34 @@ describe('per-poll counts are persisted (observe only)', () => {
     await checkLoopPrs(db, boom, {} as NodeJS.ProcessEnv, new Date(NOW));
     expect(cycles()[0]).toMatchObject({ decision: 'recorded', disabled: 'GITHUB_REPOSITORY/GITHUB_TOKEN missing' });
   });
+});
+
+it('annotates only reviewed Djimitflo losses and holds attributable to those losses in shadow', () => {
+  fresh();
+  const url = 'https://github.com/djimit/djimitflo/pull/';
+  revokeClass(db, 'PR #1200: merge survival: its added lines were removed from main', url + '1200', new Date('2026-11-22T21:06:35Z'));
+  const reason = 'class revoked: PR #1200: merge survival: its added lines were removed from main';
+  for (const [id, link, decisionReason] of [
+    ['loss', url + '1206', ''], ['hold', url + '1372', reason],
+    ['other', 'https://github.com/example/other/pull/1206', ''],
+    ['newhold', url + '8888', reason], ['different', url + '1375', 'another cause'], ['unknown', url + '9999', ''],
+  ]) {
+    prRun(id, decisionReason ? { state: 'open' } : settledAt(20 * D, false));
+    db.prepare("UPDATE loop_runs SET metadata=json_set(metadata,'$.pr_url',?,'$.auto_merge.decision',?,'$.auto_merge.reason',?,'$.auto_merge.at','2026-12-10T16:02:53.485Z') WHERE id=?")
+      .run(link, decisionReason ? 'revoked_hold' : null, decisionReason, id);
+  }
+  db.prepare("UPDATE loop_runs SET metadata=json_set(metadata,'$.auto_merge.at','2026-11-01T00:00:00Z') WHERE id='newhold'").run();
+  const read = (mode: string) => listDraftPrs(db, 50, NOW, { RETENTION_REVIEW_MODE: mode });
+  const result = read('shadow');
+  const row = (id: string) => result.rows.find(r => r.run_id === id)!;
+  expect(row('loss')).toMatchObject({ survived: false, retention_review: { source_pr: 1206, removal_commit: '3a4445b942cb88a7a0367f3b8103c72719aeb227' } });
+  expect(row('hold')).toMatchObject({ survived: null, auto_merge: 'revoked_hold', retention_review: { source_pr: 1200 } });
+  expect(row('unknown').retention_review).toBeNull();
+  expect(row('other').retention_review).toBeNull();
+  expect(row('newhold').retention_review).toBeUndefined();
+  expect(row('different').retention_review).toBeUndefined();
+  expect(read('off').rows.every(r => !JSON.stringify(r).includes('retention_review'))).toBe(true);
+  expect(read('off').by_settlement).toEqual(result.by_settlement);
+  db.prepare("UPDATE system_state SET value=json_set(value,'$.pr_url','https://github.com/example/other/pull/1200') WHERE key='loop_auto_merge_test_only'").run();
+  expect(read('shadow').rows.find(r => r.run_id === 'hold')?.retention_review).toBeUndefined();
 });

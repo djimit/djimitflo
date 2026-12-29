@@ -19,6 +19,7 @@ import { AgentReputationService } from '../services/agent-reputation-service';
 import { AuditService } from '../services/audit-service';
 import { AuditEventType } from '@djimitflo/shared';
 import { replyToEvidenceRoom } from '../services/commons-evidence-room';
+import { contributionReview } from '../services/commons-contribution-review';
 import { signalBridgeView } from '../services/commons-signal-bridge';
 import { roomTimeline } from '../services/room-timeline';
 import { engineProfileRunner, listRooms, projectDossier, projectRoomMode, roomCandidates, runProjectRoom, selectRoom } from '../services/project-room';
@@ -201,7 +202,9 @@ export function createSwarmOrchestrationRoutes(db: Database, auth?: AuthMiddlewa
     // C6: bounded — an unbounded ?limit= let any viewer pull the whole message table
     // AC-02: ?kind=discussion|record filters before the limit; ?offset= pages (bounded in the service). No kind = all (compatible).
     const kind = req.query.kind === 'discussion' || req.query.kind === 'record' ? req.query.kind : 'all';
-    res.json(comms.listSocialCommons(Math.min(200, Math.max(1, Math.trunc(Number(req.query.limit)) || 50)), { kind, offset: Number(req.query.offset) || 0 }));
+    const commons = comms.listSocialCommons(Math.min(200, Math.max(1, Math.trunc(Number(req.query.limit)) || 50)), { kind, offset: Number(req.query.offset) || 0 });
+    const review = contributionReview(db);
+    res.json(review ? { ...commons, contribution_review: review } : commons);
   });
 
   // GET /api/swarm-v2/commons-signals — read-only: recorded signal cards and what became of them (COMMONS_SIGNAL_BRIDGE_MODE)

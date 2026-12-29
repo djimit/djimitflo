@@ -118,3 +118,12 @@ it('readout: evolution evidence egress.shadow counts judged rows, would_deny per
   ]));
   expect(egressEvidence(new Database(':memory:'), {}, Date.now()).shadow).toMatchObject({ mode: 'off', calls: 0, judged: 0 }); // no table: never throws
 });
+
+it('records the Ollama cloud alias separately from the local first hop', () => {
+  const model = 'gemma4:31b:cloud';
+  for (const provider of ['ollama:http://10.1.2.3:11434', 'ollama']) {
+    expect(egressJudgment({ consumer: 'content', provider, model }, { OLLAMA_URL: 'http://10.1.2.3:11434' })).toMatchObject({
+      host: '10.1.2.3', dest: 'unknown', model_origin: 'ollama_cloud_alias', executor: null, would_deny: true,
+    });
+  }
+});

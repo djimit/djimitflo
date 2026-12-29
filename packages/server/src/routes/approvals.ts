@@ -13,12 +13,12 @@ import type { ExecutionEngine } from '../execution/execution-engine';
 import type { AuthMiddleware } from '../middleware/auth';
 import { param } from './params';
 
-function parseApproval(approval: any, db?: Database) {
+function parseApproval(approval: any, db?: Database, user?: AuthTokenPayload) {
   return {
     ...approval,
     request_data: JSON.parse(approval.request_data || '{}'),
     metadata: JSON.parse(approval.metadata || '{}'),
-    ...(db ? { context: approvalContext(db, approval.task_id) } : {}),
+    ...(db ? { context: approvalContext(db, approval.task_id, user) } : {}),
   };
 }
 
@@ -115,7 +115,7 @@ export function createApprovalRoutes(db: Database, executionEngine?: ExecutionEn
         }
         query += ' ORDER BY created_at DESC';
         const approvals = db.prepare(query).all(...params);
-        res.json({ approvals: (approvals as any[]).map((approval) => parseApproval(approval, db)) });
+        res.json({ approvals: (approvals as any[]).map((approval) => parseApproval(approval, db, user)) });
       } else {
         let query = 'SELECT a.* FROM approvals a INNER JOIN tasks ON a.task_id = tasks.id';
         const params: any[] = [];
@@ -132,7 +132,7 @@ export function createApprovalRoutes(db: Database, executionEngine?: ExecutionEn
         query += ' ORDER BY a.created_at DESC';
 
         const approvals = db.prepare(query).all(...params);
-        res.json({ approvals: (approvals as any[]).map((approval) => parseApproval(approval, db)) });
+        res.json({ approvals: (approvals as any[]).map((approval) => parseApproval(approval, db, user)) });
       }
     } catch (error) {
       next(error);
@@ -151,7 +151,7 @@ export function createApprovalRoutes(db: Database, executionEngine?: ExecutionEn
         return;
       }
 
-      res.json(parseApproval(approval, db));
+      res.json(parseApproval(approval, db, user));
     } catch (error) {
       next(error);
     }

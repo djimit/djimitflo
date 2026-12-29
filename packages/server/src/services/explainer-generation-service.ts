@@ -186,7 +186,7 @@ export class ExplainerGenerationService {
     });
     const author = new ExplainerAuthorService({ db: this.db });
 
-    let sections: AuthoredSection[] = [];
+    let sections: AuthoredSection[];
     let retries_used = 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       const authored = await author.author(packet, retries_used ? this.lastRetryHints : []);

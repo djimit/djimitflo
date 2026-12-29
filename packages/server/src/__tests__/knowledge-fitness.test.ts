@@ -22,7 +22,7 @@ const run = (decision: string | null, pages: string[], opts: { refs?: string[]; 
     VALUES (?, 'feature', ?, 'd', 'r', 'reflection', 'approved', ?, ?, ?, ?)`).run(pid, `p${n}`, JSON.stringify(opts.refs ?? []), `panel-${n}`, at, at);
   db.prepare(`INSERT INTO goals (id, objective, risk_class, status, metadata, improvement_id, created_at, updated_at) VALUES (?, 'o', 'low', 'completed', '{}', ?, ?, ?)`).run(`g-${n}`, pid, at, at);
   db.prepare(`INSERT INTO loop_runs (id, loop_name, mode, status, goal_id, findings_json, plan_json, gates_json, next_actions_json, metadata, created_at, updated_at)
-    VALUES (?, 'test-gap', 'closed', 'completed', ?, '[]', '{}', '[]', '[]', ?, ?, ?)`).run(runId, `g-${n}`, JSON.stringify(opts.survived === undefined ? {} : { pr_outcome: { survived: opts.survived === 1 } }), at, at);
+    VALUES (?, 'test-gap', 'closed', 'completed', ?, '[]', '{}', '[]', '[]', ?, ?, ?)`).run(runId, `g-${n}`, JSON.stringify(opts.survived === undefined ? {} : { pr_outcome: { state: 'merged', merged_at: ago(15), settled_at: ago(1), survived: opts.survived === 1 } }), at, at);
   if (pages.length) db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
     VALUES (?, 'kb_retrieval', 'specialist_panel', ?, 'h', 'shadow', 'yes', ?, ?)`).run(`kb-${n}`, `panel-${n}`, pages.map((p) => `${p}@0.33`).join(' '), ago(opts.daysAgo ?? 1));
   if (decision) db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
@@ -32,13 +32,29 @@ const run = (decision: string | null, pages: string[], opts: { refs?: string[]; 
 const item = (f: ReturnType<typeof knowledgeFitness>, kind: string, id: string) => f.top.find((i) => i.kind === kind && i.id === id);
 
 it('K1: a page cited in a verified maker-attributed run gets credit; a page in a reviewer_failure run does not', () => {
-  run('verified', ['ops/runbook.md'], { survived: 1 });
+  run('verified', ['ops/runbook.md'], { survived: 1, daysAgo: 16 });
   run('reviewer_failure', ['ops/other.md']);
   const f = knowledgeFitness(db, NOW);
   expect(item(f, 'kb_page', 'ops/runbook.md')).toMatchObject({ n_used: 1, n_verified: 1, n_regressed: 0, n_survived_14d: 1, status: 'insufficient' });
   expect(item(f, 'kb_page', 'ops/other.md')).toMatchObject({ n_used: 1, n_verified: 0, n_regressed: 0, wilson: null, decayed_verified_rate: null, n_survived_14d: null, status: 'insufficient' });
   expect(f.runs).toEqual({ in_window: 2, maker_attributable: 1, non_maker: 1, unattributed: 0 });
   expect(f.writes).toBe(0);
+});
+
+it('credits retention only for a dated PR settlement observable at the evaluation cutoff', () => {
+  const fixtures = [
+    { page: 'undated', evidence: { survived: true }, expected: null },
+    { page: 'early', evidence: { state: 'merged', merged_at: ago(15), settled_at: ago(2), survived: true }, expected: null },
+    { page: 'future', evidence: { state: 'merged', merged_at: ago(15), settled_at: ago(-1), survived: true }, expected: null },
+    { page: 'closed', evidence: { state: 'closed_unmerged', settled_at: ago(1) }, expected: null },
+    { page: 'regressed', evidence: { state: 'merged', merged_at: ago(15), settled_at: ago(1), survived: false }, expected: 0 },
+  ];
+  for (const f of fixtures) {
+    const id = run('verified', [f.page], { daysAgo: 16 });
+    db.prepare('UPDATE loop_runs SET metadata=? WHERE id=?').run(JSON.stringify({ pr_outcome: f.evidence }), id);
+  }
+  const fitness = knowledgeFitness(db, NOW);
+  for (const f of fixtures) expect(item(fitness, 'kb_page', f.page)?.n_survived_14d, f.page).toBe(f.expected);
 });
 
 it('K1: n < 5 attributable uses is insufficient (never 0); at 5 the item is judged against the baseline', () => {

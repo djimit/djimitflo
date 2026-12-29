@@ -128,8 +128,9 @@ export const GATE_READ_JUDGMENTS: Record<string, (row: JudgmentRow, env: NodeJS.
   content_safety: (r) => r.subject_type === 'kb_page' || r.mode === 'enforce',
   // content-safety gateUntrustedForPrompt: an enforce row is an exclusion that happened
   content_safety_prompt_gate: (r) => r.mode === 'enforce',
-  // agent-social-autopilot threadGated: reads the last two verdicts of a thread (shadow rows) when the gate AND the judgment are on
-  commons_contribution: (_r, env) => env.COMMONS_THREAD_GATE_ENABLED === 'true' && judgmentMode('commons_contribution', env) !== 'off',
+  // threadGated: only enforced agent-message verdicts are eligible while the gate and enforcement are active.
+  commons_contribution: (r, env) => r.subject_type === 'agent_message' && r.mode === 'enforce'
+    && env.COMMONS_THREAD_GATE_ENABLED === 'true' && judgmentMode('commons_contribution', env) === 'enforce',
   // AUTHZ-F2: expert-source-units ingestDiscovery/rejudgeOne create an expert unit (a promotion, DI-001 B) only on a jev 'yes' /
   // open_problem|lane_technique verdict under FRONTIER_UNITS_REQUIRE_RELEVANCE — every row then decides unit creation, whatever
   // its 'shadow' label. A promotion-bearing jev decision: the operator classifies it against the jev rule before any reopen.
@@ -138,8 +139,10 @@ export const GATE_READ_JUDGMENTS: Record<string, (row: JudgmentRow, env: NodeJS.
   // member prompts — each behind its own flag (shadow-judgment-readers.test.ts lists the readers)
   discovery_relevance: (_r, env) => ['FRONTIER_UNITS_REQUIRE_RELEVANCE', 'ARENA_GATE_ENABLED', 'FEEDBACK_INTERESTS_ENABLED', 'DREAM_EVOLUTION_ENABLED',
     'FRONTIER_TECHNIQUE_CARDS_ENABLED', 'COMMITTEE_SWARM_ENABLED'].some((f) => env[f] === 'true'),
-  // needs-grounding-triage-service: moves/archives proposals on the latest (shadow) verdict; commons-grounding skips topics on it
-  reflection_triage: (_r, env) => env.NEEDS_GROUNDING_TRIAGE_ENABLED === 'true' || env.COMMONS_AGENDA_GROUNDING === 'true',
+  // Both proposal triage and Commons agenda selection require stored and current enforcement.
+  reflection_triage: (r, env) => r.subject_type === 'self_improvement' && r.mode === 'enforce'
+    && judgmentMode('reflection_triage', env) === 'enforce'
+    && (env.NEEDS_GROUNDING_TRIAGE_ENABLED === 'true' || env.COMMONS_AGENDA_GROUNDING === 'true'),
   // re-20261105 E8: loop-daemon J5 auto-approves a test-gap maker on rule-v1's 'yes', recorded mode='shadow'
   auto_approve_shadow: (_r, env) => env.LOOP_AUTO_APPROVE_TEST_GAP === 'true',
   // committee-swarm arenaGate: a resident with no shadow forecast in 7 d, or worse than the base rate, stops being scheduled

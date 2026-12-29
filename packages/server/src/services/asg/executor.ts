@@ -398,7 +398,7 @@ export function runAsg(spec: AsgTaskSpec, ws: FsWorkspace, agent: AgentPort, o: 
 export function checkPreconditions(c: MacroContract, input: Record<string, unknown>, ws: FsWorkspace): string | null {
   for (const p of c.preconditions) {
     const path = String(input[p.path] ?? '');
-    let content: string | null = null;
+    let content: string | null;
     try { content = ws.read(path); } catch { return `${p.id}: path refused`; }
     if (p.check === 'path_exists' && content === null) return `${p.id}: ${path} absent`;
     if (p.check === 'path_absent' && content !== null) return `${p.id}: ${path} exists`;

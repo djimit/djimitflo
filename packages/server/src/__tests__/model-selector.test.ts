@@ -98,3 +98,45 @@ it('MS-1: the evidence endpoint shows per-model calls, ok and agreement rates, c
     expect.objectContaining({ consumer: 'panel_review', model: 'kimi-k3:cloud', n: 3, agree_rate: null, cost_weight: 4 }),
   ]));
 });
+
+it('a failed shadow probe cannot borrow a fallback answer or divert the next live review', async () => {
+  fresh();
+  const { resetLlmBreaker } = await import('../services/llm-fallback');
+  resetLlmBreaker();
+  const models: string[] = [];
+  for (const [k,v] of Object.entries({
+    MODEL_SELECTOR_MODE: 'shadow', MODEL_SELECTOR_SHADOW_RATE: '1', SELF_IMPROVEMENT_REVIEW_MODEL: 'gemma4:31b:cloud',
+    MODEL_CANDIDATES_PANEL_REVIEW: 'glm-5.3-flash:cloud', OLLAMA_URL: 'http://primary.test',
+    LLM_FALLBACK_OPENAI_URL: 'http://fallback.test', LLM_FALLBACK_MODEL: 'other',
+  })) vi.stubEnv(k,v);
+  vi.stubGlobal('fetch', async (url: string, opts: RequestInit) => {
+    const { model } = JSON.parse(String(opts.body));
+    models.push(model);
+    if (url === 'http://fallback.test/chat/completions') return Response.json({ choices: [{ message: { content: REVIEW('oppose') } }] });
+    return model === 'gemma4:31b:cloud' ? Response.json({ response: REVIEW('support') }) : new Response('', { status: 503 });
+  });
+  try {
+    const reviewer = new SelfImprovementAgentReviewService(db, undefined, { random: () => 0 });
+    const result = await reviewer.reviewMissingSpecialists(panel(), 'run-isolation');
+    expect(models).toEqual(['gemma4:31b:cloud', 'glm-5.3-flash:cloud', 'gemma4:31b:cloud', 'glm-5.3-flash:cloud']);
+    expect(result.consensus.support_count).toBe(2);
+    expect(db.prepare("SELECT ok, agree FROM llm_model_calls WHERE consumer='panel_review' AND shadow=1").all())
+      .toEqual([{ ok: 0, agree: null }, { ok: 0, agree: null }]);
+  } finally { vi.unstubAllGlobals(); resetLlmBreaker(); }
+});
+
+it('records the real fallback model and skips comparisons without an incumbent answer', async () => {
+  fresh();
+  vi.stubEnv('MODEL_SELECTOR_MODE', 'shadow');
+  vi.stubEnv('MODEL_SELECTOR_SHADOW_RATE', '1');
+  vi.stubEnv('MODEL_CANDIDATES_PANEL_REVIEW', 'challenger');
+  vi.stubEnv('SELF_IMPROVEMENT_REVIEW_MODEL', 'primary');
+  const reviewer = new SelfImprovementAgentReviewService(db, async (_prompt, _model, usage) => {
+    usage?.({ model: 'actual-backup', provider: 'openai:test', tokensIn: 100, tokensOut: 20 });
+    return REVIEW('support');
+  });
+  const result = await reviewer.reviewMissingSpecialists(panel(), 'run-backup');
+  expect(result.consensus.support_count).toBe(2);
+  expect(db.prepare("SELECT model, shadow FROM llm_model_calls WHERE consumer='panel_review'").all())
+    .toEqual(Array(2).fill({ model: 'actual-backup', shadow: 0 }));
+});

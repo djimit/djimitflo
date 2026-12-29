@@ -78,6 +78,20 @@ export function createSelfImprovementRoutes(db: Database, auth?: AuthMiddleware)
     } catch (error) { next(mapImprovementError(error)); }
   });
 
+  // A parked proposal whose panel has no valid review goes back to the panel once (not a requeue: nothing is scheduled). Body: { reason }
+  router.post('/proposals/:id/repanel', requirePermission('write:governance'), (req, res, next) => {
+    try {
+      const actor = req.user?.sub || req.user?.email;
+      if (!actor) throw createError(401, 'Authentication required', 'AUTH_REQUIRED');
+      const reason = String(((req.body ?? {}) as { reason?: unknown }).reason ?? '');
+      res.json(improvements.repanelMachineFailed(param(req, 'id'), actor, reason));
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code.endsWith('_REQUIRED') && code.startsWith('SELF_IMPROVEMENT_REPANEL_')) return next(createError(400, code, code));
+      next(mapImprovementError(error));
+    }
+  });
+
   // D2: a new attempt linked to the original (which stays untouched). Body: { reason, approve_escalation? }
   router.post('/proposals/:id/requeue', requirePermission('write:governance'), (req, res, next) => {
     try {

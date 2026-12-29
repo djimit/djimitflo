@@ -73,7 +73,13 @@ export function DraftPrsSection() {
             { key: 'lane', label: 'Lane', render: (r) => r.lane },
             { key: 'age', label: 'Age (days)', render: (r) => r.age_days },
             { key: 'github', label: 'GitHub state', render: (r) => r.outcome?.replace(/_/g, ' ') ?? 'not polled' },
-            { key: 'settlement', label: 'Settlement', render: (r) => <span title={r.settlement_reason}>{SETTLEMENT_LABEL[r.settlement]}{r.settlement_terminal ? ' (closed)' : ''}{r.settlement_age_days === null ? '' : ` · ${r.settlement_age_days} d`}</span>,
+            { key: 'settlement', label: 'Settlement', render: (r) => <><span title={r.settlement_reason}>{SETTLEMENT_LABEL[r.settlement]}{r.settlement_terminal ? ' (closed)' : ''}{r.settlement_age_days === null ? '' : ` · ${r.settlement_age_days} d`}</span>
+              {r.retention_review === null && <small className="block">Cause unreviewed</small>}
+              {r.retention_review?.cause === 'component_retired' && <small className="block">
+                {r.settlement === 'SETTLED_REGRESSED' ? 'Reviewed loss' : 'Class hold trigger'}: test from <a className="underline" href={`https://github.com/djimit/djimitflo/pull/${r.retention_review.source_pr}`}>#{r.retention_review.source_pr}</a>
+                {' removed with its component in '}<a className="underline" href={`https://github.com/djimit/djimitflo/commit/${r.retention_review.removal_commit}`}>{r.retention_review.removal_commit.slice(0, 8)}</a>
+              </small>}
+            </>,
               cellClassName: (r) => (r.settlement === 'PIPELINE_ANOMALY' || r.settlement === 'SETTLED_REGRESSED' ? 'text-status-error' : undefined) },
             // earned auto-merge decision; audit-sample PRs are in the weekly audit batch above, not in this table
             { key: 'auto', label: 'Auto-merge', render: (r) => (r.auto_merge ? r.auto_merge.replace(/_/g, ' ') : '—') },

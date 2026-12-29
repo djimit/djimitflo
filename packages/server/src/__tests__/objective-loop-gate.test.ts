@@ -71,6 +71,25 @@ describe('objective-loop-gate', () => {
       expect(result).toEqual({ qualifies: false, reason: `risk_class_not_low:${riskClass}` });
     });
 
+    it('keeps a converted work-item goal on the doc-drift path while its source is not admitted (default)', () => {
+      const result = goalQualifiesForObjectiveMode({ risk_class: 'low', metadata: { source: 'roborev', source_work_item_id: 'wi-1' } }, {});
+      expect(result).toEqual({ qualifies: false, reason: 'not_self_improvement_source' });
+    });
+
+    it('qualifies a low-risk converted work-item goal of an admitted source', () => {
+      const env = { OBJECTIVE_LOOP_WORK_ITEM_SOURCES: 'curiosity_gap, roborev' };
+      expect(goalQualifiesForObjectiveMode({ risk_class: 'low', metadata: { source: 'roborev', source_work_item_id: 'wi-1' } }, env))
+        .toEqual({ qualifies: true, reason: 'qualifies' });
+    });
+
+    it('does not admit a goal that only claims the source (no work-item conversion) or is not low risk', () => {
+      const env = { OBJECTIVE_LOOP_WORK_ITEM_SOURCES: 'roborev' };
+      expect(goalQualifiesForObjectiveMode({ risk_class: 'low', metadata: { source: 'roborev' } }, env).qualifies).toBe(false);
+      expect(goalQualifiesForObjectiveMode({ risk_class: 'low', metadata: { source: 'roborev', source_work_item_id: '' } }, env).qualifies).toBe(false);
+      expect(goalQualifiesForObjectiveMode({ risk_class: 'high', metadata: { source: 'roborev', source_work_item_id: 'wi-1' } }, env))
+        .toEqual({ qualifies: false, reason: 'risk_class_not_low:high' });
+    });
+
     it('qualifies a low-risk self-improvement goal', () => {
       const result = goalQualifiesForObjectiveMode({ risk_class: 'low', metadata: { source: 'self-improvement' } });
       expect(result).toEqual({ qualifies: true, reason: 'qualifies' });

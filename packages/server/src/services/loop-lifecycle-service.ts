@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'crypto';
 import { createError } from '../middleware/error-handler';
+import { renderRetryEvidence } from './lease-failure';
 import type {
   LoopService,
   LoopRunRecord,
@@ -221,7 +222,10 @@ export class LoopLifecycleService {
     this.assertContinuable(run.id, true);
     const worktreePath = this.loopService.createWorktree(run.repository_path, run.id, `${finding.id}-retry-${retryAttempt}`, branchName);
     this.loopService.ensureWorktreeControlIgnore(worktreePath);
-    this.loopService.writeWorkAssignment(worktreePath, run, finding, runtime);
+    // a sibling is an independent attempt by another species (kept comparable): only a real retry sees what failed
+    const retryEvidence = input.sibling ? '' : renderRetryEvidence(maker.metadata.deterministic_checks);
+    this.loopService.writeWorkAssignment(worktreePath, run, finding, runtime, retryEvidence ? { retryEvidence } : {});
+    if (retryEvidence) this.loopService.recordLoopEvent(run.id, 'retry_evidence_delivered', 'info', `Retry ${retryAttempt} assignment carries the failed checks of maker lease ${maker.id}.`, { retry_of_maker_lease_id: maker.id, chars: retryEvidence.length });
     const assignmentPacketFile = this.loopService.writeAssignmentPacket(worktreePath, run, finding, runtime, retryAttempt);
     const assignmentFile = this.loopService.workAssignmentPath(worktreePath);
     const db = (this.loopService as any).db;

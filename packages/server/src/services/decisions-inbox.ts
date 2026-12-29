@@ -34,7 +34,7 @@ export type RequeueClass = 'operator' | 'budgeted_requeue' | 'infra_failed' | 'a
  */
 export interface InboxRequeue { id: string; title: string; status: string; updated_at: string; requeued_as: string | null; queue_class: RequeueClass;
   auto?: { mode: Exclude<AutoRequeueMode, 'off'>; action: PolicyVerdict['action']; cls: string; reason: string } | null }
-export interface InboxLabel { id: string; title: string; status: string; reason: string; verdict_at: string; label: 'ok' | 'wrong' | null }
+export interface InboxLabel { proposal_created_at?: string; verdict_mode?: string; id: string; title: string; status: string; reason: string; verdict_at: string; label: 'ok' | 'wrong' | null }
 export interface DecisionsInbox {
   requeue: InboxRequeue[];
   prescreen: { items: InboxLabel[]; labelled: number; wrong: number; false_rejection_pct: number | null; enforce_threshold: string };
@@ -139,8 +139,8 @@ export function decisionsInbox(db: Database, now = Date.now(), env: NodeJS.Proce
   const prescreenFrom = `FROM judgments j JOIN self_improvements s ON s.id = j.subject_id
     WHERE j.judgment = 'proposal_prescreen' AND j.decision = 'no'
       AND j.created_at = (SELECT MAX(created_at) FROM judgments x WHERE x.judgment = 'proposal_prescreen' AND x.subject_id = j.subject_id)`;
-  const items = all<InboxLabel>(`SELECT s.id, s.title, s.status, j.created_at AS verdict_at,
-      COALESCE((SELECT pp.reason FROM judgments pp WHERE pp.judgment = 'prescreen_park' AND pp.subject_id = s.id AND s.status = 'needs_more_evidence'
+  const items = all<InboxLabel>(`SELECT s.id, s.title, s.status, s.created_at AS proposal_created_at, j.mode AS verdict_mode, j.created_at AS verdict_at,
+      COALESCE((SELECT pp.reason FROM judgments pp WHERE pp.judgment = 'prescreen_park' AND pp.subject_id = s.id AND j.mode = 'enforce' AND s.status = 'needs_more_evidence'
         ORDER BY pp.created_at DESC LIMIT 1), j.reason) AS reason,
       ${labelOf} AS label
     ${prescreenFrom} ORDER BY j.created_at DESC LIMIT 100`);

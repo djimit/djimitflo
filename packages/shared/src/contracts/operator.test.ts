@@ -10,7 +10,7 @@ const EXPECTED: Record<string, string[]> = {
   runtimeRow: ['runtime', 'admission', 'version', 'probe', 'leases_30d', 'leases_90d', 'last_success_at', 'gym', 'readiness'],
   digest: ['at', 'text', 'data'],
   draftPrs: ['total', 'unsettled', 'by_settlement', 'closed_unmerged', 'rows'],
-  draftPrRow: ['run_id', 'lane', 'pr_url', 'pr_number', 'age_days', 'outcome', 'survived', 'auto_merge', 'settlement', 'settlement_reason', 'settlement_terminal', 'settlement_age_days', 'needs_operator'],
+  draftPrRow: ['run_id', 'lane', 'pr_url', 'pr_number', 'age_days', 'outcome', 'survived', 'auto_merge', 'settlement', 'settlement_reason', 'settlement_terminal', 'settlement_age_days', 'needs_operator', 'retention_review'],
   efficiency: ['at', 'window_days', 'ledger_enabled', 'consumers', 'ledger', 'hosts', 'north_star', 'coverage', 'notes', 'cost_per_verified'],
   schedulers: ['armed', 'by_status', 'health', 'off', 'schedulers'],
   stalls: ['stalls', 'detectors', 'health', 'capabilities'],

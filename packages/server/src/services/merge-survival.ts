@@ -34,7 +34,7 @@ const DOC = /(^|\/)docs?\/|\.(md|mdx|txt|rst|adoc)$/i;
 interface PrOutcome {
   state: 'open' | 'merged' | 'closed_unmerged'; merged_at?: string | null; survived?: boolean; retained?: number; settled_at?: string; checked_at: string;
   review_latency_h?: number; human_commits?: number; attribution?: Record<string, unknown>;
-  version?: 2; not_scored?: 'deletion_only' | 'docs_only' | 'stale_loop' | 'unknown_content' | 'superseded_by_requeue'; unknown_files?: number;
+  version?: 2; not_scored?: 'deletion_only' | 'docs_only' | 'stale_loop' | 'unknown_content' | 'file_removed' | 'superseded_by_requeue'; unknown_files?: number; removed_files?: number;
   /** not_scored superseded_by_requeue: the requeue successor (self_improvements.id) that replaced this PR (merge-superseded.ts) */
   superseded_by?: string;
 }
@@ -72,8 +72,21 @@ export type SettlementState = LoopPrSettlementState;
 export interface Settlement { state: SettlementState; reason: string; terminal: boolean; since: string | null; age_days: number | null }
 export type SettlementOutcome = Partial<Pick<PrOutcome, 'merged_at' | 'survived' | 'settled_at' | 'checked_at' | 'not_scored'>> & { state?: string | null };
 
+/** ISO timestamps with an explicit zone, or the UTC timestamp format SQLite writes. */
+export function prEvidenceTime(value: unknown): number {
+  if (typeof value !== 'string') return NaN;
+  const sqlite = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value);
+  const instant = sqlite ? value.replace(' ', 'T') + 'Z' : value;
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(instant);
+  if (!match) return NaN;
+  // Date.parse rolls some impossible days forward. Validate the local calendar day before applying the offset.
+  const day = new Date(match[1] + 'T00:00:00Z');
+  if (!Number.isFinite(day.getTime()) || !day.toISOString().startsWith(match[1] + 'T')) return NaN;
+  return Date.parse(instant);
+}
+
 export function settlementState(createdAt: string | null, outcome: SettlementOutcome | null | undefined, now: number): Settlement {
-  const t = (s: unknown) => (typeof s === 'string' && s ? Date.parse(s) : NaN);
+  const t = prEvidenceTime;
   const at = (state: SettlementState, reason: string, since: string | null | undefined, terminal = false): Settlement => {
     const ms = t(since);
     return { state, reason, terminal, since: Number.isFinite(ms) ? String(since) : null, age_days: Number.isFinite(ms) ? +((now - ms) / DAY_MS).toFixed(2) : null };
@@ -94,17 +107,20 @@ export function settlementState(createdAt: string | null, outcome: SettlementOut
   if (outcome.state === 'closed_unmerged') {
     if (outcome.merged_at) return anomaly('closed_unmerged_with_merged_at');
     if (survivedSet) return anomaly('settled_while_unmerged');
-    if (!Number.isFinite(t(outcome.settled_at))) return anomaly('closed_without_settlement');
+    const closed = prEvidenceTime(outcome.settled_at);
+    if (!Number.isFinite(closed)) return anomaly('closed_without_settlement');
+    if (closed > now) return anomaly('settled_at_in_future');
     return at('OPEN_BLOCKED', 'closed_unmerged', outcome.settled_at, true);
   }
   if (outcome.state !== 'merged') return anomaly(`unknown_state:${String(outcome.state).slice(0, 40)}`);
-  const merged = t(outcome.merged_at);
+  const merged = prEvidenceTime(outcome.merged_at);
   if (!Number.isFinite(merged)) return anomaly('merged_without_merged_at');
   if (merged > now + 60_000) return anomaly('merged_at_in_future');
   const windowEnd = merged + SURVIVAL_DAYS * DAY_MS;
   if (outcome.settled_at) {
-    const settled = t(outcome.settled_at);
+    const settled = prEvidenceTime(outcome.settled_at);
     if (!Number.isFinite(settled)) return anomaly('unparseable_settled_at');
+    if (settled > now) return anomaly('settled_at_in_future');
     if (settled < windowEnd) return anomaly('settled_before_window');
     if (survivedSet && outcome.not_scored) return anomaly('verdict_and_not_scored');
     if (survivedSet) return at(outcome.survived ? 'SETTLED_SURVIVED' : 'SETTLED_REGRESSED', outcome.survived ? 'survived' : 'removed', outcome.settled_at);
@@ -113,6 +129,27 @@ export function settlementState(createdAt: string | null, outcome: SettlementOut
   if (survivedSet) return anomaly('survived_without_settled_at');
   if (now - windowEnd > POLL_INTERVAL_MS + POLL_SLACK_MS) return anomaly('survival_check_overdue');
   return at('MERGED_SURVIVAL_PENDING', now < windowEnd ? 'within_14d_window' : 'awaiting_survival_check', outcome.merged_at);
+}
+
+/**
+ * Deterministic lookup for two retrospective research questions. A nonterminal
+ * PR leaves the eventual merger open. Retention needs its own dated observation.
+ */
+export function prClaimEvidence(claim: 'merger' | 'retention', outcome: SettlementOutcome | null, now: number) {
+  if (claim === 'merger') {
+    let verdict: boolean | null = null;
+    if (outcome?.state === 'merged' && prEvidenceTime(outcome.merged_at) <= now) verdict = true;
+    if (outcome?.state === 'closed_unmerged'
+        && settlementState(null, outcome, now).reason === 'closed_unmerged') verdict = false;
+    return { evidence: 'merge_state_record' as const, verdict };
+  }
+  let verdict: boolean | null = null;
+  if (outcome?.settled_at) {
+    const settlement = settlementState(null, outcome, now);
+    if (settlement.state === 'SETTLED_SURVIVED') verdict = true;
+    if (settlement.state === 'SETTLED_REGRESSED') verdict = false;
+  }
+  return { evidence: 'dated_survival_verdict' as const, verdict };
 }
 
 /** Survival over settled states only: SETTLED_SURVIVED / (SETTLED_SURVIVED + SETTLED_REGRESSED); pending and anomalies are in neither. */
@@ -265,11 +302,15 @@ export async function checkLoopPrs(db: Database, fetchImpl: typeof fetch = fetch
       else if (added && v2 && [...added.keys()].every((f) => DOC.test(f))) outcome.not_scored = 'docs_only';
       else if (added) {
         // D1: survival = the added lines are still on main, not merely the file (a rewritten file used to count as survived)
-        let total = 0; let kept = 0; let unknown = false; let unknownFiles = 0;
+        let total = 0; let kept = 0; let unknown = false; let unknownFiles = 0; let goneFiles = 0;
         for (const [file, lines] of added) {
           total += lines.length;
           const c = await get(slug, `contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(env.LOOP_DRAFT_PR_BASE || 'main')}`, true);
-          if (c.status === 404) continue; // file gone: none kept
+          if (c.status === 404) { // file gone: none kept (v1)
+            // v2: a deleted file (its tested component retired, #1200 → #1256) is no evidence the lines were edited out: unknown, not 0 kept
+            if (v2) { total -= lines.length; goneFiles++; }
+            continue;
+          }
           if (!c.ok) { unknown = true; break; }
           const body = await c.json() as { content?: string; encoding?: string };
           // v2: no inline content (> 1 MB → encoding 'none') says nothing about survival — leave the file out
@@ -278,8 +319,10 @@ export async function checkLoopPrs(db: Database, fetchImpl: typeof fetch = fetch
           kept += lines.filter((l) => onMain.has(l)).length;
         }
         if (v2 && unknownFiles) outcome.unknown_files = unknownFiles;
+        if (v2 && goneFiles) outcome.removed_files = goneFiles;
         if (!unknown && total > 0) { outcome.retained = +(kept / total).toFixed(3); outcome.survived = outcome.retained >= minRetained(env); success = outcome.survived; }
         else if (v2 && !unknown && total === 0 && unknownFiles) outcome.not_scored = 'unknown_content';
+        else if (v2 && !unknown && total === 0 && goneFiles) outcome.not_scored = 'file_removed';
       }
     }
     if (success === null && outcome.not_scored) { outcome.settled_at = now.toISOString(); settled++; } // settled, but no fitness verdict

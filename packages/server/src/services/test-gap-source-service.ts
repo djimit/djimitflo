@@ -238,6 +238,14 @@ export function discoverExportGaps(repoPath: string): TestGap[] {
  */
 export interface MutationGap { service: string; sourcePath: string; testPath: string; loc: number }
 const MAX_MUTATION_LOC = 400;
+/**
+ * MUTATION_LOC_CAP_MODE=off|shadow (default off). Prod, 60 d: the infra-failure share of mutation-gap runs rises with the source size
+ * (under 100 lines 2/14, 150-200 21/41, 200-250 21/27, 300-400 6/6 with no success); the 15-minute maker budget runs out on large files.
+ * In shadow a candidate above MUTATION_LOC_CAP (default 200) is still proposed exactly as before, and one `mutation_loc_cap` judgment
+ * (would_skip) per service records what a cap would have skipped. Nothing reads it to decide anything; a later mode needs its own evidence.
+ */
+export const mutationLocCapMode = (env: NodeJS.ProcessEnv = process.env): 'off' | 'shadow' => (env.MUTATION_LOC_CAP_MODE === 'shadow' ? 'shadow' : 'off');
+export const mutationLocCap = (env: NodeJS.ProcessEnv = process.env): number => { const n = Number(env.MUTATION_LOC_CAP); return Number.isFinite(n) && n >= 30 ? n : 200; };
 const SENSITIVE = /(^|[-_])(auth|secrets?|deploy|token|credential|spawn)([-_]|$)/i;
 // Value filter (review 2026-11-16): mutation-hardening the loop's own machinery cost ~0.5M tokens per run for PRs such as
 // "raise the mutation score of loop-stop-conditions.ts" — the loop polishing itself. Those lanes stay covered by their
@@ -370,6 +378,16 @@ export class TestGapSourceService {
     } catch { /* evidence only */ }
   }
 
+  /** MUTATION_LOC_CAP_MODE=shadow: one would_skip judgment per service above the cap (evidence only, never acts). */
+  private recordLocCapShadow(gap: MutationGap, now: Date): void {
+    try {
+      if (this.db.prepare("SELECT 1 FROM judgments WHERE judgment = 'mutation_loc_cap' AND subject_id = ? LIMIT 1").get(gap.service)) return;
+      this.db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
+        VALUES (?, 'mutation_loc_cap', 'mutation_gap', ?, ?, 'shadow', 'would_skip', ?, ?)`)
+        .run(randomUUID(), gap.service, `loc:${gap.loc}`, `${gap.loc} lines > cap ${mutationLocCap()}`, now.toISOString());
+    } catch { /* evidence only */ }
+  }
+
   runMutationGaps(now = new Date()): { created: number; skipped: string } {
     if (process.env.MUTATION_GAP_ENABLED !== 'true') return { created: 0, skipped: 'disabled' };
     const repo = process.env.TEST_GAP_REPO_PATH || process.env.LOOP_DAEMON_REPOSITORY_PATH;
@@ -383,6 +401,7 @@ export class TestGapSourceService {
     for (const gap of discoverMutationGaps(repo)) {
       const ref = `mutation-gap:${gap.service}`;
       if (this.db.prepare("SELECT 1 FROM self_improvements WHERE evidence_refs_json LIKE ? LIMIT 1").get(`%"${ref}"%`)) continue;
+      if (mutationLocCapMode() === 'shadow' && gap.loc > mutationLocCap()) this.recordLocCapShadow(gap, now);
       const command = `MUTATE_FILE=${gap.sourcePath} MUTATE_TEST=${gap.testPath} npm run test:mutation:grounded`;
       const description = `Strengthen ${gap.testPath} so it kills more Stryker mutants of ${gap.sourcePath}. Edit only that test file; no production code edits. `
         + `RUNTIME COMMAND: from the repository root run \`${command}\` — it runs Stryker on the committed and on your version of the test and exits 0 `

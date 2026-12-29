@@ -69,7 +69,7 @@ import type { LoopFinding } from './loop-discovery-service';
 import type { GoalRecord, GoalCreateInput, GoalUpdateInput, DecomposedLoopCandidate } from './goal-service';
 import { captureReadSet, freshnessMode, type ReadSet } from './evidence-freshness';
 import { provisionWarmDeps, type WarmDepsResult } from './maker-warm-deps';
-import { checksFailureHint } from './lease-failure';
+import { checksFailureHint, checkLogTail } from './lease-failure';
 import { pstackInterrogatePolicy } from './pstack-interrogate';
 
 export type {
@@ -96,6 +96,9 @@ export type {
 };
 
 type RiskClass = 'low' | 'medium' | 'high' | 'critical';
+
+type PrepCommand = { args: readonly string[]; timeout: number };
+type PrepResult = { exit: number | null; ms: number; stdout: string; stderr: string };
 
 interface LoopContract {
   name: LoopName;
@@ -326,7 +329,7 @@ export const makerTemplateRules = (ste?: { arm: 0 | 1 }, checkScripts?: string[]
  */
 export type AssignmentOmit = 'ids' | 'advisory' | 'policy';
 export function renderWorkAssignment(run: { id: string; loop_name: string }, finding: LoopFinding, runtime: string, advisoryText: string,
-  extra: AssignmentContext, options: { nestedSpawnControl?: string; omit?: AssignmentOmit[]; checkScripts?: string[] } = {}): string {
+  extra: AssignmentContext, options: { nestedSpawnControl?: string; omit?: AssignmentOmit[]; checkScripts?: string[]; retryEvidence?: string } = {}): string {
   const omit = new Set(options.omit ?? []);
   return [
     `# ${finding.metadata?.objective_mode ? 'Objective' : run.loop_name} Assignment`,
@@ -349,6 +352,8 @@ export function renderWorkAssignment(run: { id: string; loop_name: string }, fin
     '',
     ...(omit.has('advisory') ? [] : ['## Advisory Past Experience', '', advisoryText || 'No matching observed episodes were retrieved.', '']),
     ...assignmentContextMarkdown(extra),
+    // a retry maker used to get the same text as the failed attempt plus a retry number: it could not see what failed
+    ...(options.retryEvidence ? ['## Previous Attempt Failed', '', options.retryEvidence, ''] : []),
     ...(omit.has('policy') ? [] : makerTemplateRules(extra.ste, options.checkScripts)),
     '',
     // Nested-spawn control block (P1). Only injected when this lease is itself
@@ -358,6 +363,10 @@ export function renderWorkAssignment(run: { id: string; loop_name: string }, fin
     ...(options.nestedSpawnControl ? [options.nestedSpawnControl, ''] : []),
   ].join('\n');
 }
+
+/** COMMONS_TARGET_TO_MAKER=on (default off): a grounded Commons refinement's target and test reach its maker assignment. */
+export const commonsTargetToMaker = (env: NodeJS.ProcessEnv = process.env): boolean => env.COMMONS_TARGET_TO_MAKER === 'on';
+const GROUNDED_PATH = /^packages\/[\w@-]+\/src\/(?:[\w@.-]+\/)*[\w.-]+\.tsx?$/;
 
 /** The objective-assignment scope line (exported for the STE prompt lint). */
 export const objectiveScopeLine = (file: string): string => `Change only this file: ${file}. Do not edit README.md, CONTRIBUTING.md or any other file.`;
@@ -1499,8 +1508,8 @@ export class LoopService {
     // metadata.improvement_id (see autonomous-goal-generator.ts).
     const improvementId = typeof goal.metadata.improvement_id === 'string' ? goal.metadata.improvement_id : null;
     const improvement = improvementId
-      ? this.db.prepare("SELECT description, rationale, type, source, json_extract(grounding_json, '$.artifactPath') AS artifact FROM self_improvements WHERE id = ?").get(improvementId) as
-          { description?: string; rationale?: string; type?: string; source?: string | null; artifact?: string | null } | undefined
+      ? this.db.prepare("SELECT description, rationale, type, source, json_extract(grounding_json, '$.artifactPath') AS artifact, json_extract(grounding_json, '$.target') AS target, json_extract(grounding_json, '$.acceptanceTest') AS test FROM self_improvements WHERE id = ?").get(improvementId) as
+          { description?: string; rationale?: string; type?: string; source?: string | null; artifact?: string | null; target?: string | null; test?: string | null } | undefined
       : undefined;
 
     const severity: LoopFinding['severity'] =
@@ -1524,8 +1533,17 @@ export class LoopService {
         })
       : null;
     const message = externalSource ? wrapExternal({ objective }) : objective;
+    // Prod 2026-12-16: a Commons grounding stores its code-validated target and test as grounding.target / acceptanceTest, but
+    // the maker read only artifactPath (the gap lane's field), so every grounded Commons refinement reached its maker as a
+    // 'repository-wide objective' (0 of 21 verified; the first re-panelled one timed out on a 338-line diff). The two paths
+    // are stated outside the external-content block: they are structured fields in a strict path shape, not proposal text.
+    // The finding file stays the placeholder — objective_scope holds a maker to ONE file and this change needs two.
+    const grounded = commonsTargetToMaker() && improvement?.source === 'refinement' && !improvement.artifact
+      && GROUNDED_PATH.test(improvement.target ?? '') && GROUNDED_PATH.test(improvement.test ?? '')
+      ? `Grounded target: ${improvement.target}. Acceptance test: ${improvement.test}. Change only these two files.` : null;
     const evidence = [
       `Self-improvement goal ${goal.id} (source=${String(goal.metadata.source ?? 'unknown')}, risk_class=${goal.risk_class}).`,
+      grounded,
       external,
       !external && improvement?.description ? `Original proposal: ${improvement.description}` : null,
       !external && improvement?.rationale ? `Rationale: ${improvement.rationale}` : null,
@@ -2083,20 +2101,50 @@ export class LoopService {
   /** The deterministic checks' install command; MAKER-DEPS-001 arm B runs exactly this before the maker. */
   public static readonly WORKTREE_INSTALL_ARGS = ['ci', '--legacy-peer-deps', '--no-audit', '--no-fund'] as const;
 
-  /**
-   * MAKER-DEPS-001 arm B (docs/research/di-001/MAKER_DEPS_001_PREREG.md): what the deterministic checks install anyway, done
-   * before the maker starts — the checks' own `npm ci` (lockfile + node_modules absent) and the @djimitflo/shared build that
-   * test:changed runs first (dist absent). Provenance: lockfile sha256, npm version, command, exit + duration. No registry, no
-   * script approval; the lockfile's integrity hashes are the only supply-chain control. Never throws.
-   */
+  // The synchronous audit and settlement interfaces still expect a result immediately.
+  private runPrepSync(worktree: string, { args, timeout }: PrepCommand): PrepResult {
+    const t0 = Date.now();
+    const r = spawnSync('npm', [...args], { cwd: worktree, encoding: 'utf8', timeout, env: this.buildRuntimeEnv(), maxBuffer: 5 * 1024 * 1024 });
+    return { exit: r.status ?? null, ms: Date.now() - t0, stdout: r.stdout || '', stderr: r.stderr || r.error?.message || '' };
+  }
+
   public prepareMakerWorktree(runId: string, leaseId: string, worktree: string, opts: { warmDepsRoot?: string } = {}) {
+    const steps = this.preparationSteps(runId, leaseId, worktree, opts);
+    let step = steps.next();
+    while (!step.done) step = steps.next(this.runPrepSync(worktree, step.value));
+    return step.value;
+  }
+
+  // Preserve one install at a time without stalling provider responses, health probes or approvals.
+  private preparationTail: Promise<void> = Promise.resolve();
+
+  public async prepareMakerWorktreeAsync(runId: string, leaseId: string, worktree: string) {
+    const previous = this.preparationTail;
+    let release!: () => void;
+    this.preparationTail = new Promise<void>(resolve => { release = resolve; });
+    const stillRunning = () => {
+      if (this.getWorkerLease(leaseId).status !== 'running') throw new Error('MAKER_LEASE_NO_LONGER_RUNNING');
+    };
+    try {
+      await previous;
+      stillRunning();
+      const steps = this.preparationSteps(runId, leaseId, worktree, {});
+      let step = steps.next();
+      while (!step.done) {
+        const { args, timeout } = step.value;
+        const t0 = Date.now();
+        const r = await spawnAsync('npm', args, { cwd: worktree, timeout, env: this.buildRuntimeEnv() });
+        stillRunning();
+        step = steps.next({ exit: r.status, ms: Date.now() - t0, stdout: r.stdout, stderr: r.stderr || r.error?.message || '' });
+      }
+      return step.value;
+    } finally { release(); }
+  }
+
+  /** Same commands, order, ceilings and provenance for both drivers. Cache fills are synchronous only. */
+  private *preparationSteps(runId: string, leaseId: string, worktree: string, opts: { warmDepsRoot?: string }) {
     const started = Date.now();
     const outputDir = path.join(this.evidenceRoot, runId, 'maker-prepare', leaseId);
-    const run = (args: readonly string[], timeout: number) => {
-      const t0 = Date.now();
-      const r = spawnSync('npm', [...args], { cwd: worktree, encoding: 'utf8', timeout, env: this.buildRuntimeEnv(), maxBuffer: 5 * 1024 * 1024 });
-      return { exit: r.status ?? null, ms: Date.now() - t0, stdout: r.stdout || '', stderr: r.stderr || r.error?.message || '' };
-    };
     const out = { command: `npm ${LoopService.WORKTREE_INSTALL_ARGS.join(' ')}`, npm_version: null as string | null, lockfile_sha256: null as string | null,
       installed: false, install_exit: null as number | null, install_ms: 0, install_failed: false,
       shared_built: false, shared_exit: null as number | null, shared_ms: 0, shared_failed: false, duration_ms: 0,
@@ -2106,16 +2154,17 @@ export class LoopService {
       fs.mkdirSync(outputDir, { recursive: true });
       const lock = path.join(worktree, 'package-lock.json');
       if (fs.existsSync(lock)) out.lockfile_sha256 = createHash('sha256').update(fs.readFileSync(lock)).digest('hex');
-      const v = run(['--version'], 30_000); out.npm_version = v.exit === 0 ? v.stdout.trim() || null : null;
+      const v: PrepResult = yield { args: ['--version'], timeout: 30_000 }; out.npm_version = v.exit === 0 ? v.stdout.trim() || null : null;
       if (out.lockfile_sha256 && !fs.existsSync(path.join(worktree, 'node_modules'))) {
-        const install = () => {
-          const r = run(LoopService.WORKTREE_INSTALL_ARGS, 600_000);
+        const command = { args: LoopService.WORKTREE_INSTALL_ARGS, timeout: 600_000 };
+        const record = (r: PrepResult) => {
           out.install_exit = r.exit; out.install_ms = r.ms;
           fs.writeFileSync(path.join(outputDir, 'install.stdout.log'), r.stdout, 'utf8');
           fs.writeFileSync(path.join(outputDir, 'install.stderr.log'), r.stderr, 'utf8');
           return { exit: r.exit };
         };
         if (opts.warmDepsRoot) {
+          const install = () => record(this.runPrepSync(worktree, command));
           try {
             out.warm_deps = provisionWarmDeps(worktree, install, { root: opts.warmDepsRoot }) ?? undefined;
           } catch (err) { // cache bookkeeping failed: the normal path, recorded as such
@@ -2124,13 +2173,13 @@ export class LoopService {
               cache_error: `provision_error: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`, paths: [], ms: 0 };
           }
           if (out.warm_deps?.deps_source === 'cache') out.install_exit = 0;
-        } else install();
+        } else record(yield command);
         out.install_failed = out.install_exit !== 0;
         out.installed = !out.install_failed && fs.existsSync(path.join(worktree, 'node_modules'));
       }
       const shared = path.join(worktree, 'packages', 'shared');
       if (!out.install_failed && fs.existsSync(path.join(shared, 'package.json')) && !fs.existsSync(path.join(shared, 'dist', 'index.js'))) {
-        const r = run(['run', 'build', '--workspace=@djimitflo/shared'], 300_000);
+        const r: PrepResult = yield { args: ['run', 'build', '--workspace=@djimitflo/shared'], timeout: 300_000 };
         out.shared_exit = r.exit; out.shared_ms = r.ms; out.shared_built = r.exit === 0; out.shared_failed = !out.shared_built;
         if (out.shared_failed) fs.writeFileSync(path.join(outputDir, 'shared-build.stderr.log'), r.stderr, 'utf8');
       }
@@ -2510,14 +2559,18 @@ export class LoopService {
     run: LoopRunRecord,
     finding: LoopFinding,
     runtime: string,
-    options: { nestedSpawnControl?: string } = {}
+    options: { nestedSpawnControl?: string; retryEvidence?: string } = {}
   ): void {
     this.ensureControlDir(worktreePath);
     const advisoryContext = this.advisoryAssignmentContext(worktreePath, run, finding);
     const extra = assignmentContext(this.db, run, worktreePath, `loop-maker:${run.id}`, process.env, runtime);
     // multi-repo: an extra repo's maker is told that repo's check scripts (EXTRA_REPOS_ENABLED=on); djimitflo's text is unchanged
     const repo = extraRepoByPath(run.repository_path);
-    const content = renderWorkAssignment(run, finding, runtime, advisoryContext.text, extra, { nestedSpawnControl: options.nestedSpawnControl, ...(repo ? { checkScripts: extraRepoChecks(repo.slug) } : {}) });
+    const serverHint = runtime === 'opencode' && !repo && finding.file.startsWith('packages/server/') &&
+      fs.existsSync(path.join(worktreePath, 'packages/server/vitest.config.mts'))
+      ? 'From the worktree root, run `npx vitest run --root packages/server src/__tests__/NAME.test.ts` with the actual test filename. Avoid changing directories or guessing a config path.'
+      : '';
+    const content = renderWorkAssignment(run, finding, runtime, [advisoryContext.text, serverHint].filter(Boolean).join('\n'), extra, { nestedSpawnControl: options.nestedSpawnControl, ...(options.retryEvidence ? { retryEvidence: options.retryEvidence } : {}), ...(repo ? { checkScripts: extraRepoChecks(repo.slug) } : {}) });
     // project room: DELIVERED is the plan block in this file (its receipt goes on the lease); shadow records what would have been carried
     if (extra.plan) this.recordLoopEvent(run.id, 'project_room_plan_delivered', 'info', `Maker assignment carries plan ${extra.plan.ref.plan_id} version ${extra.plan.ref.version}`, { ...extra.plan.ref });
     if (extra.plan_shadow) this.recordLoopEvent(run.id, 'project_room_shadow', 'info', `Project room (shadow): ${extra.plan_shadow.would_deliver ? `would carry plan version ${extra.plan_shadow.would_deliver.version}` : `no plan would be carried (${extra.plan_shadow.reason})`}`, { ...extra.plan_shadow });
@@ -2669,13 +2722,7 @@ export class LoopService {
     // R2: a shadow-experiment check is never shown to a reviewer
     const checks = Array.isArray(raw) ? withoutHiddenChecks(raw as Array<Record<string, unknown>>) : [];
     if (!checks.length) return 'No deterministic checks recorded.';
-    const tail = (file: unknown, max: number): string => {
-      if (typeof file !== 'string' || !file) return '';
-      try {
-        const text = fs.readFileSync(file, 'utf8').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '').trim();
-        return text.length > max ? `…${text.slice(-max)}` : text;
-      } catch { return ''; }
-    };
+    const tail = checkLogTail;
     return checks.map((check) => {
       const failed = check.status !== 'pass' && check.status !== 'skipped';
       const out = tail(check.stdout_path, 1_200);
@@ -2931,8 +2978,8 @@ export class LoopService {
     return this.persistence.git(repositoryPath, args);
   }
 
-  public workingTreeDiff(repositoryPath: string): string {
-    return this.persistence.workingTreeDiff(repositoryPath);
+  public workingTreeDiff(repositoryPath: string, onPatch?: (patch: string) => void): string {
+    return this.persistence.workingTreeDiff(repositoryPath, undefined, onPatch);
   }
 
   public titleForFinding(finding: LoopFinding): string {

@@ -25,7 +25,7 @@ import { remoteMakerCancelReason } from '../execution/executors/remote-maker-exe
 import { SUBSCRIPTION_ENV_MARKER } from '../execution/executors/subscription-env';
 import { recordPolicyViolation } from './policy-violations';
 import { computeTokenAccounting, safeTokenAccounting } from './maker-token-accounting';
-import { captureMakerDiff } from './maker-diff-capture';
+import { captureMakerDiff, makerDiffCaptureOn } from './maker-diff-capture';
 import { assignMakerDepsArm, makerDeps001On, makerDepsEligible } from './maker-deps-001';
 import { applyOutageFallback, fallbackRefusal, isFallbackLease } from './ollama-outage-fallback';
 import { noteOllamaOutput } from './inference-failover';
@@ -317,7 +317,11 @@ export class LoopWorkerExecutorService {
     if (makerDeps001On() && run.goal_id && makerDepsEligible({ runtime: makerLease.runtime, role: makerLease.role, goal_id: run.goal_id, loop_name: run.loop_name })) {
       const assigned = assignMakerDepsArm(this.db, run.id, makerLease, run.goal_id);
       if (assigned.arm === 'B') {
-        const prep = this.loopService.prepareMakerWorktree(run.id, makerLease.id, makerLease.worktree_path!);
+        const prep = await this.loopService.prepareMakerWorktreeAsync(run.id, makerLease.id, makerLease.worktree_path!);
+        if (this.loopService.getWorkerLease(makerLease.id).status !== 'running') throw new Error('MAKER_LEASE_NO_LONGER_RUNNING');
+        const refreshed = this.loopService.getLoopRun(run.id);
+        this.loopService.assertOperatorNotPaused(refreshed);
+        this.loopService.assertWallClockBudgetAvailable(refreshed);
         this.loopService.recordLoopEvent(run.id, 'maker_worktree_prepared', prep.install_failed || prep.shared_failed ? 'warning' : 'info',
           `MAKER-DEPS-001 arm B: dependencies prepared before the maker started (installed=${prep.installed}, shared_built=${prep.shared_built}${prep.install_failed || prep.shared_failed ? '; failed, the maker runs as in arm A' : ''}).`,
           { maker_lease_id: makerLease.id, arm: assigned.arm, experiment: assigned.experiment, version: assigned.version, ...prep });
@@ -330,7 +334,8 @@ export class LoopWorkerExecutorService {
         `MAKER_WARM_DEPS: dependencies ${prep.warm_deps ? `from ${prep.warm_deps.deps_source}` : 'already present'} before the maker started (shared_built=${prep.shared_built}${prep.install_failed || prep.shared_failed ? '; failed, the maker runs without them' : ''}).`,
         { maker_lease_id: makerLease.id, ...prep });
     }
-    const timeoutMs = Math.max(1_000, Math.min(input.timeout_ms || 120_000, 600_000));
+    // the maker cap is 600 s unless MUTATION_MAKER_TIMEOUT_MS raises it (max 900 s; only the mutation lane asks for more than 600)
+    const timeoutMs = Math.max(1_000, Math.min(input.timeout_ms || 120_000, Math.max(600_000, Math.min(Number(process.env.MUTATION_MAKER_TIMEOUT_MS) || 0, 900_000))));
     // MAKER_FORECAST_MODE=shadow: goal-run makers (never the gym) are asked for a self-forecast; LOOP_WORK.md itself is unchanged
     const forecastOn = makerForecastMode() === 'shadow' && Boolean(run.goal_id) && run.loop_name !== 'evolution-gym';
     const prompt = fs.readFileSync(this.loopService.resolveWorkAssignmentPath(makerLease), 'utf8') + (forecastOn ? FORECAST_REQUEST : '');
@@ -345,6 +350,16 @@ export class LoopWorkerExecutorService {
         { maker_lease_id: makerLease.id, mode: asg.mode, blocked_by: asg.blocked_by, route: asg.decision.route, route_executed: asg.route_executed, reason_codes: asg.decision.reason_codes,
           policy: asg.decision.policy, feature_schema_hash: asg.decision.feature_schema_hash, features: asg.decision.features, alternatives: asg.decision.alternatives });
     }
+    // Evidence only. A matching HEAD pair cannot exclude staged edits or concurrent changes.
+    const capture = makerDiffCaptureOn();
+    const observeHead = () => {
+      if (!capture) return null;
+      try {
+        const head = this.loopService.git(makerLease.worktree_path!, ['rev-parse', '--verify', 'HEAD^{commit}']);
+        return /^[a-f0-9]{40}$/.test(head) ? head : null;
+      } catch { return null; }
+    };
+    const headBefore = observeHead();
     const makerStartedAt = Date.now();
     const result = makerLease.runtime === 'mock'
       ? await this.executeMockWorker(makerLease, prompt, timeoutMs, skipPermissions)
@@ -366,7 +381,11 @@ export class LoopWorkerExecutorService {
       this.loopService.git(makerLease.worktree_path!, ['checkout', '--', 'package-lock.json']);
       this.loopService.recordLoopEvent(run.id, 'maker_lockfile_restored', 'warning', 'package-lock.json changed without a package.json change; restored before review.', { maker_lease_id: makerLease.id });
     }
-    const diff = this.loopService.workingTreeDiff(makerLease.worktree_path!);
+    let evidence: Record<string, unknown> = {};
+    const diff = this.loopService.workingTreeDiff(makerLease.worktree_path!, capture ? patch => {
+      evidence = captureMakerDiff(patch);
+    } : undefined);
+    const headAfter = observeHead();
     // new files are untracked, so name-only diff alone misses them; LOOP_WORK.md lives under .djimitflo/
     const changedFiles = [...changed, ...this.loopService.git(makerLease.worktree_path!, ['ls-files', '--others', '--exclude-standard']).split('\n')]
       .filter((f) => f && f !== 'package-lock.json' && !f.startsWith('.djimitflo/'));
@@ -413,6 +432,7 @@ export class LoopWorkerExecutorService {
     const textRisk = this.loopService.highRiskReason(run, leaseFinding) ?? (this.loopService.isHighRiskRun(run) ? 'run_findings_text' : null);
     const changedFilesRisk = this.loopService.changedFilesRiskReason(changedFiles);
     const metadataPatch: Record<string, unknown> = {
+      ...(result.taskObservation ? { task_observation: result.taskObservation } : {}),
       risk_inputs: { text_risk_reason: textRisk, changed_files_risk_reason: changedFilesRisk, effective_risk: textRisk || changedFilesRisk ? 'high' : 'low' },
       completed_at: new Date().toISOString(), stdout_path: stdoutPath, stderr_path: stderrPath,
       diff_lines: diffLines, diff_max_lines: diffMaxLines, changed_files: changedFiles, exit_status: exitStatus, timed_out: timedOut,
@@ -420,8 +440,9 @@ export class LoopWorkerExecutorService {
       runtime_signal: result.signal, runtime_timed_out: result.timedOut, runtime_timed_out_at: result.timedOutAt,
       runtime_warnings: runtimeWarnings, token_efficiency: efficiency,
       runtime_usage: runtimeUsage || { usage_source: 'unknown' }, token_accounting: tokenAccounting,
-      // MAKER_DIFF_CAPTURE=on: the redacted, capped diff diff_lines was counted from (record-only; an error leaves only diff_capture_error)
-      ...captureMakerDiff(diff),
+      // Record-only. Keep the existing trimmed display for diff_lines and the gates.
+      ...evidence,
+      ...(capture ? { diff_head_before: headBefore, diff_head_after: headAfter } : {}),
       ...(scopeRepair ? { scope_repair: scopeRepair } : {}),
       ...(fallbackLimited ? { failure_reason: LIMIT_HIT, subscription_limit_hit_at: new Date().toISOString() } : failed ? { failure_reason: `maker_gate_failed:${gates.filter((gate) => gate.status === 'fail').map((gate) => gate.name).join(',')}${remoteCancel ? `;remote_maker_cancelled:${remoteCancel}` : ''}` } : {}),
       // structured failure capture (record-only; the gates above already decided)
@@ -621,6 +642,7 @@ export class LoopWorkerExecutorService {
 
     this.loopService.updateWorkerLeaseStatus(checker.id, exitStatus === 0 && !timedOut ? 'completed' : 'failed', {
       verdict, notes: this.loopService.extractCheckerNotes(result.stdout || '') || `Checker runtime ${exitStatus === 0 && !timedOut ? 'completed' : 'failed'}.`,
+      ...(result.taskObservation ? { task_observation: result.taskObservation } : {}),
       maker_lease_id: maker.id, completed_at: new Date().toISOString(), stdout_path: stdoutPath, stderr_path: stderrPath,
       exit_status: exitStatus, timed_out: timedOut, runtime_pid: result.runtimePid, runtime_signal: result.signal,
       runtime_timed_out: result.timedOut, runtime_timed_out_at: result.timedOutAt, runtime_adapter: runtime,
@@ -747,7 +769,7 @@ export class LoopWorkerExecutorService {
       if (previousMetadata.execution_recovery_hold === true) throw new Error('LOOP_WORKER_EXECUTION_RECOVERY_REQUIRED');
       const previousResult = previousMetadata.executionResult as ExecutionResult | undefined;
       if (previousResult && ['completed', 'failed', 'cancelled'].includes(previousTask!.status)) {
-        return this.toRuntimeResult(previousResult);
+        return this.toRuntimeResult(previousResult, previousTaskId, run.id, lease, true);
       }
       if (previousTask?.status === 'awaiting_approval') {
         this.loopService.updateWorkerLeaseStatus(lease.id, 'prepared', {});
@@ -822,7 +844,7 @@ export class LoopWorkerExecutorService {
     }
 
     const completed = await execution.completion;
-    return this.toRuntimeResult(completed);
+    return this.toRuntimeResult(completed, taskId, run.id, lease, false);
   }
 
   /**
@@ -865,7 +887,25 @@ export class LoopWorkerExecutorService {
     return findingText;
   }
 
-  private toRuntimeResult(completed: ExecutionResult): RuntimeExecutionResult {
+  // The approval path can consume a result long after its task finished. Never use consumption time as timeout time.
+  private taskObservation(taskId: string, runId: string, lease: WorkerLeaseRecord, resumed: boolean): RuntimeExecutionResult['taskObservation'] {
+    try {
+      const row = this.db.prepare(`SELECT started_at, failed_at, completed_at, execution_time_ms,
+        json_extract(metadata, '$.timeoutMs') AS budget, json_extract(metadata, '$.model') AS argument
+        FROM tasks WHERE id = ? AND json_extract(metadata, '$.lease_id') = ? AND json_extract(metadata, '$.loop_run_id') = ?`)
+        .get(taskId, lease.id, runId);
+      if (!row) return;
+      return {
+        resumed, started_at: row.started_at, failed_at: row.failed_at, completed_at: row.completed_at,
+        elapsed_ms: Number.isSafeInteger(row.execution_time_ms) && row.execution_time_ms >= 0 ? row.execution_time_ms : null,
+        timeout_ms: Number.isSafeInteger(row.budget) && row.budget > 0 ? row.budget : null,
+        model_source: typeof row.argument === 'string' && row.argument.trim() ? 'explicit_argument'
+          : typeof lease.metadata.model_id === 'string' && !lease.metadata.model_id.endsWith(':default') ? 'configured_only' : 'unknown',
+      };
+    } catch { return; } // Missing telemetry cannot change the gate result.
+  }
+
+  private toRuntimeResult(completed: ExecutionResult, taskId: string, runId: string, lease: WorkerLeaseRecord, resumed: boolean): RuntimeExecutionResult {
     const message = `${completed.message}\n${completed.error || ''}`;
     const timedOut = /timed out/i.test(message);
     // exitCode stays the status-derived 0/1 the gates have always read; the child's own exit and signal are recorded beside it
@@ -878,7 +918,9 @@ export class LoopWorkerExecutorService {
       tokenBudgetHit: /token budget exceeded/i.test(message),
       runtimeMessage: completed.status === 'completed' ? '' : `${completed.message || ''}${completed.error ? `\n${completed.error.split('\n')[0]}` : ''}`.slice(0, 1_000),
       timedOut,
-      ...(timedOut ? { timedOutAt: new Date().toISOString() } : {}),
+      ...(process.env.WORKER_TIMING_MODE === 'shadow'
+        ? { taskObservation: this.taskObservation(taskId, runId, lease, resumed) }
+        : timedOut ? { timedOutAt: new Date().toISOString() } : {}),
       stdout: completed.stdout || '',
       stderr: completed.stderr || completed.error || '',
     };

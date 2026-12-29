@@ -19,6 +19,8 @@ type Policy = 'enforce_only' | 'gate_read' | 'measurement' | 'non_shadow';
 interface Reader { policy: Policy; why: string; judgments?: string[]; flags?: string[]; /** enforce_only: the mode literal that acts, when not 'enforce' */ enforceMode?: string }
 
 const READERS: Record<string, Reader> = {
+  'services/test-gap-source-service.ts': { policy: 'measurement', why: "the writer's own idempotency: mutation_loc_cap would_skip is read only to record once per service; it never feeds a decision" },
+  'services/commons-contribution-review.ts': { policy: 'measurement', why: 'operator-only reporting without writes or automatic actions' },
   // ── gate_read: a shadow-labelled row decides something (operator: see the PR's list before any shadow → enforce change) ──
   'services/loop-daemon.ts': { policy: 'gate_read', judgments: ['auto_approve_shadow'], flags: ['LOOP_AUTO_APPROVE_TEST_GAP'],
     why: "J5: rule-v1's 'yes' (recorded mode='shadow') auto-approves a test-gap maker (autonomy:test-gap-rule-v1) — operator-approved autonomy" },
@@ -36,18 +38,18 @@ const READERS: Record<string, Reader> = {
     why: "KE-3: the 3 newest discovery_relevance 'yes' units (30 d) go into the maker-genome mutation prompt" },
   'services/technique-card-service.ts': { policy: 'gate_read', judgments: ['discovery_relevance'], flags: ['FRONTIER_TECHNIQUE_CARDS_ENABLED'],
     why: "fillAbstracts: units with a 'yes' verdict are fetched first (capped per tick)" },
-  'services/agent-social-autopilot-service.ts': { policy: 'gate_read', judgments: ['commons_contribution'], flags: ['COMMONS_THREAD_GATE_ENABLED'],
-    why: 'threadGated: the last two (shadow) commons_contribution verdicts gate a thread' },
+  'services/agent-social-autopilot-service.ts': { policy: 'enforce_only',
+    why: 'current enforce mode and enforce-labelled rows required for action' },
   'services/agent-communication-service.ts': { policy: 'gate_read', judgments: ['failure_cause'], flags: ['COMMONS_AGENDA_FROM_FAILURES'],
     why: 'pickFailureTopic: jev failure_cause rows (shadow) choose the Commons agenda topic; dispositions / grounding stats are display' },
   'services/commons-signal-bridge.ts': { policy: 'gate_read', judgments: ['failure_cause'], flags: ['COMMONS_SIGNAL_BRIDGE_MODE'],
     why: "collectSignals: failure_cause rows (shadow) recurring ≥ 2× become a loop signal card, a Commons topic in mode on; its own commons_signal rows are acted on only when written in mode 'on' (per-mode dedupe), the rest is own dedupe and the board view" },
   'services/commons-evidence-pack.ts': { policy: 'gate_read', judgments: ['failure_cause'], flags: ['FRONTIER_UNITS_REQUIRE_RELEVANCE', 'COMMONS_EVIDENCE_PACK_ENABLED'],
     why: 'failure_cause counts become the evidence pack in the discovery_relevance prompt (unit creation) and Commons questions' },
-  'services/commons-grounding.ts': { policy: 'gate_read', judgments: ['reflection_triage'], flags: ['COMMONS_AGENDA_GROUNDING'],
-    why: 'pickGroundingTopic skips proposals a (shadow) reflection_triage verdict called another system / an aspiration' },
-  'services/needs-grounding-triage-service.ts': { policy: 'gate_read', judgments: ['reflection_triage'], flags: ['NEEDS_GROUNDING_TRIAGE_ENABLED'],
-    why: 'moves / archives proposals on the latest (shadow) reflection_triage verdict' },
+  'services/commons-grounding.ts': { policy: 'enforce_only',
+    why: 'current enforce mode and enforce-labelled rows required for action' },
+  'services/needs-grounding-triage-service.ts': { policy: 'enforce_only',
+    why: 'current enforce mode and enforce-labelled rows required for action' },
   'services/kb-corpus.ts': { policy: 'gate_read', judgments: ['content_safety', 'kb_passage_relevance'], flags: ['CONTENT_SAFETY_MODE'],
     why: "a kb_page content_safety 'no' quarantines the page in shadow and enforce; kb_passage_relevance drops passages only on an enforce record" },
   'services/dream-state-service.ts': { policy: 'gate_read', judgments: ['failure_cause'], flags: ['DREAM_STATE_ENABLED'],
