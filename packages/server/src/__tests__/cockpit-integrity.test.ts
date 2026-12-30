@@ -113,3 +113,40 @@ it('panel unparseable counts quarantined attempts (#784) next to legacy coerced 
   const g = operatorCockpit(db, NOW).guardrails.find((x) => x.name === 'panel unparseable (7 d)')!;
   expect(g).toMatchObject({ value: null, state: 'UNKNOWN' });
 });
+
+it('reports partial worker coverage without converting unknown tokens to zero or a complete ratio', () => {
+  proposal('v', 'verified');
+  const snapshot = () => operatorCockpit(db, NOW).scorecard;
+  expect(snapshot().tokens_per_verified_change_7d).toBeNull();
+  const add = db.prepare("INSERT INTO worker_leases (id, loop_run_id, role, runtime, status, metadata, created_at) VALUES (?, 'elsewhere', 'checker', ?, 'failed', ?, ?)");
+  add.run('initial', 'opencode', '{"runtime_usage":{"total_tokens":0}}', iso(1));
+  add.run('manual', 'manual', '{}', iso(1));
+  expect(snapshot().tokens_per_verified_change_7d).toBe(0);
+  add.run('retry', 'opencode', '{"runtime_usage":{"total_tokens":300}}', iso(1));
+  add.run('missing', 'opencode', '{}', iso(1));
+  add.run('invalid', 'opencode', '{"runtime_usage":{"total_tokens":-20}}', iso(1));
+  add.run('text', 'opencode', '{"runtime_usage":{"total_tokens":"900"}}', iso(1));
+  expect(snapshot()).toMatchObject({
+    worker_leases_7d: 5, measured_worker_leases_7d: 2, reported_worker_tokens_7d: 300,
+    spend_per_verified_change_7d: null, tokens_per_verified_change_7d: null, direct_tokens_per_verified_change_7d: null,
+  });
+});
+
+it('requires direct evidence for each verified proposal and ignores synthetic PR review costs', () => {
+  proposal('v', 'verified');
+  db.prepare("INSERT INTO goals (id, objective, risk_class, status, improvement_id) VALUES ('g', 'o', 'low', 'completed', 'v')").run();
+  const add = db.prepare("INSERT INTO worker_leases (id, loop_run_id, role, runtime, status, metadata, created_at) VALUES (?, ?, 'maker', 'opencode', 'completed', ?, ?)");
+  for (const id of ['real', 'synthetic']) {
+    db.prepare(`INSERT INTO loop_runs (id, loop_name, goal_id, mode, status, findings_json, plan_json, gates_json, next_actions_json, metadata, created_at, updated_at)
+      VALUES (?, 'test-gap', 'g', 'closed', 'completed', '[]', '{}', '[]', '[]', ?, ?, ?)`).run(id, JSON.stringify({ synthetic: id === 'synthetic' }), iso(3), iso(3));
+    add.run(id, id, '{"runtime_usage":{"total_tokens":42}}', iso(3));
+  }
+  const direct = () => operatorCockpit(db, NOW).scorecard.direct_tokens_per_verified_change_7d;
+  expect(direct()).toBe(42);
+  add.run('retry', 'real', '{}', iso(2));
+  expect(direct()).toBeNull();
+  db.prepare("UPDATE worker_leases SET metadata = ? WHERE id = 'retry'").run('{"runtime_usage":{"total_tokens":8}}');
+  expect(direct()).toBe(50);
+  proposal('unlinked', 'verified');
+  expect(direct()).toBeNull();
+});
