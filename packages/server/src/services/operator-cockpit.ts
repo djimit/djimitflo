@@ -109,8 +109,21 @@ export function operatorCockpit(db: Database, now = Date.now(), env: NodeJS.Proc
     try { const r = db.prepare(sql).get(...args) as Record<string, unknown> | undefined; const v = r ? Object.values(r)[0] : null; return v === null || v === undefined ? null : Number(v); } catch (e) { fail(section, e); return null; }
   };
   const all = <T>(sql: string, ...args: unknown[]): T[] | null => { try { return db.prepare(sql).all(...args) as T[]; } catch (e) { fail(section, e); return null; } };
+  // Window spend includes failures. Direct spend follows all attempts of the verified
+  // proposals, even older ones. Neither ratio is defined with incomplete usage.
+  const verified = one("SELECT COUNT(*) FROM self_improvements WHERE status = 'verified' AND updated_at >= ?", d7);
+  const worker = "l.role IN ('maker', 'checker', 'security_checker') AND l.runtime != 'manual'";
+  const tokens = `CASE WHEN json_valid(l.metadata) THEN CASE
+    WHEN json_type(l.metadata, '$.runtime_usage.total_tokens') = 'integer'
+    AND json_extract(l.metadata, '$.runtime_usage.total_tokens') BETWEEN 0 AND 9007199254740991
+    THEN json_extract(l.metadata, '$.runtime_usage.total_tokens') END END`;
+  const spend = all<{ leases: number; measured: number; reported: number | null }>(
+    `SELECT COUNT(*) AS leases, COUNT(${tokens}) AS measured, SUM(${tokens}) AS reported
+     FROM worker_leases l WHERE ${worker} AND l.created_at >= ? AND ${realRunIdSql('l.loop_run_id')}`, d7)?.[0];
+  const perVerified = verified && spend?.reported != null && spend.leases === spend.measured
+    ? Math.round(spend.reported / verified) : null;
   const scorecard = {
-    verified_7d: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'verified' AND updated_at >= ?", d7),
+    verified_7d: verified,
     regressed_7d: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'regressed' AND updated_at >= ?", d7),
     infra_failed_7d: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'infra_failed' AND updated_at >= ?", d7),
     approvals_decided_7d: one("SELECT COUNT(*) FROM approvals WHERE status IN ('approved', 'denied') AND updated_at >= ?", d7),
@@ -122,26 +135,22 @@ export function operatorCockpit(db: Database, now = Date.now(), env: NodeJS.Proc
     // pre-#784 rows nor the new attempts read as 0; an unreadable quarantine table is UNKNOWN (null), not 0
     panel_unparseable_7d: one(`SELECT (SELECT COUNT(*) FROM specialist_reviews WHERE findings_json LIKE '%could not be parsed%' AND created_at >= ?)
       + (SELECT COUNT(*) FROM specialist_review_quarantine WHERE created_at >= ?)`, d7, d7),
-    // spend_per_verified_change_7d: tokens of every maker/checker/security lease CREATED in 7 d (all lanes, all outcomes)
-    // over proposals VERIFIED (settled) in 7 d = what a verified change costs including the failures around it.
-    // tokens_per_verified_change_7d is the same number under its old name (kept for older clients).
-    // direct_tokens_per_verified_change_7d: tokens of the leases of the verified proposals' own runs over the same verified count.
-    spend_per_verified_change_7d: null as number | null,
-    direct_tokens_per_verified_change_7d: one(`SELECT ROUND(COALESCE(SUM(json_extract(l.metadata, '$.runtime_usage.total_tokens')), 0) * 1.0 / NULLIF(COUNT(DISTINCT s.id), 0))
+    worker_leases_7d: spend?.leases ?? null,
+    measured_worker_leases_7d: spend?.measured ?? null,
+    reported_worker_tokens_7d: spend?.reported ?? null,
+    spend_per_verified_change_7d: perVerified,
+    tokens_per_verified_change_7d: perVerified, // older clients
+    direct_tokens_per_verified_change_7d: verified ? one(`SELECT CASE
+      WHEN COUNT(DISTINCT s.id) = ? AND COUNT(*) = COUNT(${tokens})
+      THEN ROUND(SUM(${tokens}) * 1.0 / COUNT(DISTINCT s.id)) END
       FROM self_improvements s JOIN goals g ON g.improvement_id = s.id JOIN loop_runs r ON r.goal_id = g.id
-      LEFT JOIN worker_leases l ON l.loop_run_id = r.id AND l.role IN ('maker', 'checker', 'security_checker')
-      WHERE s.status = 'verified' AND s.updated_at >= ?`, d7),
+      JOIN worker_leases l ON l.loop_run_id = r.id
+      WHERE s.status = 'verified' AND s.updated_at >= ? AND ${worker} AND ${realRunSql('r')}`, verified, d7) : null,
     reflection_inflow_24h: one("SELECT COUNT(*) FROM self_improvements WHERE source = 'reflection' AND created_at >= ?", d1),
     needs_grounding_stock: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'needs_grounding'"),
     needs_more_evidence_stock: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'needs_more_evidence'"),
     memory_reads_7d: one('SELECT COUNT(*) FROM memory_access_log WHERE accessed_at >= ?', d7),
-    // was 'tokens per outcome' = AVG over every skill outcome incl. zero-token gym outcomes (prod 08-10: 64 576, ~37× too low).
-    // Now: everything the maker + reviewer leases spent in the window over the proposals verified in it (prod ≈ 62.8 M / 26).
-    tokens_per_verified_change_7d: one(`SELECT ROUND(COALESCE(SUM(json_extract(metadata, '$.runtime_usage.total_tokens')), 0) * 1.0
-        / NULLIF((SELECT COUNT(*) FROM self_improvements WHERE status = 'verified' AND updated_at >= ?), 0))
-      FROM worker_leases WHERE role IN ('maker', 'checker', 'security_checker') AND created_at >= ? AND ${realRunIdSql('worker_leases.loop_run_id')}`, d7, d7),
   };
-  scorecard.spend_per_verified_change_7d = scorecard.tokens_per_verified_change_7d;
   const v = scorecard.verified_7d;
   // funnel phase 3: each regressed proposal by its newest outcome attribution (on the proposal or any of its runs); none = unknown
   section = 'regression_split';
