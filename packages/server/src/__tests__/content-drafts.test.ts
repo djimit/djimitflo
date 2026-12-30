@@ -187,6 +187,26 @@ describe('run', () => {
     generate: vi.fn(async () => ({ text: JSON.stringify(draft()), tokensIn: 900, tokensOut: 2400, model: 'm' })), ...over,
   });
 
+  it('keeps Git credential arguments and checkout stderr out of draft evidence', async () => {
+    signalFor('a');
+    const git = path.join(site, 'git');
+    fs.writeFileSync(git, `#!/bin/sh
+case "$*" in *AUTHORIZATION*) exit 42 ;; esac
+echo "private-checkout-stderr" >&2
+exit 17
+`, { mode: 0o755 });
+    const runBuild = vi.fn();
+    const publish = vi.fn();
+    const result = await runContentDraftOnce(db, deps({
+      env: { CONTENT_DRAFTS_MODE: 'shadow', GITHUB_TOKEN: 'fixture-only', PATH: site },
+      prepareSite: undefined, runBuild, publish,
+    }));
+    expect(result).toMatchObject({ decision: 'error', reason: 'site checkout: clone failed (exit 17)' });
+    expect(db.prepare("SELECT reason FROM judgments WHERE judgment='content_draft'").get()).toEqual({ reason: result!.reason });
+    expect(runBuild).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it('off: nothing is selected, generated, cloned or recorded', async () => {
     addSignal('a');
     const d = deps({ prepareSite: vi.fn(), env: {} });
