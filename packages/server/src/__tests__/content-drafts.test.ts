@@ -227,7 +227,7 @@ exit 0
     }));
     expect(result?.reason).toBe('all checks passed; draft PR not opened: push failed (exit 19)');
     expect(result?.pr_url).toBeNull();
-    expect(fetchFn.mock.calls.some(([url]) => String(url).includes('api.github.com'))).toBe(false);
+    expect(fetchFn.mock.calls.some(([url]) => new URL(String(url)).hostname === 'api.github.com')).toBe(false);
   });
 
   it('off: nothing is selected, generated, cloned or recorded', async () => {
