@@ -266,7 +266,20 @@ export async function verifyDraft(mdx: string, slug: string, sources: string[], 
 const childEnv = (env: NodeJS.ProcessEnv, extra: Record<string, string> = {}) =>
   // no server secrets in npm/git children: only what they need
   ({ PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: env.HOME ?? os.tmpdir(), GIT_TERMINAL_PROMPT: '0', ...extra });
-const authHeader = (token: string) => `http.extraheader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
+// execFile errors can retain argv, stdout and stderr. Preserve only bounded failure
+// metadata, never the original child error or its command in a draft judgment.
+function siteGitFailure(operation: string, error: unknown): Error {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  const exit = typeof code === 'number' && Number.isInteger(code) ? code : null;
+  return new Error(`${operation} failed${exit === null ? '' : ' (exit ' + exit + ')'}`, { cause: { operation, exit } });
+}
+async function siteGit(env: NodeJS.ProcessEnv, token: string, operation: 'clone' | 'push', args: string[], cwd?: string) {
+  const header = 'AUTHORIZATION: basic ' + Buffer.from('x-access-token:' + token).toString('base64');
+  try {
+    await run('git', ['--config-env=http.https://github.com/.extraheader=DJIMIT_SITE_HEADER', operation, ...args],
+      { cwd, env: childEnv(env, { TZ: 'UTC', DJIMIT_SITE_HEADER: header }), timeout: 180_000 });
+  } catch (error) { throw siteGitFailure(operation, error); }
+}
 
 async function defaultGenerate(db: Database, prompt: string, env: NodeJS.ProcessEnv, mode: ContentDraftsMode, callId?: string) {
   const model = env.SELF_IMPROVEMENT_REFINEMENT_MODEL || env.SELF_IMPROVEMENT_REVIEW_MODEL;
@@ -286,8 +299,8 @@ async function cloneSite(env: NodeJS.ProcessEnv): Promise<{ dir: string; cleanup
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'djimitflo-content-draft-'));
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   try {
-    await run('git', ['-c', authHeader(env.GITHUB_TOKEN), 'clone', '-q', '--depth', '1', '--branch', 'main', SITE_GIT_URL, dir], { env: childEnv(env), timeout: 180_000 });
-  } catch (e) { cleanup(); throw new Error(`clone failed: ${message(e)}`); }
+    await siteGit(env, env.GITHUB_TOKEN, 'clone', ['-q', '--depth', '1', '--branch', 'main', SITE_GIT_URL, dir]);
+  } catch (e) { cleanup(); throw e; }
   return { dir, cleanup };
 }
 
@@ -321,7 +334,7 @@ async function openDraftPr(input: Parameters<RunDeps['publish']>[0], env: NodeJS
   await git('-c', 'user.name=djimitflo-content', '-c', 'user.email=content@djimitflo.invalid', 'commit', '-q', '-m',
     `content(draft): ${input.draft.title.slice(0, 90)}\n\nDraft from content signal ${input.signal.dedupe_key.replace(/[^\w:.-]/g, '_')} (djimitflo CONTENT_DRAFTS_MODE=on). Not published.`);
   // the GitHub URL itself, never a configured remote name: the VPS remote's post-receive hook publishes main
-  await git('-c', authHeader(token), 'push', '-q', SITE_GIT_URL, `HEAD:refs/heads/${branch}`);
+  await siteGit(env, token, 'push', ['-q', SITE_GIT_URL, `HEAD:refs/heads/${branch}`], input.dir);
   const rows = Object.entries(input.report.checks).map(([name, c]) => `| ${name} | ${c.pass === null ? 'not run' : c.pass ? 'pass' : 'fail'} | ${c.detail.replace(/[|\n]/g, ' ')} |`);
   const body = [`Draft blog post from content signal \`${input.signal.dedupe_key.replace(/[^\w:.-]/g, '_')}\`, opened by djimitflo (CONTENT_DRAFTS_MODE=on).`, '',
     '| Check | Result | Detail |', '|---|---|---|', ...rows, '', `Words: ${input.report.words}.${input.report.advisory.length ? ` Advisory: ${input.report.advisory.join(', ')}.` : ''}`, '',

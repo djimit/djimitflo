@@ -207,6 +207,29 @@ exit 17
     expect(publish).not.toHaveBeenCalled();
   });
 
+  it('reports a failed authenticated push without persisting Git output or posting a draft', async () => {
+    process.env.CONTENT_SAFETY_MODE = 'shadow'; process.env.NVIDIA_API_KEY = 'k';
+    signalFor('push');
+    fs.writeFileSync(path.join(site, 'git'), `#!/bin/sh
+case "$*" in *AUTHORIZATION*) exit 42 ;; esac
+if [ "$2" = push ]; then
+  test -n "$DJIMIT_SITE_HEADER" || exit 43
+  echo "private-push-stderr" >&2
+  exit 19
+fi
+test -z "$DJIMIT_SITE_HEADER" || exit 44
+if [ "$3" = diff ]; then echo src/content/blog/besluitvorming-over-data-zorgvuldig-inrichten.mdx; fi
+exit 0
+`, { mode: 0o755 });
+    const fetchFn = vi.fn(safeFetch.getMockImplementation()!);
+    const result = await runContentDraftOnce(db, deps({
+      env: { CONTENT_DRAFTS_MODE: 'on', GITHUB_TOKEN: 'fixture-only', PATH: site }, fetchFn: fetchFn as never,
+    }));
+    expect(result?.reason).toBe('all checks passed; draft PR not opened: push failed (exit 19)');
+    expect(result?.pr_url).toBeNull();
+    expect(fetchFn.mock.calls.some(([url]) => String(url).includes('api.github.com'))).toBe(false);
+  });
+
   it('off: nothing is selected, generated, cloned or recorded', async () => {
     addSignal('a');
     const d = deps({ prepareSite: vi.fn(), env: {} });
