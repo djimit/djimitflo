@@ -94,7 +94,7 @@ function priorJudgments(db: Database): Map<string, Prior> {
  * MAX_ATTEMPTS unknown rows; never-tried first, then oldest merge first. Read-only.
  */
 export function settlementCandidates(db: Database, now = Date.now(), env: NodeJS.ProcessEnv = process.env): Candidate[] {
-  let prs: ReturnType<typeof loopPrSettlements> = [];
+  let prs: ReturnType<typeof loopPrSettlements>;
   try { prs = loopPrSettlements(db, now, undefined, env); } catch { return []; }
   const prior = priorJudgments(db);
   const out: Candidate[] = [];
