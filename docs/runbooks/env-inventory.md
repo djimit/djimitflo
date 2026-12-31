@@ -706,6 +706,6 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `VECTOR_STRICT_DIM` | no | yes | `services/embedding-dims.ts` |
 | `WEAK_ASSERTION_CHECK_MODE` | yes | yes | `services/test-assertion-strength.ts` |
 | `WEB_RESEARCH_MODE` | yes | yes | `services/web-research.ts` |
-| `WORKER_TIMING_MODE` | yes | yes | `execution/executors/opencode-executor.ts`, `services/loop-worker-executor-service.ts` |
+| `WORKER_TIMING_MODE` | yes | yes | `execution/executors/opencode-executor.ts`, `services/loop-worker-executor-service.ts` +1 |
 | `WORK_ITEM_OUTCOME_SYNC` | yes | yes | `services/work-item-outcome-sync.ts` |
 | `WS_MAX_BUFFERED_AMOUNT_BYTES` | no | no | `services/websocket-service.ts` |

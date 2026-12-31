@@ -122,6 +122,27 @@ export function operatorCockpit(db: Database, now = Date.now(), env: NodeJS.Proc
      FROM worker_leases l WHERE ${worker} AND l.created_at >= ? AND ${realRunIdSql('l.loop_run_id')}`, d7)?.[0];
   const perVerified = verified && spend?.reported != null && spend.leases === spend.measured
     ? Math.round(spend.reported / verified) : null;
+  // The event stream can stop before the child. Even multiple step reports
+  // only identify a lease with partial evidence, never its final usage.
+  const timing = env.WORKER_TIMING_MODE === 'shadow';
+  const gaps = timing && spend && spend.leases > spend.measured
+    ? all<{ held: number; partial: number }>(`SELECT COUNT(*) AS held, COUNT(CASE WHEN EXISTS (
+        SELECT 1 FROM execution_events e INDEXED BY idx_execution_events_task_id
+        WHERE e.task_id = t.id AND e.event_type IN ('log', 'error')
+          AND json_extract(e.metadata, '$.executor') = 'opencode'
+          AND json_type(e.metadata, '$.step_finish') = 'true'
+          AND json_type(e.metadata, '$.tokens.total') = 'integer'
+          AND json_extract(e.metadata, '$.tokens.total') BETWEEN 0 AND 9007199254740991
+      ) THEN 1 END) AS partial
+      FROM worker_leases l JOIN tasks t ON t.id = json_extract(l.metadata, '$.execution_task_id')
+      WHERE ${worker} AND l.runtime = 'opencode' AND l.created_at >= ? AND ${tokens} IS NULL
+        AND ${realRunIdSql('l.loop_run_id')}
+        AND t.status = 'paused' AND json_extract(t.metadata, '$.lease_id') = l.id
+        AND json_extract(t.metadata, '$.loop_run_id') = l.loop_run_id
+        AND json_type(t.metadata, '$.execution_recovery_hold') = 'true'
+        AND json_extract(t.metadata, '$.execution_recovery_reason') = 'server_restart'
+        AND json_extract(t.metadata, '$.execution_recovery_outcome') = 'unknown'`, d7)?.[0]
+    : undefined;
   const scorecard = {
     verified_7d: verified,
     regressed_7d: one("SELECT COUNT(*) FROM self_improvements WHERE status = 'regressed' AND updated_at >= ?", d7),
@@ -135,6 +156,9 @@ export function operatorCockpit(db: Database, now = Date.now(), env: NodeJS.Proc
     // pre-#784 rows nor the new attempts read as 0; an unreadable quarantine table is UNKNOWN (null), not 0
     panel_unparseable_7d: one(`SELECT (SELECT COUNT(*) FROM specialist_reviews WHERE findings_json LIKE '%could not be parsed%' AND created_at >= ?)
       + (SELECT COUNT(*) FROM specialist_review_quarantine WHERE created_at >= ?)`, d7, d7),
+    ...(timing && spend && spend.leases > spend.measured ? {
+      restart_gaps_7d: gaps?.held ?? null, restart_gaps_with_steps_7d: gaps?.partial ?? null,
+    } : {}),
     worker_leases_7d: spend?.leases ?? null,
     measured_worker_leases_7d: spend?.measured ?? null,
     reported_worker_tokens_7d: spend?.reported ?? null,
