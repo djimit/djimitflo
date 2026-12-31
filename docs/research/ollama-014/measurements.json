@@ -1,0 +1,310 @@
+{
+  "shared_ms": 3748.191745,
+  "summary": {
+    "rule": {
+      "attempts": 15,
+      "hits": 15,
+      "missing_tokens": 0,
+      "incomplete": 0,
+      "tokens_per_hit": 0.0,
+      "ms_per_hit": 0.004558266666666667,
+      "euros_per_hit": null
+    },
+    "local": {
+      "attempts": 15,
+      "hits": 12,
+      "missing_tokens": 0,
+      "incomplete": 0,
+      "tokens_per_hit": 95.0,
+      "ms_per_hit": 561.72924325,
+      "euros_per_hit": null
+    },
+    "specialist": {
+      "attempts": 15,
+      "hits": 12,
+      "missing_tokens": 0,
+      "incomplete": 0,
+      "tokens_per_hit": 128.25,
+      "ms_per_hit": 351.83277075,
+      "euros_per_hit": null
+    }
+  },
+  "rows": {
+    "rule": [
+      {
+        "answer": "application_error",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.002542
+      },
+      {
+        "answer": "unknown",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.017334
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.001208
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.007541
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.001375
+      },
+      {
+        "answer": "application_error",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.005667
+      },
+      {
+        "answer": "unknown",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.002916
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.005625
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.002625
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.005833
+      },
+      {
+        "answer": "application_error",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.003584
+      },
+      {
+        "answer": "unknown",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.008125
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.00225
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.001333
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 0,
+        "ms": 0.000416
+      }
+    ],
+    "local": [
+      {
+        "answer": "unknown",
+        "correct": false,
+        "tokens": 78,
+        "ms": 3334.0195
+      },
+      {
+        "answer": "unknown",
+        "correct": true,
+        "tokens": 78,
+        "ms": 325.7175
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 74,
+        "ms": 226.388958
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 76,
+        "ms": 220.465917
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 74,
+        "ms": 227.193292
+      },
+      {
+        "answer": "unknown",
+        "correct": false,
+        "tokens": 78,
+        "ms": 270.627959
+      },
+      {
+        "answer": "unknown",
+        "correct": true,
+        "tokens": 78,
+        "ms": 261.741167
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 74,
+        "ms": 225.254209
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 76,
+        "ms": 225.242084
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 74,
+        "ms": 225.055625
+      },
+      {
+        "answer": "unknown",
+        "correct": false,
+        "tokens": 78,
+        "ms": 262.869458
+      },
+      {
+        "answer": "unknown",
+        "correct": true,
+        "tokens": 78,
+        "ms": 260.643125
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 74,
+        "ms": 221.645333
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 76,
+        "ms": 225.5475
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 74,
+        "ms": 228.339292
+      }
+    ],
+    "specialist": [
+      {
+        "answer": "application_error",
+        "correct": true,
+        "tokens": 104,
+        "ms": 347.110667
+      },
+      {
+        "answer": "application_error",
+        "correct": false,
+        "tokens": 104,
+        "ms": 288.89775
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 101,
+        "ms": 268.289667
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 103,
+        "ms": 265.316916
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 101,
+        "ms": 264.416833
+      },
+      {
+        "answer": "application_error",
+        "correct": true,
+        "tokens": 104,
+        "ms": 286.996417
+      },
+      {
+        "answer": "application_error",
+        "correct": false,
+        "tokens": 104,
+        "ms": 301.860958
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 101,
+        "ms": 280.672625
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 103,
+        "ms": 271.67925
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 101,
+        "ms": 264.739666
+      },
+      {
+        "answer": "application_error",
+        "correct": true,
+        "tokens": 104,
+        "ms": 289.591167
+      },
+      {
+        "answer": "application_error",
+        "correct": false,
+        "tokens": 104,
+        "ms": 283.907167
+      },
+      {
+        "answer": "timeout",
+        "correct": true,
+        "tokens": 101,
+        "ms": 269.940625
+      },
+      {
+        "answer": "oom",
+        "correct": true,
+        "tokens": 103,
+        "ms": 271.610583
+      },
+      {
+        "answer": "success",
+        "correct": true,
+        "tokens": 101,
+        "ms": 266.962958
+      }
+    ]
+  }
+}

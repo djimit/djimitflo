@@ -1,0 +1,15 @@
+{"expected": "application_error", "observed": {"result": "exit-code", "exit": 23, "verified": false, "cpu": "18ms", "peak": "256.0K", "ms": 40.953442}}
+{"expected": "unknown", "observed": {"result": "signal", "exit": 255, "verified": false, "cpu": "19ms", "peak": "256.0K", "ms": 25.879723}}
+{"expected": "timeout", "observed": {"result": "timeout", "exit": 1, "verified": false, "cpu": "17ms", "peak": "5.2M", "ms": 1082.578112}}
+{"expected": "oom", "observed": {"result": "oom-kill", "exit": 1, "verified": false, "cpu": "35ms", "peak": "64.0M", "ms": 66.776632}}
+{"expected": "success", "observed": {"result": "success", "exit": 0, "verified": true, "cpu": "19ms", "peak": "512.0K", "ms": 45.520209}}
+{"expected": "application_error", "observed": {"result": "exit-code", "exit": 23, "verified": false, "cpu": "22ms", "peak": "256.0K", "ms": 28.469887}}
+{"expected": "unknown", "observed": {"result": "signal", "exit": 255, "verified": false, "cpu": "17ms", "peak": "288.0K", "ms": 39.414309}}
+{"expected": "timeout", "observed": {"result": "timeout", "exit": 1, "verified": false, "cpu": "19ms", "peak": "5.2M", "ms": 1069.244616}}
+{"expected": "oom", "observed": {"result": "oom-kill", "exit": 1, "verified": false, "cpu": "35ms", "peak": "256.0K", "ms": 62.057908}}
+{"expected": "success", "observed": {"result": "success", "exit": 0, "verified": true, "cpu": "18ms", "peak": "256.0K", "ms": 42.836291}}
+{"expected": "application_error", "observed": {"result": "exit-code", "exit": 23, "verified": false, "cpu": "18ms", "peak": "256.0K", "ms": 35.372306}}
+{"expected": "unknown", "observed": {"result": "signal", "exit": 255, "verified": false, "cpu": "19ms", "peak": "256.0K", "ms": 26.089823}}
+{"expected": "timeout", "observed": {"result": "timeout", "exit": 1, "verified": false, "cpu": "19ms", "peak": "5.0M", "ms": 1082.720818}}
+{"expected": "oom", "observed": {"result": "oom-kill", "exit": 1, "verified": false, "cpu": "36ms", "peak": "256.0K", "ms": 53.734791}}
+{"expected": "success", "observed": {"result": "success", "exit": 0, "verified": true, "cpu": "18ms", "peak": "256.0K", "ms": 46.542878}}
