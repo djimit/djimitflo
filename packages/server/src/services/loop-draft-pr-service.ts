@@ -60,8 +60,15 @@ export class LoopDraftPrService {
       secretConfig: { 'http.https://github.com/.extraheader': `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` } });
 
     // B2: the worktree's push remote must be that same repo; when they differ nothing is pushed and no PR is opened.
+    const remote = this.env.LOOP_DRAFT_PR_REMOTE || 'origin';
     let remoteSlug: string | null = null;
-    try { remoteSlug = slugFromRemote(git('remote', 'get-url', this.env.LOOP_DRAFT_PR_REMOTE || 'origin')); } catch { /* no such remote: the push below fails as before */ }
+    let missingRemote = false;
+    try {
+      remoteSlug = slugFromRemote(git('remote', 'get-url', remote));
+    } catch {
+      // Explicit URLs/paths are not named git remotes. Keep their existing transport policy.
+      missingRemote = /^[a-zA-Z0-9_.-]+$/.test(remote);
+    }
     if (remoteSlug && remoteSlug.toLowerCase() !== repo.toLowerCase()) return fail(`repo_mismatch: worktree ${remoteSlug} ≠ goal ${repo}`);
 
     let publication: DraftPublication | undefined;
@@ -71,6 +78,9 @@ export class LoopDraftPrService {
       // republishes that commit and never commits the work a second time.
       let committed = false;
       try { committed = git('log', '-1', '--format=%B').includes(`Loop run ${runId}, maker lease ${maker.id}.`); } catch { /* no commit yet */ }
+      // Do not turn an unpublished diff into a local commit when the destination
+      // is missing. Prior attempts may still need read-only GitHub reconciliation.
+      if (missingRemote && !committed) return fail('publication_remote_unavailable');
       // Only the maker's real files: never node_modules symlinks from `npm ci`, never lockfile install noise.
       const tracked = (committed ? git('diff', '--name-only', 'HEAD~1', 'HEAD') : git('diff', '--name-only', '--', '.')).split('\n').filter(Boolean);
       const untracked = committed ? [] : git('ls-files', '--others', '--exclude-standard', '--', '.').split('\n').filter(Boolean);
@@ -88,7 +98,7 @@ export class LoopDraftPrService {
         let changed: string[] | null = null;
         if (rs && Object.keys(rs.files).length > 0) {
           try {
-            authed(['fetch', '-q', this.env.LOOP_DRAFT_PR_REMOTE || 'origin', this.env.LOOP_DRAFT_PR_BASE || 'main'], 60_000);
+            authed(['fetch', '-q', remote, this.env.LOOP_DRAFT_PR_BASE || 'main'], 60_000);
             changed = staleAgainst(wt, rs, 'FETCH_HEAD');
           } catch { changed = null; } // fetch failed: unknown, fail open
         }
@@ -175,11 +185,12 @@ export class LoopDraftPrService {
         }
       }
       if (publicationThrottled) return null;
+      if (missingRemote) return fail('publication_remote_unavailable');
       guard();
-      const remoteHead = authed(['ls-remote', '--heads', this.env.LOOP_DRAFT_PR_REMOTE || 'origin', `refs/heads/${maker.branch_name}`], 60_000).trim().split(/\s+/)[0];
+      const remoteHead = authed(['ls-remote', '--heads', remote, `refs/heads/${maker.branch_name}`], 60_000).trim().split(/\s+/)[0];
       if (remoteHead && remoteHead !== verifiedHead) throw new Error('publication_remote_head_changed');
       guard();
-      authed(['push', '-q', this.env.LOOP_DRAFT_PR_REMOTE || 'origin', `${verifiedHead}:refs/heads/${maker.branch_name}`], 60_000);
+      authed(['push', '-q', remote, `${verifiedHead}:refs/heads/${maker.branch_name}`], 60_000);
 
       const verdicts = (this.db.prepare(`SELECT role, json_extract(metadata, '$.verdict') AS verdict FROM worker_leases WHERE loop_run_id = ? AND role IN ('checker', 'security_checker') AND status = 'completed'`).all(runId) as Array<{ role: string; verdict: string | null }>)
         .map((l) => `- ${l.role}: ${l.verdict ?? 'n/a'}`).join('\n');
