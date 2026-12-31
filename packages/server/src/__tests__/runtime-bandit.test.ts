@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
@@ -14,7 +14,7 @@ const outcomes = (runtime: string, model: string | undefined, ok: number, fail: 
 };
 const species = [{ runtime: 'opencode' }, { runtime: 'opencode', model: 'ollama/kimi-k2.6:cloud' }];
 beforeEach(() => { db = new Database(':memory:'); db.exec(schema); runMigrations(db); new SkillEvolutionEngine(db); });
-afterEach(() => db.close());
+afterEach(() => { vi.unstubAllEnvs(); db.close(); });
 
 it('is off unless enabled; the first species is the incumbent', () => {
   expect(banditSpecies({ LOOP_BANDIT_SPECIES: 'opencode,codex' })).toEqual([]);
@@ -49,4 +49,35 @@ it('fitness audit 11-10: zeros that are not the species\' fault (infra, no chang
   skills.recordOutcome(`loop-maker:${LOOP}:opencode`, { success: false, tokensUsed: 0, durationMs: 1, domain: LOOP, evidenceRefs: ['evolve:lost_ineligible'] });
   const c = chooseSpecies(db, LOOP, species, seeded(3), 0);
   expect(c?.posterior[0]).toMatchObject({ species: 'opencode', runs: 6, ok: 3 });
+});
+
+it('ignores blank species so a trailing comma cannot add an empty challenger', () => {
+  expect(banditSpecies({ LOOP_BANDIT_ENABLED: 'true', LOOP_BANDIT_SPECIES: ' , opencode, ' }))
+    .toEqual([{ runtime: 'opencode' }]);
+});
+
+it('keeps the incumbent on identical posterior draws even with full exploration', () => {
+  const choice = chooseSpecies(db, LOOP, species, () => 0, 1);
+  expect(choice?.reason).toBe('incumbent sampled best');
+  expect(choice?.species).toEqual(species[0]);
+});
+
+it('respects the configured share, its strict boundary and the default cap', () => {
+  outcomes('opencode', 'ollama/kimi-k2.6:cloud', 6, 0);
+  // A constant draw of 0.25 gives both arms the same normal variate.
+  const draw = () => chooseSpecies(db, LOOP, species, () => 0.25);
+  vi.stubEnv('LOOP_BANDIT_MAX_SHARE', '0.5');
+  const explored = draw();
+  expect(explored?.species).toEqual(species[1]);
+  expect(explored!.posterior[1].sample).toBeGreaterThan(explored!.posterior[0].sample);
+  vi.stubEnv('LOOP_BANDIT_MAX_SHARE', '0.25');
+  expect(draw()?.species).toEqual(species[0]);
+  vi.stubEnv('LOOP_BANDIT_MAX_SHARE', undefined);
+  expect(draw()?.species).toEqual(species[0]);
+});
+
+it('abstains until the outcome table is available', () => {
+  const empty = new Database(':memory:');
+  try { expect(chooseSpecies(empty, LOOP, species)).toBeNull(); }
+  finally { empty.close(); }
 });
