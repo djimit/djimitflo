@@ -27,7 +27,7 @@ import { runtimeProcessClosed, spawnRuntime, stopRuntimeProcess } from './runtim
 import { randomUUID } from 'crypto';
 import type { ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
-import { watchOpenCodeMemory } from './opencode-memory';
+import { reportOpenCodeMemory, watchOpenCodeMemory } from './opencode-memory';
 import { captureExecutorOutput } from '../executor-output';
 
 // ── Structured OpenCode JSON event types ────────────────────────────────────
@@ -232,7 +232,7 @@ export class OpenCodeExecutor implements TaskExecutor {
       });
 
       childProcess = child;
-      watchOpenCodeMemory(child, sessionId);
+      let reportMemory = reportOpenCodeMemory;
       void runtimeProcessClosed(child).then(resolveClosed);
 
       const timeoutHandle = setTimeout(() => {
@@ -247,13 +247,17 @@ export class OpenCodeExecutor implements TaskExecutor {
           && task.metadata?.lease_id === task.id.slice('loop-worker-'.length, -9) && task.metadata.loop_run_id) {
         metrics.finishedSteps = 0;
         const start = performance.now();
+        const progress = () => ({
+          task_id: task.id, elapsed_ms: Math.round(performance.now() - start),
+          budget_ms: timeoutMs, steps: metrics.finishedSteps, reported_tokens: metrics.tokenSum ?? null,
+        });
+        // Memory pressure can kill both processes before the first timed sample.
+        // Keep the counters together with the existing threshold record.
+        reportMemory = record => reportOpenCodeMemory(record.phase === 'threshold'
+          ? { ...record, progress: progress() } : record);
         const sample = (phase: string) => {
-          try {
-            console.info('worker_progress', {
-              task_id: task.id, phase, elapsed_ms: Math.round(performance.now() - start),
-              budget_ms: timeoutMs, steps: metrics.finishedSteps, reported_tokens: metrics.tokenSum ?? null,
-            });
-          } catch { /* telemetry must not affect the worker */ }
+          try { console.info('worker_progress', { ...progress(), phase }); }
+          catch { /* telemetry must not affect the worker */ }
         };
         const halfway = setTimeout(() => sample('half'), timeoutMs * 0.5).unref();
         const warning = setTimeout(() => sample('four_fifths'), timeoutMs * 0.8).unref();
@@ -264,6 +268,7 @@ export class OpenCodeExecutor implements TaskExecutor {
         });
       }
 
+      watchOpenCodeMemory(child, sessionId, undefined, reportMemory);
       const tokenCap = maxRunTokens();
       if (tokenCap) metrics.brakeWeight = brakeCacheReadWeight();
       let braked = false;

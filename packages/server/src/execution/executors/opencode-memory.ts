@@ -1,11 +1,16 @@
 import type { ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 
+type MemorySample = { sessionId: string; phase: 'threshold' | 'end'; peakKiB: number | null; samples: number; gaps: number;
+  progress?: { task_id: string; elapsed_ms: number; budget_ms: number; steps?: number; reported_tokens: number | null };
+};
+export const reportOpenCodeMemory = (record: MemorySample) => console.info('opencode_memory', JSON.stringify(record));
+
 /** Linux root process only. VmHWM is a high-water mark, not a limit or a process-tree measurement. */
 export function watchOpenCodeMemory(
   child: ChildProcess, sessionId: string,
   read = (file: string) => readFile(file, 'utf8'),
-  report = (record: object) => console.info('opencode_memory', JSON.stringify(record)),
+  report = reportOpenCodeMemory,
   platform: NodeJS.Platform = process.platform,
 ): void {
   if (process.env.OPENCODE_MEMORY_MODE !== 'shadow' || platform !== 'linux' || !child.pid) return;
