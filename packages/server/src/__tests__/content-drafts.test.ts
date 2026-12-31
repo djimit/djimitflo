@@ -187,6 +187,49 @@ describe('run', () => {
     generate: vi.fn(async () => ({ text: JSON.stringify(draft()), tokensIn: 900, tokensOut: 2400, model: 'm' })), ...over,
   });
 
+  it('keeps Git credential arguments and checkout stderr out of draft evidence', async () => {
+    signalFor('a');
+    const git = path.join(site, 'git');
+    fs.writeFileSync(git, `#!/bin/sh
+case "$*" in *AUTHORIZATION*) exit 42 ;; esac
+echo "private-checkout-stderr" >&2
+exit 17
+`, { mode: 0o755 });
+    const runBuild = vi.fn();
+    const publish = vi.fn();
+    const result = await runContentDraftOnce(db, deps({
+      env: { CONTENT_DRAFTS_MODE: 'shadow', GITHUB_TOKEN: 'fixture-only', PATH: site },
+      prepareSite: undefined, runBuild, publish,
+    }));
+    expect(result).toMatchObject({ decision: 'error', reason: 'site checkout: clone failed (exit 17)' });
+    expect(db.prepare("SELECT reason FROM judgments WHERE judgment='content_draft'").get()).toEqual({ reason: result!.reason });
+    expect(runBuild).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed authenticated push without persisting Git output or posting a draft', async () => {
+    process.env.CONTENT_SAFETY_MODE = 'shadow'; process.env.NVIDIA_API_KEY = 'k';
+    signalFor('push');
+    fs.writeFileSync(path.join(site, 'git'), `#!/bin/sh
+case "$*" in *AUTHORIZATION*) exit 42 ;; esac
+if [ "$2" = push ]; then
+  test -n "$DJIMIT_SITE_HEADER" || exit 43
+  echo "private-push-stderr" >&2
+  exit 19
+fi
+test -z "$DJIMIT_SITE_HEADER" || exit 44
+if [ "$3" = diff ]; then echo src/content/blog/besluitvorming-over-data-zorgvuldig-inrichten.mdx; fi
+exit 0
+`, { mode: 0o755 });
+    const fetchFn = vi.fn(safeFetch.getMockImplementation()!);
+    const result = await runContentDraftOnce(db, deps({
+      env: { CONTENT_DRAFTS_MODE: 'on', GITHUB_TOKEN: 'fixture-only', PATH: site }, fetchFn: fetchFn as never,
+    }));
+    expect(result?.reason).toBe('all checks passed; draft PR not opened: push failed (exit 19)');
+    expect(result?.pr_url).toBeNull();
+    expect(fetchFn.mock.calls.some(([url]) => new URL(String(url)).hostname === 'api.github.com')).toBe(false);
+  });
+
   it('off: nothing is selected, generated, cloned or recorded', async () => {
     addSignal('a');
     const d = deps({ prepareSite: vi.fn(), env: {} });
