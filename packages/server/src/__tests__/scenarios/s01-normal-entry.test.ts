@@ -16,6 +16,7 @@
  * see the raw assertion failure.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../../execution/runtime-admission', () => import('../helpers/admission-now').then((m) => m.admissionAtFixedNow()));
 
 vi.hoisted(() => {
   const fs = require('fs') as typeof import('fs'); const os = require('os') as typeof import('os'); const path = require('path') as typeof import('path');
