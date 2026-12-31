@@ -376,3 +376,45 @@ it('creates one candidate after reconciling a lost draft response, without a sec
     .toEqual({ status: 'candidate', version: publication().head.slice(0, 12) });
   expect(db.prepare('SELECT COUNT(*) AS n FROM swarm_capabilities').get()).toEqual({ n: 1 });
 });
+
+it('stops a remote-less maker before committing, then publishes after the remote is restored', async () => {
+  git(wt, 'remote', 'remove', 'origin');
+  const head = git(wt, 'rev-parse', 'HEAD');
+  const files = git(wt, 'status', '--porcelain');
+  const request = ok();
+  const service = new LoopDraftPrService(db, request as unknown as typeof fetch, env());
+  expect(await service.openForRun('run-1')).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  expect(git(wt, 'rev-parse', 'HEAD')).toBe(head);
+  expect(git(wt, 'status', '--porcelain')).toBe(files);
+  expect(publication()).toBeUndefined();
+  expect(db.prepare("SELECT message FROM loop_events WHERE event_type='draft_pr_failed'").get())
+    .toEqual({ message: 'Draft PR not opened: publication_remote_unavailable' });
+  git(wt, 'remote', 'add', 'origin', remote);
+  expect(await service.openForRun('run-1')).toBe('https://github.com/o/r/pull/9');
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('can reconcile an already created draft even after losing origin', async () => {
+  const lost = vi.fn().mockRejectedValue(new Error('lost response'));
+  expect(await new LoopDraftPrService(db, lost as unknown as typeof fetch, env()).openForRun('run-1')).toBeNull();
+  git(wt, 'remote', 'remove', 'origin');
+  const retry = recoveryFetch(() => [existingPr()]);
+  expect(await new LoopDraftPrService(db, retry as unknown as typeof fetch, env()).openForRun('run-1')).toBe('https://github.com/o/r/pull/9');
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry.mock.calls[0][1]?.method).not.toBe('POST');
+});
+
+it('keeps the original checkpoint when a missing remote prevents a replacement push', async () => {
+  const lost = vi.fn().mockRejectedValue(new Error('lost response'));
+  expect(await new LoopDraftPrService(db, lost as unknown as typeof fetch, env()).openForRun('run-1')).toBeNull();
+  const head = publication().head;
+  git(wt, 'remote', 'remove', 'origin');
+  const retry = recoveryFetch(() => []);
+  expect(await new LoopDraftPrService(db, retry as unknown as typeof fetch, env()).openForRun('run-1')).toBeNull();
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry.mock.calls[0][1]?.method).not.toBe('POST');
+  expect(publication()).toMatchObject({ head, leaseUntil: 0 });
+  expect(git(wt, 'rev-parse', 'HEAD')).toBe(head);
+  expect(db.prepare("SELECT count(*) n FROM loop_events WHERE message = 'Draft PR not opened: publication_remote_unavailable'").get()).toEqual({ n: 1 });
+});

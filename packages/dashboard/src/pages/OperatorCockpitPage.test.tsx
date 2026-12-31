@@ -93,6 +93,19 @@ it('UX-8: the cockpit shows how many schedulers are armed', async () => {
   expect(await screen.findByText('Schedulers: 9 armed, 5 off')).toBeTruthy();
 });
 
+it('explains partial token totals and hides the duplicate spend alias', async () => {
+  vi.spyOn(api, 'getOperatorCockpit').mockResolvedValue({
+    at: '2026-10-08T12:00:00Z', build: { commit: null, build_time: null },
+    scorecard: { tokens_per_verified_change_7d: null, spend_per_verified_change_7d: null, worker_leases_7d: 3,
+      measured_worker_leases_7d: 2, reported_worker_tokens_7d: 12345 },
+    guardrails: [], stalls: [], remote_workers: [], maker_usage_7d: [], judgments_7d: [], deploys: [], gym: [], genomes: [],
+  });
+  render(<MemoryRouter><OperatorCockpitPage /></MemoryRouter>);
+  expect(await screen.findByText(/Incomplete token coverage/)).toBeTruthy();
+  expect(screen.getByText('12,345')).toBeTruthy();
+  expect(screen.getAllByText('Tokens per verified change (7 d, maker + reviewers)')).toHaveLength(1);
+});
+
 it('honest cockpit: tokens per verified change, stale gym species, gym vs production genomes, a 404 is not "up"', async () => {
   vi.spyOn(api, 'getOperatorCockpit').mockResolvedValue({
     at: '2026-10-08T12:00:00Z', build: { commit: null, build_time: null },

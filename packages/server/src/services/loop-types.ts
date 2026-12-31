@@ -204,6 +204,15 @@ export interface RuntimeExecutionResult {
   signal: string | null;
   timedOut: boolean;
   timedOutAt?: string;
+  taskObservation?: {
+    resumed: boolean;
+    started_at: string | null;
+    failed_at: string | null;
+    completed_at: string | null;
+    elapsed_ms: number | null;
+    timeout_ms: number | null;
+    model_source: 'explicit_argument' | 'configured_only' | 'unknown';
+  };
   stdout: string;
   stderr: string;
   runtimePid?: number;
