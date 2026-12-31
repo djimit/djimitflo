@@ -117,6 +117,7 @@ interface OpenCodeRunMetrics {
   costDollars: number;
   /** sum over steps (each step re-sends its context), i.e. what the run actually consumed so far */
   tokenSum?: number;
+  finishedSteps?: number;
   /** set only while the A4 brake is armed: OPENCODE_BRAKE_CACHE_READ_WEIGHT for this run */
   brakeWeight?: number;
   /** what the A4 brake counts: per step total − (1 − brakeWeight) × cache.read; tokenSum stays the provider total */
@@ -238,6 +239,30 @@ export class OpenCodeExecutor implements TaskExecutor {
         stopRuntimeProcess(child);
         emitter.emit('error', new Error(`OpenCode execution timed out after ${timeoutMs}ms`));
       }, timeoutMs);
+
+      // The event consumer can stop before the child. Sample the existing metrics
+      // parser independently, without extending raw output capture or touching gates.
+      if (process.env.WORKER_TIMING_MODE === 'shadow'
+          && /^loop-worker-(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|lease-[a-f0-9]{8})-[a-f0-9]{8}$/.test(task.id)
+          && task.metadata?.lease_id === task.id.slice('loop-worker-'.length, -9) && task.metadata.loop_run_id) {
+        metrics.finishedSteps = 0;
+        const start = performance.now();
+        const sample = (phase: string) => {
+          try {
+            console.info('worker_progress', {
+              task_id: task.id, phase, elapsed_ms: Math.round(performance.now() - start),
+              budget_ms: timeoutMs, steps: metrics.finishedSteps, reported_tokens: metrics.tokenSum ?? null,
+            });
+          } catch { /* telemetry must not affect the worker */ }
+        };
+        const halfway = setTimeout(() => sample('half'), timeoutMs * 0.5).unref();
+        const warning = setTimeout(() => sample('four_fifths'), timeoutMs * 0.8).unref();
+        child.once('close', () => {
+          clearTimeout(halfway);
+          clearTimeout(warning);
+          queueMicrotask(() => sample('closed'));
+        });
+      }
 
       const tokenCap = maxRunTokens();
       if (tokenCap) metrics.brakeWeight = brakeCacheReadWeight();
@@ -382,6 +407,7 @@ export class OpenCodeExecutor implements TaskExecutor {
     }
 
     if (event.type !== 'step_finish') return;
+    if (metrics.finishedSteps !== undefined) metrics.finishedSteps++;
 
     const part = (event.part || event) as OpenCodeStepFinish;
     const total = part.tokens?.total;
