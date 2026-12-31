@@ -240,6 +240,8 @@ export function OperatorCockpitPage() {
     return () => { clearInterval(poll); clearInterval(clock); offs.forEach((off) => off()); };
   }, [load, subscribe]);
 
+  const held = data?.scorecard.restart_gaps_7d;
+  const partial = data?.scorecard.restart_gaps_with_steps_7d;
   const leases = data?.scorecard.worker_leases_7d;
   const measured = data?.scorecard.measured_worker_leases_7d;
   return (
@@ -342,9 +344,13 @@ export function OperatorCockpitPage() {
             {leases != null && measured != null && measured < leases && (
               <p className="text-sm mb-3">Incomplete token coverage. Reported tokens exclude unmeasured leases. Tokens per verified change for this window are unknown.</p>
             )}
+            {held != null && held > 0 && partial != null && (
+              <p className="text-sm mb-3">OpenCode leases missing totals after restart: {held}. Step token reports exist for {partial} of these. Partial usage is excluded from reported tokens.</p>
+            )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {Object.entries(data.scorecard).filter(([k]) =>
-                k !== 'spend_per_verified_change_7d' || !('tokens_per_verified_change_7d' in data.scorecard)
+                k !== 'restart_gaps_7d' && k !== 'restart_gaps_with_steps_7d' &&
+                (k !== 'spend_per_verified_change_7d' || !('tokens_per_verified_change_7d' in data.scorecard))
               ).map(([k, v]) => (
                 <div key={k} className="p-3 rounded-lg border border-border bg-background-elevated">
                   <div className="text-xs text-foreground-tertiary">{LABELS[k] ?? k}</div>

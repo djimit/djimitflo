@@ -150,3 +150,28 @@ it('requires direct evidence for each verified proposal and ignores synthetic PR
   proposal('unlinked', 'verified');
   expect(direct()).toBeNull();
 });
+
+it('separates restart gaps from recorded spend and counts each bound lease once in shadow', () => {
+  proposal('v', 'verified');
+  prRun('r');
+  const held = { loop_run_id: 'r', execution_recovery_hold: true, execution_recovery_reason: 'server_restart', execution_recovery_outcome: 'unknown' };
+  const task = db.prepare("INSERT INTO tasks (id,title,description,status,priority,risk_level,execution_mode,metadata) VALUES (?,'t','d','paused','low','low','local',?)");
+  const lease = db.prepare("INSERT INTO worker_leases (id,loop_run_id,role,runtime,status,metadata,created_at) VALUES (?,'r',?,'opencode','failed',?,?)");
+  for (const id of ['partial','silent','other','complete','old']) {
+    task.run(id, JSON.stringify({ ...held, lease_id: id === 'other' ? 'different' : id }));
+    lease.run(id, id === 'silent' ? 'checker' : 'maker', JSON.stringify({
+      execution_task_id: id, runtime_usage: id === 'complete' ? { total_tokens: 123 } : undefined,
+    }), iso(id === 'old' ? 200 : 1));
+  }
+  const log = db.prepare("INSERT INTO execution_events (id,task_id,event_type,message,level,metadata) VALUES (?,?,'log','fixture','info',?)");
+  for (const id of ['partial','other','complete','old']) {
+    for (const n of [1,2]) log.run(id+n, id, JSON.stringify({ executor: 'opencode', step_finish: true, tokens: { total: 99 } }));
+  }
+  log.run('bad', 'silent', JSON.stringify({ executor: 'opencode', step_finish: true, tokens: { total: -1 } }));
+  const off = operatorCockpit(db, NOW, {}).scorecard;
+  expect(off).not.toHaveProperty('restart_gaps_7d');
+  const shadow = operatorCockpit(db, NOW, { WORKER_TIMING_MODE: 'shadow' }).scorecard;
+  expect(shadow).toEqual({ ...off, restart_gaps_7d: 2, restart_gaps_with_steps_7d: 1 });
+  expect(shadow.reported_worker_tokens_7d).toBe(123);
+  expect(shadow.tokens_per_verified_change_7d).toBeNull();
+});
