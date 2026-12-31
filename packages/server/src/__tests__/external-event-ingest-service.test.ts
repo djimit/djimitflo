@@ -16,6 +16,68 @@ describe('ExternalEventIngestService', () => {
     return db;
   }
 
+  it('preserves event time and rejects ambiguous versions without discarding the event', async () => {
+    const db = createDb();
+    const timestamp = '2026-01-02T03:04:05Z';
+    const occurred = '2026-01-01T03:04:05Z';
+    const events = ['0', '-1', '1.5', '9007199254740992', '1'].map((version, i) => ({
+      _id: String(i), event_type: 'agent.note', source: 'fixture', aggregate_version: version,
+      timestamp, occurred_at: i === 4 ? occurred : undefined,
+    }));
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ events })));
+    try {
+      expect(await new ExternalEventIngestService(db, 'http://event-bus', 'djimit.events').pollOnce()).toBe(5);
+      const rows = db.prepare('SELECT aggregate_version, occurred_at FROM external_events ORDER BY id').all();
+      expect(rows).toEqual([
+        ...Array(4).fill({ aggregate_version: null, occurred_at: timestamp }),
+        { aggregate_version: 1, occurred_at: occurred },
+      ]);
+    } finally { db.close(); }
+  });
+
+  it('rolls back a mixed intake batch on storage failure and reconstructs candidate risk and context on replay', async () => {
+    const db = createDb();
+    vi.stubEnv('EVE_V_TENDER_INTAKE', 'on');
+    const events = ['critical', 'low', 'high', 'unrated', 'tender'].map((severity, i) => ({
+      _id: String(i + 1), source: 'fixture', event_type: severity === 'tender' ? 'eve-v.tender' : 'roborev.finding',
+      task_title: '  Item ' + i + '  ', dedupe_key: 'item-' + i, severity, match_score: '5',
+      context: i % 2 ? 'full context' : '  ', task_type: i === 0 ? 'review_fix' : 'research',
+    }));
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ events })));
+    const service = new ExternalEventIngestService(db, 'http://event-bus', 'fixture');
+    try {
+      db.exec(`CREATE TRIGGER unavailable BEFORE INSERT ON work_items WHEN NEW.source = 'eve-v-tender'
+        BEGIN SELECT RAISE(ABORT, 'fixture unavailable'); END`);
+      await expect(service.pollOnce()).rejects.toThrow('fixture unavailable');
+      expect(db.prepare('SELECT count(*) n FROM work_items').get()).toEqual({ n: 0 });
+      expect(db.prepare('SELECT count(*) n FROM external_events').get()).toEqual({ n: 0 });
+      expect(db.prepare("SELECT value FROM system_state WHERE key='external_event_ingest_cursor:fixture'").get()).toBeUndefined();
+      db.exec('DROP TRIGGER unavailable');
+      expect(await service.pollOnce()).toBe(5);
+      expect(await service.pollOnce()).toBe(0);
+      expect(db.prepare('SELECT title, description, risk_class, status, recommended_loop FROM work_items ORDER BY source_ref').all())
+        .toEqual(['critical', 'low', 'high', 'medium', 'low'].map((risk_class, i) => ({
+          title: 'Item ' + i, description: i % 2 ? 'full context' : 'Item ' + i,
+          risk_class, status: 'candidate', recommended_loop: i === 0 ? 'repo-maintenance-loop' : 'research-loop',
+        })));
+    } finally { vi.unstubAllEnvs(); db.close(); }
+  });
+
+  it('keeps shadow tenders observational and reports only new events', async () => {
+    const db = createDb();
+    vi.stubEnv('EVE_V_TENDER_INTAKE', 'shadow');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const tender = { _id: '1', event_type: 'eve-v.tender', source: 'fixture', task_title: 'Item', dedupe_key: 'one', match_score: '5' };
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ events: [tender] })));
+    const service = new ExternalEventIngestService(db, 'http://event-bus', 'fixture');
+    try {
+      expect(await service.pollOnce()).toBe(1);
+      expect(await service.pollOnce()).toBe(0);
+      expect(log.mock.calls.filter(([msg]) => String(msg).includes('shadow: tender work item one'))).toHaveLength(1);
+      expect(db.prepare('SELECT count(*) n FROM work_items').get()).toEqual({ n: 0 });
+    } finally { log.mockRestore(); vi.unstubAllEnvs(); db.close(); }
+  });
+
   it('imports one causal Paperclip transition despite bus redelivery', async () => {
     const db = createDb();
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({ events: [

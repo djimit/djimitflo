@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 694
-- In the registry: 205
-- In the runbook: 255
+- Read by the server: 696
+- In the registry: 207
+- In the runbook: 257
 - In neither: 437
 
 | Variable | Registry | Runbook | Read in |
@@ -467,8 +467,9 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `NEEDS_GROUNDING_TRIAGE_ENABLED` | yes | yes | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
 | `NE_GENERATOR_CHECK_MODE` | yes | yes | `services/negative-evidence-check.ts` |
 | `NODE_ENV` | no | no | `config/env.ts`, `database/index.ts` +8 |
-| `NVIDIA_API_KEY` | no | no | `services/content-safety.ts`, `services/kb-corpus.ts` +1 |
-| `NVIDIA_BASE_URL` | no | no | `services/content-safety.ts`, `services/proposal-dedupe.ts` +1 |
+| `NVIDIA_API_KEY` | no | no | `services/content-safety.ts`, `services/kb-corpus.ts` +2 |
+| `NVIDIA_BACKOFF_MODE` | yes | yes | `services/nvidia-backoff.ts` |
+| `NVIDIA_BASE_URL` | no | no | `services/content-safety.ts`, `services/nvidia-backoff.ts` +2 |
 | `OBJECTIVE_LOOP_WORK_ITEM_SOURCES` | no | yes | `services/objective-loop-gate.ts` |
 | `OCR_SHADOW_REVIEW_MODE` | no | no | `services/ocr-review-adapter.ts` |
 | `OKF_ALLOWED_ROOTS` | no | no | `services/loop-service.ts` |
@@ -705,5 +706,6 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `VECTOR_STRICT_DIM` | no | yes | `services/embedding-dims.ts` |
 | `WEAK_ASSERTION_CHECK_MODE` | yes | yes | `services/test-assertion-strength.ts` |
 | `WEB_RESEARCH_MODE` | yes | yes | `services/web-research.ts` |
+| `WORKER_TIMING_MODE` | yes | yes | `execution/executors/opencode-executor.ts`, `services/loop-worker-executor-service.ts` |
 | `WORK_ITEM_OUTCOME_SYNC` | yes | yes | `services/work-item-outcome-sync.ts` |
 | `WS_MAX_BUFFERED_AMOUNT_BYTES` | no | no | `services/websocket-service.ts` |

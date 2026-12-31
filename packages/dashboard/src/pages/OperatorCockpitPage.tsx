@@ -9,6 +9,9 @@ import { DataTable, Section, StatusPill } from '../components/ui';
 import { needsYouItems, type NeedsYouCounts } from '../lib/needs-you';
 
 const LABELS: Record<string, string> = {
+  spend_per_verified_change_7d: 'Tokens per verified change (7 d, maker + reviewers)',
+  worker_leases_7d: 'Automated worker leases (7 d)', measured_worker_leases_7d: 'Leases with token counts (7 d)',
+  reported_worker_tokens_7d: 'Reported worker tokens (7 d)', direct_tokens_per_verified_change_7d: 'Own tokens per verified change (7 d cohort)',
   verified_7d: 'Verified (7 d)', regressed_7d: 'Regressed (7 d)', infra_failed_7d: 'Infra failed (7 d)', approvals_pending: 'Approvals pending',
   approvals_decided_7d: 'Approvals decided (7 d)', approvals_expired_7d: 'Approvals expired (7 d)', runs_failed_7d: 'Runs failed/interrupted (7 d)',
   panel_unparseable_7d: 'Panel unparseable (7 d)', reflection_inflow_24h: 'Reflection inflow (24 h)', needs_grounding_stock: 'Needs grounding',
@@ -237,6 +240,8 @@ export function OperatorCockpitPage() {
     return () => { clearInterval(poll); clearInterval(clock); offs.forEach((off) => off()); };
   }, [load, subscribe]);
 
+  const leases = data?.scorecard.worker_leases_7d;
+  const measured = data?.scorecard.measured_worker_leases_7d;
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
       <div className="flex items-center gap-3">
@@ -334,8 +339,13 @@ export function OperatorCockpitPage() {
           </Disclose>
 
           <Disclose id="scorecard" title="Scorecard">
+            {leases != null && measured != null && measured < leases && (
+              <p className="text-sm mb-3">Incomplete token coverage. Reported tokens exclude unmeasured leases. Tokens per verified change for this window are unknown.</p>
+            )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {Object.entries(data.scorecard).map(([k, v]) => (
+              {Object.entries(data.scorecard).filter(([k]) =>
+                k !== 'spend_per_verified_change_7d' || !('tokens_per_verified_change_7d' in data.scorecard)
+              ).map(([k, v]) => (
                 <div key={k} className="p-3 rounded-lg border border-border bg-background-elevated">
                   <div className="text-xs text-foreground-tertiary">{LABELS[k] ?? k}</div>
                   <div className="text-xl font-semibold">{fmt(v)}</div>
