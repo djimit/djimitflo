@@ -48,7 +48,7 @@ describe('e2e smoke: login → task → mock execution → completion', { timeou
   beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), 'djimitflo-e2e-'));
     // Own the actual server process and avoid blocking on unconsumed log pipes.
-    server = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+    server = spawn(process.execPath, ['--import', 'tsx', 'test/smoke-server.ts'], {
       cwd: join(__dirname, '..', '..'),
       env: {
         ...process.env,
@@ -121,6 +121,7 @@ describe('e2e smoke: login → task → mock execution → completion', { timeou
       body: JSON.stringify({ executor: 'mock' }),
     });
     expect(executed.status).toBe(200);
+    expect(['started', 'awaiting_approval']).toContain(executed.body.status);
 
     if (executed.body.status === 'awaiting_approval') {
       const approvals = await api<{ approvals: Array<{ id: string }> }>(token, `/tasks/${taskId}/approvals`, {});

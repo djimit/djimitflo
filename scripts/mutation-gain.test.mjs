@@ -116,3 +116,79 @@ test('a failed candidate run reports after null, never 0', () => {
   assert.deepEqual({ status: out.status, before: out.before, after: out.after, gain: out.gain, pass: out.pass },
     { status: 'candidate_unavailable', before: 40, after: null, gain: null, pass: false });
 });
+
+test('offline focus pairs by mutation, never by id, and distinguishes lost kills from timeouts', async () => {
+  const { focus } = await import('./mutation-focus.mjs');
+  const file = 'packages/server/src/services/example.ts';
+  const source = 'x < y';
+  const mutant = (id, status, replacement = 'x <= y') => ({
+    id, status, replacement, mutatorName: 'EqualityOperator',
+    location: { start: { line: 1, column: 1 }, end: { line: 1, column: 6 } },
+  });
+  const report = (...mutants) => ({ files: { [file]: { source, mutants } } });
+  const before = report(mutant('1', 'Survived'), mutant('2', 'Killed', 'true'));
+  const after = report(mutant('1', 'Timeout', 'true'), mutant('2', 'Killed'));
+  const result = focus(file, source, before, after);
+  assert.equal(result.newKills, 1);
+  assert.equal(result.lostKills, 1);
+  assert.equal(result.timeouts, 1);
+  assert.equal(result.queue.length, 0);
+  assert.throws(() => focus(file, source + ' ', before), /source/);
+  assert.throws(() => focus(file, source, before, report(mutant('1', 'Killed'))), /population/);
+  assert.throws(() => focus(file, source, report(mutant('1', 'Killed'), mutant('2', 'Survived'))), /duplicate/);
+  const batch = focus(file, source, report(...Array.from({ length: 10 }, (_, i) =>
+    mutant(String(i), i ? 'Survived' : 'NoCoverage', 'untrusted' + i))));
+  assert.equal(batch.queue.length, 8);
+  assert.equal(batch.omitted, 2);
+  assert.equal(batch.newKills, null);
+  assert.equal(batch.queue[0].action, 'cover_path');
+  assert.ok(!JSON.stringify(batch).includes('untrusted'));
+});
+
+test('only unresolved targets get a review hint, never a dispatch or a pass decision', async () => {
+  const { focus } = await import('./mutation-focus.mjs');
+  const file = 'packages/server/src/services/example.ts';
+  const source = 'x';
+  const report = status => ({ files: { [file]: { source, mutants: [{
+    status, replacement: 'false', mutatorName: 'ConditionalExpression',
+    location: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } },
+  }] } } });
+  const old = report('Survived');
+  assert.equal(focus(file, source, old).queue[0].review, false);
+  assert.equal(focus(file, source, old, report('Survived')).queue[0].review, true);
+  assert.equal(focus(file, source, report('Killed'), old).lostKills, 1);
+  assert.throws(() => focus(file, source, old, report('Ignored')), /population/);
+  assert.throws(() => focus(file, source, report('Invalid')), /invalid/);
+});
+
+test('portfolio measures only additional kills, rejects drift and withholds incomplete results', async () => {
+  const { portfolio } = await import('./mutation-focus.mjs');
+  const file = 'packages/server/src/services/example.ts';
+  const target = 'packages/server/src/__tests__/example.test.ts';
+  const sibling = 'packages/server/src/__tests__/example-extra.test.ts';
+  const report = (source, statuses, extra) => ({
+    schemaVersion: '1.0', framework: { name: 'StrykerJS', version: '10' },
+    config: { testRunner: 'vitest', coverageAnalysis: 'perTest', incremental: false },
+    testFiles: { [target]: { source }, ...(extra ? { [sibling]: { source: extra } } : {}) },
+    files: { [file]: { source: 'abc', mutants: statuses.map((status, i) => ({
+      status, mutatorName: 'BooleanLiteral', replacement: 'false',
+      location: { start: { line: 1, column: i + 1 }, end: { line: 1, column: i + 2 } },
+    })) } },
+  });
+  const k = 'Killed', s = 'Survived';
+  const base = report('original', [s, s, k]), candidate = report('edit', [k, k, k]);
+  const wide = report('original', [k, s, k], 'same');
+  const compare = after => portfolio(file, 'abc', base, candidate, wide, after);
+  const result = compare(report('edit', [k, k, k], 'same'));
+  assert.throws(() => compare({ ...wide, config: { incremental: true } }), /settings/);
+  assert.equal(result.alreadyDetected, 1);
+  assert.equal(result.additionalKills, 1);
+  assert.equal(result.lostKills, 0);
+  assert.equal(result.standaloneKills, 2);
+  assert.equal(compare(report('edit', [k, k, s], 'same')).lostKills, 1);
+  assert.throws(() => compare(report('edit', [k, k, k], 'changed')), /test/);
+  assert.throws(() => compare(report('wrong', [k, k, k], 'same')), /test/);
+  assert.throws(() => compare(candidate), /test/);
+  assert.throws(() => compare(report('edit', [k, 'Timeout', k], 'same')), /incomplete/);
+  assert.throws(() => compare(report('edit', [k], 'same')), /population/);
+});
