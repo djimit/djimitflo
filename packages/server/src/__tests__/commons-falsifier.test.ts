@@ -180,3 +180,81 @@ describe('Commons falsifier niche (AR5)', () => {
     expect(classifyReport({ numTotalTests: 1, numFailedTests: 0, numPassedTests: 1, numFailedTestSuites: 1 }, 1, false).verdict).toBe('unknown');
   });
 });
+
+import { agentAllowed, maxPerDay, FALSIFIER_TEST_PATH, viewOf, listSubmissions } from '../services/commons-falsifier';
+
+it('keeps bounded daily admission and excludes self and operator even with wildcard', () => {
+  for (const [v, n] of [['0', 5], ['-1', 5], ['2.9', 2], ['25', 24]] as const) {
+    expect(maxPerDay({ COMMONS_FALSIFIER_MAX_PER_DAY: v })).toBe(n);
+  }
+  expect(agentAllowed('operator:x', ENV)).toBe(false);
+  expect(agentAllowed('djimitflo:x', ENV)).toBe(false);
+  expect(agentAllowed('x', {})).toBe(false);
+  expect(agentAllowed('x', { COMMONS_FALSIFIER_AGENTS: ' y, x ' })).toBe(true);
+  expect(agentAllowed('z', { COMMONS_FALSIFIER_AGENTS: ' y, x ' })).toBe(false);
+});
+
+it('recognizes complete test paths and follows only imports inside the repository', () => {
+  for (const file of ['packages/a-b/tests/x.spec.mjs', 'packages/p/test/x.test.jsx', FILE]) {
+    expect(FALSIFIER_TEST_PATH.test(file)).toBe(true);
+  }
+  for (const file of ['prefix/' + FILE, FILE + '.bak', 'packages/a/src/x.test.ts', 'packages/a/test/x.ts']) {
+    expect(FALSIFIER_TEST_PATH.test(file)).toBe(false);
+  }
+  const imports = repoImports(FILE, [
+    "import '../a.ts';", "import('../b.jsx')", "require('../c.cjs')",
+    "import { x } from '@djimitflo/shared/sub';", "import '../../../../outside';", "import 'other';",
+  ].join('\n'));
+  expect(imports.sort()).toEqual(['packages/server/src/a', 'packages/server/src/b', 'packages/server/src/c', 'packages/shared']);
+});
+
+it('tracks the most recent executed red and expires only after the observation window', () => {
+  const sub = { message_id: 'm', agent: 'x', test_file: FILE };
+  const t = Date.UTC(2026, 9, 1);
+  const base = { ...sub, kind: 'base' as const, sha: 'a', executed: 1, verdict: 'red', reason: 'failed', created_at: new Date(t).toISOString() };
+  const second = { ...base, kind: 'recheck' as const, sha: 'b' };
+  const skipped = { ...second, sha: 'c', executed: 0, verdict: 'unknown' };
+  expect(viewOf(sub, [base, second, skipped], t + 14 * DAY)).toMatchObject({
+    state: 'red_at_base', base_sha: 'a', last_sha: 'b', last_red_sha: 'b', base_attempts: 1,
+  });
+  expect(viewOf(sub, [base], t + 14 * DAY + 1).state).toBe('expired');
+  expect(viewOf(sub, [{ ...base, verdict: 'unknown' }], t)).toMatchObject({ state: 'unknown', red_at_base: null });
+});
+
+it('keeps infrastructure errors unknown without awarding a skill outcome', async () => {
+  submit('a');
+  const { deps } = fakeDeps({ main: 's', verdicts: {} });
+  deps.run = async () => { throw new Error('test infrastructure unavailable'); };
+  const t = Date.now();
+  expect(listSubmissions(db, t, ENV)).toHaveLength(1);
+  await falsifierTick(db, deps, t, ENV);
+  expect(outcomes()).toEqual([]);
+  expect(falsifierEvidence(db, ENV, t).totals?.unknown).toBe(1);
+  expect(classifyReport({ numTotalTests: 1, numPassedTests: 1 }, 1, false).verdict).toBe('unknown');
+});
+
+it('charges a recheck to the same rolling day budget even when it stays red', async () => {
+  submit('a');
+  const t = Date.now();
+  const env = { ...ENV, COMMONS_FALSIFIER_MAX_PER_DAY: '2' };
+  const state = { main: 'a', verdicts: { a: { verdict: 'red', reason: 'fails' }, b: { verdict: 'red', reason: 'still fails' } } as Record<string, RunResult> };
+  const { deps, calls } = fakeDeps(state);
+  await falsifierTick(db, deps, t, env);
+  state.main = 'b';
+  await falsifierTick(db, deps, t + 1, env);
+  state.main = 'c';
+  expect((await falsifierTick(db, deps, t + 2, env)).executed).toBe(0);
+  expect(calls.map(c => c.sha)).toEqual(['a', 'b']);
+});
+
+it.each([false, true])('requires evidence of at least one changed import for credit (known=%s)', async known => {
+  submit('a');
+  const state = { main: 'a', changed: known ? ['README.md', 'packages/server/src/services/foo.mts'] : null,
+    verdicts: { a: { verdict: 'red', reason: 'fails' }, b: { verdict: 'green', reason: 'passes' } } as Record<string, RunResult> };
+  const { deps } = fakeDeps(state);
+  const t = Date.now();
+  await falsifierTick(db, deps, t, ENV);
+  state.main = 'b';
+  expect((await falsifierTick(db, deps, t + 1, ENV)).settled).toBe(known ? 1 : 0);
+  expect(outcomes()).toHaveLength(known ? 1 : 0);
+});
