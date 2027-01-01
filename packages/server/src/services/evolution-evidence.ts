@@ -83,6 +83,7 @@ export const EVOLUTION_FLAGS: Array<{ name: string; acting: boolean }> = [
   { name: 'SKILL_FIRST_MODE', acting: true },
   { name: 'DJIMITSEC_SCAN_MODE', acting: true },
   { name: 'DJIMITSEC_SCAN_TRIGGERS', acting: true },
+  { name: 'MUTATION_PORTFOLIO_MODE', acting: false },
   { name: 'WORKER_TIMING_MODE', acting: false },
   { name: 'NVIDIA_BACKOFF_MODE', acting: true },
   { name: 'OPENCODE_MEMORY_MODE', acting: false },

@@ -1,3 +1,4 @@
+import { safeGitSpawn } from './safe-git';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -254,6 +255,22 @@ const SELF_REFERENTIAL = /^(loop|evolution|gym|fitness|mutation|self-improvement
 // Frozen features (operator decision 2026-11-17): no nginx traffic in 9 days and no scheduler armed in prod, so no lane
 // spends tokens testing them. ponytail: name list, not a flag; unfreeze = drop the prefix here.
 const FROZEN = /^(explain|explainer|expert|frontier-expert|council|discussion|multi-agent-consensus|fleet-mesh|segml)-/i;
+/** A bounded hint, not proof of an import or of coverage. Avoid scanning outside a checkout. */
+export function mutationTestHints(repo: string, service: string): { revision: string | null; count: number | null } {
+  const unknown = { revision: null, count: null };
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(service)) return unknown;
+  const git = (...args: string[]) => safeGitSpawn(repo, args, { timeout: 500, maxBuffer: 128 * 1024 });
+  const head = git('rev-parse', '--show-prefix', '--verify', 'HEAD');
+  const [prefix, sha] = head.stdout?.trimEnd().split('\n') ?? [];
+  if (head.error || head.stderr || head.status !== 0 || prefix !== '' || !sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return unknown;
+  const pattern = `['"]\\.\\./services/${service}(\\.js)?['"]`;
+  const result = git('grep', '--no-textconv', '--no-recurse-submodules', '-l', '-z', '-E', '-e', pattern, sha, '--',
+    `:(glob)${TESTS_DIR}/*.test.ts`, `:(glob)${TESTS_DIR}/*.test.tsx`);
+  if (result.error || result.stderr || (result.status !== 0 && result.status !== 1)) return { revision: sha, count: null };
+  const names = result.stdout.split('\0').filter(Boolean);
+  return { revision: sha, count: names.filter(name => name !== `${sha}:${TESTS_DIR}/${service}.test.ts`).length };
+}
+
 export function discoverMutationGaps(repoPath: string): MutationGap[] {
   const servicesDir = path.join(repoPath, SERVICES_DIR); const testsDir = path.join(repoPath, TESTS_DIR);
   if (!fs.existsSync(servicesDir) || !fs.existsSync(testsDir)) return [];
@@ -388,6 +405,18 @@ export class TestGapSourceService {
     } catch { /* evidence only */ }
   }
 
+  // Search committed text only. Never load a test module or pass a match to a worker.
+  private recordMutationPortfolio(repo: string, proposalId: string, service: string, now: Date): void {
+    try {
+      const { revision, count } = mutationTestHints(repo, service);
+      const decision = count === null ? 'unknown' : count ? 'inspect_siblings' : 'no_reference_match';
+      this.db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at)
+        VALUES (?, 'mutation_portfolio', 'self_improvement', ?, ?, 'shadow', ?, ?, ?, ?)`)
+        .run(randomUUID(), proposalId, revision ?? 'unknown', decision, 'Literal references only, coverage unmeasured',
+          JSON.stringify({ sibling_count: count, revision }), now.toISOString());
+    } catch { /* shadow evidence must not change proposal creation */ }
+  }
+
   runMutationGaps(now = new Date()): { created: number; skipped: string } {
     if (process.env.MUTATION_GAP_ENABLED !== 'true') return { created: 0, skipped: 'disabled' };
     const repo = process.env.TEST_GAP_REPO_PATH || process.env.LOOP_DAEMON_REPOSITORY_PATH;
@@ -414,7 +443,10 @@ export class TestGapSourceService {
         evidenceRef: ref,
         grounding: { target: gap.testPath, acceptanceTest: command, runtimeCommand: command, artifactPath: gap.testPath, budget: 'one maker lease, <= 15 minutes, one checker lease' },
       });
-      if (proposal) return { created: 1, skipped: '' };
+      if (proposal) {
+        if (process.env.MUTATION_PORTFOLIO_MODE === 'shadow') this.recordMutationPortfolio(repo, proposal.id, gap.service, now);
+        return { created: 1, skipped: '' };
+      }
     }
     return { created: 0, skipped: 'no candidate' };
   }
