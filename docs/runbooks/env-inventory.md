@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 696
-- In the registry: 207
-- In the runbook: 257
+- Read by the server: 697
+- In the registry: 208
+- In the runbook: 258
 - In neither: 437
 
 | Variable | Registry | Runbook | Read in |
@@ -464,6 +464,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `MUTATION_LOC_CAP` | no | no | `services/test-gap-source-service.ts` |
 | `MUTATION_LOC_CAP_MODE` | yes | yes | `services/test-gap-source-service.ts` |
 | `MUTATION_MAKER_TIMEOUT_MS` | no | yes | `services/loop-daemon.ts`, `services/loop-worker-executor-service.ts` |
+| `MUTATION_PORTFOLIO_MODE` | yes | yes | `services/test-gap-source-service.ts` |
 | `NEEDS_GROUNDING_TRIAGE_ENABLED` | yes | yes | `services/needs-grounding-triage-service.ts`, `services/value-allocator.ts` |
 | `NE_GENERATOR_CHECK_MODE` | yes | yes | `services/negative-evidence-check.ts` |
 | `NODE_ENV` | no | no | `config/env.ts`, `database/index.ts` +8 |

@@ -160,3 +160,35 @@ test('only unresolved targets get a review hint, never a dispatch or a pass deci
   assert.throws(() => focus(file, source, old, report('Ignored')), /population/);
   assert.throws(() => focus(file, source, report('Invalid')), /invalid/);
 });
+
+test('portfolio measures only additional kills, rejects drift and withholds incomplete results', async () => {
+  const { portfolio } = await import('./mutation-focus.mjs');
+  const file = 'packages/server/src/services/example.ts';
+  const target = 'packages/server/src/__tests__/example.test.ts';
+  const sibling = 'packages/server/src/__tests__/example-extra.test.ts';
+  const report = (source, statuses, extra) => ({
+    schemaVersion: '1.0', framework: { name: 'StrykerJS', version: '10' },
+    config: { testRunner: 'vitest', coverageAnalysis: 'perTest', incremental: false },
+    testFiles: { [target]: { source }, ...(extra ? { [sibling]: { source: extra } } : {}) },
+    files: { [file]: { source: 'abc', mutants: statuses.map((status, i) => ({
+      status, mutatorName: 'BooleanLiteral', replacement: 'false',
+      location: { start: { line: 1, column: i + 1 }, end: { line: 1, column: i + 2 } },
+    })) } },
+  });
+  const k = 'Killed', s = 'Survived';
+  const base = report('original', [s, s, k]), candidate = report('edit', [k, k, k]);
+  const wide = report('original', [k, s, k], 'same');
+  const compare = after => portfolio(file, 'abc', base, candidate, wide, after);
+  const result = compare(report('edit', [k, k, k], 'same'));
+  assert.throws(() => compare({ ...wide, config: { incremental: true } }), /settings/);
+  assert.equal(result.alreadyDetected, 1);
+  assert.equal(result.additionalKills, 1);
+  assert.equal(result.lostKills, 0);
+  assert.equal(result.standaloneKills, 2);
+  assert.equal(compare(report('edit', [k, k, s], 'same')).lostKills, 1);
+  assert.throws(() => compare(report('edit', [k, k, k], 'changed')), /test/);
+  assert.throws(() => compare(report('wrong', [k, k, k], 'same')), /test/);
+  assert.throws(() => compare(candidate), /test/);
+  assert.throws(() => compare(report('edit', [k, 'Timeout', k], 'same')), /incomplete/);
+  assert.throws(() => compare(report('edit', [k], 'same')), /population/);
+});

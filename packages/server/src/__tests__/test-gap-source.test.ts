@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
@@ -27,7 +28,7 @@ beforeEach(() => {
   write('packages/server/src/index.ts', ['alpha', 'beta', 'gamma', 'tiny', 'huge', 'noexports'].map((n) => `import * as ${n} from './services/${n}';`).join('\n'));
   process.env.LOOP_DAEMON_REPOSITORY_PATH = repo; process.env.PROPOSAL_GROUNDING_REQUIRED = 'true';
 });
-afterEach(() => { delete process.env.MUTATION_LOC_CAP_MODE; delete process.env.MUTATION_LOC_CAP; delete process.env.LOOP_DAEMON_REPOSITORY_PATH; delete process.env.PROPOSAL_GROUNDING_REQUIRED; delete process.env.TEST_GAP_MAX_PER_DAY; delete process.env.MUTATION_GAP_ENABLED; db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
+afterEach(() => { delete process.env.MUTATION_PORTFOLIO_MODE; delete process.env.MUTATION_LOC_CAP_MODE; delete process.env.MUTATION_LOC_CAP; delete process.env.LOOP_DAEMON_REPOSITORY_PATH; delete process.env.PROPOSAL_GROUNDING_REQUIRED; delete process.env.TEST_GAP_MAX_PER_DAY; delete process.env.MUTATION_GAP_ENABLED; db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
 
 it('finds untested, mid-sized services that export something, smallest first', () => {
   expect(discoverTestGaps(repo).map((g) => g.service)).toEqual(['alpha', 'beta']);
@@ -259,4 +260,58 @@ it('MUTATION_LOC_CAP_MODE: off by default; shadow records one would_skip per ser
   db.prepare("DELETE FROM self_improvements").run();
   expect(svc.runMutationGaps().created).toBe(1);
   expect(db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'mutation_loc_cap'").get()).toEqual({ n: 1 }); // once per service
+});
+
+function snapshot() {
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('add', 'packages');
+  git('-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture');
+  return git('rev-parse', 'HEAD');
+}
+
+it('records sibling references only in shadow, without changing mutation proposals or following symlinks', () => {
+  const tests = 'packages/server/src/__tests__';
+  write(tests + '/gamma.exports.test.ts', "import { x } from '../services/gamma'; // sensitive text");
+  write(tests + '/other.test.ts', 'import "../services/gamma.js";');
+  write(tests + '/gamma-v2.test.ts', '');
+  write(tests + '/gammadelta.test.ts', '');
+  fs.symlinkSync('gamma.test.ts', path.join(repo, tests, 'gamma-link.test.ts'));
+  const revision = snapshot();
+  write(tests + '/later.test.ts', "import '../services/gamma';");
+  process.env.MUTATION_GAP_ENABLED = 'true';
+  const svc = new TestGapSourceService(db);
+  const generate = () => {
+    db.prepare('DELETE FROM self_improvements').run();
+    expect(svc.runMutationGaps().created).toBe(1);
+    return db.prepare('SELECT title, description, grounding_json FROM self_improvements').get();
+  };
+  const observations = () => db.prepare(`SELECT j.mode, j.decision, j.answers_json FROM judgments j
+    JOIN self_improvements s ON j.subject_id = s.id WHERE j.judgment = 'mutation_portfolio'`).all();
+  delete process.env.MUTATION_PORTFOLIO_MODE;
+  const off = generate();
+  expect(observations()).toEqual([]);
+  process.env.MUTATION_PORTFOLIO_MODE = 'on';
+  expect(generate()).toEqual(off);
+  expect(observations()).toEqual([]);
+  process.env.MUTATION_PORTFOLIO_MODE = 'shadow';
+  expect(generate()).toEqual(off);
+  expect(observations()).toEqual([{ mode: 'shadow', decision: 'inspect_siblings', answers_json: JSON.stringify({ sibling_count: 2, revision }) }]);
+  db.exec("CREATE TRIGGER reject_shadow BEFORE INSERT ON judgments WHEN NEW.judgment='mutation_portfolio' BEGIN SELECT RAISE(FAIL, 'test'); END");
+  expect(generate()).toEqual(off);
+});
+
+it('separates no sibling matches from an unavailable checkout', () => {
+  process.env.MUTATION_GAP_ENABLED = 'true';
+  process.env.MUTATION_PORTFOLIO_MODE = 'shadow';
+  const svc = new TestGapSourceService(db);
+  const generate = () => {
+    db.prepare('DELETE FROM self_improvements').run();
+    expect(svc.runMutationGaps().created).toBe(1);
+    return db.prepare(`SELECT j.decision, j.answers_json FROM judgments j
+      JOIN self_improvements s ON j.subject_id = s.id WHERE j.judgment = 'mutation_portfolio'`).get();
+  };
+  expect(generate()).toEqual({ decision: 'unknown', answers_json: '{"sibling_count":null,"revision":null}' });
+  const revision = snapshot();
+  expect(generate()).toEqual({ decision: 'no_reference_match', answers_json: JSON.stringify({ sibling_count: 0, revision }) });
 });
