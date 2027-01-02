@@ -121,7 +121,7 @@ function anchorFor(db: Database, topicRef: string, root: string): Anchor {
     const grounding = json(row.grounding_json);
     const slug = repoRefOf(row.refs);
     if (str(grounding.target)) return { path: str(grounding.target), test: str(grounding.acceptanceTest), method: 'proposal_grounding', detail: `grounded target of proposal ${row.improvement_id}`, runId: id, slug, missing: null };
-    let changed: unknown = [];
+    let changed: unknown;
     try { changed = json((db.prepare("SELECT metadata FROM worker_leases WHERE loop_run_id = ? AND role = 'maker' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(id) as { metadata: string } | undefined)?.metadata).changed_files; } catch { changed = []; }
     const files = (Array.isArray(changed) ? changed : []).filter((f): f is string => typeof f === 'string');
     const src = files.find((f) => !isTestPath(f));
