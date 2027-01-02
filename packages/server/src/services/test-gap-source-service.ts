@@ -246,6 +246,8 @@ const MAX_MUTATION_LOC = 400;
  * (would_skip) per service records what a cap would have skipped. Nothing reads it to decide anything; a later mode needs its own evidence.
  */
 export const mutationLocCapMode = (env: NodeJS.ProcessEnv = process.env): 'off' | 'shadow' => (env.MUTATION_LOC_CAP_MODE === 'shadow' ? 'shadow' : 'off');
+/** GAP_SKIP_REASON_MODE=off|shadow (default off): persist why a gap-lane tick created nothing (judgment gap_lane_skip). */
+export const gapSkipReasonMode = (env: NodeJS.ProcessEnv = process.env): 'off' | 'shadow' => (env.GAP_SKIP_REASON_MODE === 'shadow' ? 'shadow' : 'off');
 export const mutationLocCap = (env: NodeJS.ProcessEnv = process.env): number => { const n = Number(env.MUTATION_LOC_CAP); return Number.isFinite(n) && n >= 30 ? n : 200; };
 const SENSITIVE = /(^|[-_])(auth|secrets?|deploy|token|credential|spawn)([-_]|$)/i;
 // Value filter (review 2026-11-16): mutation-hardening the loop's own machinery cost ~0.5M tokens per run for PRs such as
@@ -304,7 +306,7 @@ export class TestGapSourceService {
     const run = () => {
       markTick('test_gap_source'); // D-S7-1: the attempt; the outcome (with the first error) is recorded after both passes
       let error: unknown;
-      const note = (lane: 'test-gap' | 'mutation-gap', r: { created: number; skipped: string }) => gapLaneResults.set(lane, { ...r, at: new Date().toISOString() });
+      const note = (lane: 'test-gap' | 'mutation-gap', r: { created: number; skipped: string }) => { gapLaneResults.set(lane, { ...r, at: new Date().toISOString() }); this.recordLaneOutcome(lane, r); };
       const failed = (err: unknown) => ({ created: 0, skipped: `failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200) });
       try { const r = this.run(); note('test-gap', r); if (r.created) console.log(`🧪 test-gap source: ${r.created} proposal(s) created`); } catch (err) { error ??= err; note('test-gap', failed(err)); console.warn('Test-gap source failed:', err instanceof Error ? err.message : String(err)); }
       try { const r = this.runMutationGaps(); note('mutation-gap', r); if (r.created) console.log(`🧬 mutation-gap source: ${r.created} proposal(s) created`); } catch (err) { error ??= err; note('mutation-gap', failed(err)); console.warn('Mutation-gap source failed:', err instanceof Error ? err.message : String(err)); }
@@ -392,6 +394,19 @@ export class TestGapSourceService {
       this.db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, answers_json, created_at)
         VALUES (?, 'extra_repo_test_gaps', 'repo_registry', 'test-gap', ?, 'shadow', 'recorded', ?, ?, ?)`)
         .run(randomUUID(), `repos:${found.length}`, found.map((f) => `${f.repo}: ${f.gaps.length} gap(s)`).join('; ') || 'no registered extra repo', JSON.stringify(found), now.toISOString());
+    } catch { /* evidence only */ }
+  }
+
+  /**
+   * GAP_SKIP_REASON_MODE=shadow: a lane tick that created nothing leaves one `gap_lane_skip` judgment with the skip reason
+   * (the reason otherwise lives only in memory, `gapLaneResults`). Evidence only: explains dry spells, decides nothing.
+   */
+  recordLaneOutcome(lane: 'test-gap' | 'mutation-gap', r: { created: number; skipped: string }, now = new Date()): void {
+    if (gapSkipReasonMode() !== 'shadow' || r.created > 0) return;
+    try {
+      this.db.prepare(`INSERT INTO judgments (id, judgment, subject_type, subject_id, state_hash, mode, decision, reason, created_at)
+        VALUES (?, 'gap_lane_skip', 'gap_lane', ?, ?, 'shadow', 'skipped', ?, ?)`)
+        .run(randomUUID(), lane, `tick:${now.toISOString().slice(0, 13)}`, r.skipped.slice(0, 200), now.toISOString());
     } catch { /* evidence only */ }
   }
 

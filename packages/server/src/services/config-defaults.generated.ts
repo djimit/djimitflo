@@ -75,6 +75,7 @@ export const RUNBOOK_DEFAULTS: Readonly<Record<string, string>> = {
   FLEET_REPAIR_MODE: 'off (`shadow`; `on` runs as shadow)',
   FLEET_SHELL_ENABLED: 'off (`1`)',
   FRONTIER_UNITS_REQUIRE_RELEVANCE: 'off',
+  GAP_SKIP_REASON_MODE: 'off (`shadow`)',
   GENOME_APPLY_MODE: 'off (`shadow`, `on`)',
   GENOME_FIRE_CHECK: 'off',
   GOVERNANCE_GATE_ENABLED: 'off',

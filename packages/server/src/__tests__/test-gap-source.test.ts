@@ -7,7 +7,7 @@ import path from 'node:path';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
 import { laneOfTitle, lanePaused, recordLaneFeedback } from '../services/lane-feedback';
-import { TestGapSourceService, discoverDashboardGaps, discoverExportGaps, discoverMutationGaps, discoverPackageGaps, discoverTestGaps, mutationCheckEnv, mutationLocCap, mutationLocCapMode } from '../services/test-gap-source-service';
+import { TestGapSourceService, discoverDashboardGaps, discoverExportGaps, discoverMutationGaps, discoverPackageGaps, discoverTestGaps, mutationCheckEnv, mutationLocCap, mutationLocCapMode, gapSkipReasonMode } from '../services/test-gap-source-service';
 
 let db: Database.Database; let repo: string;
 const body = (n: number, exp = 'export class X {}') => `${exp}\n${'// filler\n'.repeat(n)}`;
@@ -28,7 +28,7 @@ beforeEach(() => {
   write('packages/server/src/index.ts', ['alpha', 'beta', 'gamma', 'tiny', 'huge', 'noexports'].map((n) => `import * as ${n} from './services/${n}';`).join('\n'));
   process.env.LOOP_DAEMON_REPOSITORY_PATH = repo; process.env.PROPOSAL_GROUNDING_REQUIRED = 'true';
 });
-afterEach(() => { delete process.env.MUTATION_PORTFOLIO_MODE; delete process.env.MUTATION_LOC_CAP_MODE; delete process.env.MUTATION_LOC_CAP; delete process.env.LOOP_DAEMON_REPOSITORY_PATH; delete process.env.PROPOSAL_GROUNDING_REQUIRED; delete process.env.TEST_GAP_MAX_PER_DAY; delete process.env.MUTATION_GAP_ENABLED; db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
+afterEach(() => { delete process.env.MUTATION_PORTFOLIO_MODE; delete process.env.GAP_SKIP_REASON_MODE; delete process.env.MUTATION_LOC_CAP_MODE; delete process.env.MUTATION_LOC_CAP; delete process.env.LOOP_DAEMON_REPOSITORY_PATH; delete process.env.PROPOSAL_GROUNDING_REQUIRED; delete process.env.TEST_GAP_MAX_PER_DAY; delete process.env.MUTATION_GAP_ENABLED; db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
 
 it('finds untested, mid-sized services that export something, smallest first', () => {
   expect(discoverTestGaps(repo).map((g) => g.service)).toEqual(['alpha', 'beta']);
@@ -314,4 +314,19 @@ it('separates no sibling matches from an unavailable checkout', () => {
   expect(generate()).toEqual({ decision: 'unknown', answers_json: '{"sibling_count":null,"revision":null}' });
   const revision = snapshot();
   expect(generate()).toEqual({ decision: 'no_reference_match', answers_json: JSON.stringify({ sibling_count: 0, revision }) });
+});
+
+it('GAP_SKIP_REASON_MODE: off by default; shadow records one gap_lane_skip per tick that created nothing', () => {
+  expect(gapSkipReasonMode({})).toBe('off');
+  expect(gapSkipReasonMode({ GAP_SKIP_REASON_MODE: 'on' })).toBe('off');
+  const svc = new TestGapSourceService(db);
+  const count = () => db.prepare("SELECT COUNT(*) n FROM judgments WHERE judgment = 'gap_lane_skip'").get();
+  svc.recordLaneOutcome('mutation-gap', { created: 0, skipped: 'no candidate' });
+  expect(count()).toEqual({ n: 0 }); // off
+  process.env.GAP_SKIP_REASON_MODE = 'shadow';
+  svc.recordLaneOutcome('mutation-gap', { created: 1, skipped: '' });
+  expect(count()).toEqual({ n: 0 }); // created something: nothing to explain
+  svc.recordLaneOutcome('mutation-gap', { created: 0, skipped: 'no candidate' });
+  expect(db.prepare("SELECT subject_id, mode, decision, reason FROM judgments WHERE judgment = 'gap_lane_skip'").all())
+    .toEqual([{ subject_id: 'mutation-gap', mode: 'shadow', decision: 'skipped', reason: 'no candidate' }]);
 });
