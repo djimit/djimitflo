@@ -2,8 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { schema } from '../database/schema';
 import { runMigrations } from '../database/migrate';
-import { BASELINE_GENOME, HOLDOUT_SIZE, ensureBaseline, holdout, mutantHoldout, mutantHoldoutKeys, nextTrialAttempt, strategyGenomeFor, WRITE_TEST_HOLDOUT_MIN, writeTestHoldout, writeTestHoldoutEnabled, writeTestHoldoutKeys } from '../services/genome-registry';
+import { BASELINE_GENOME, HOLDOUT_SIZE, INFRA_GIVE_UP, dreamEvolutionEnabled, ensureBaseline, fireCheckVoid, frozenHoldoutCommits, genome, genomeDelivery, genomeFireCheck, generateMutants, gymProdGatesOn, holdout, holdoutEpoch, makerSpeciesKey, mutantDecidingTiers, mutantHoldout, mutantHoldoutKeys, mutantHoldoutTiers, mutantTrialsEnabled, nextTrialAttempt, parseFireCheck, requestedHoldoutEpoch, strategyGenomeFor, trialHeadroomPrecheck, WRITE_TEST_HOLDOUT_MIN, writeTestHoldout, writeTestHoldoutEnabled, writeTestHoldoutKeys } from '../services/genome-registry';
 import type { FailureTask } from '../services/gym-failure-tasks';
+import type { MutantTask } from '../services/gym-mutants';
+import type { HoldoutExclusions } from '../services/holdout-exposure';
 import { RemoteGymService } from '../services/remote-gym-service';
 
 const TASK = (commit: string) => ({ commit, source: 'packages/server/src/services/x.ts', tests: ['packages/server/src/__tests__/x.test.ts'], sourceLines: 5 });
@@ -189,3 +191,184 @@ it('WT-HOLDOUT: served in trials after the mined phase, only to a write_test wor
   const ordinary = claim();
   expect(ordinary.genome).toBeUndefined(); expect(ordinary.task.commit).toBe(WT(0).commit);
 });
+
+it('env flags: dream evolution, mutant trials, fire check, headroom precheck, prod gates default off; epoch parsed', () => {
+  expect(dreamEvolutionEnabled({})).toBe(false);
+  expect(dreamEvolutionEnabled({ DREAM_EVOLUTION_ENABLED: 'true' })).toBe(true);
+  expect(mutantTrialsEnabled({})).toBe(false);
+  expect(mutantTrialsEnabled({ DREAM_TRIAL_MUTANTS: 'true' })).toBe(true);
+  expect(genomeFireCheck({})).toBe(false);
+  expect(genomeFireCheck({ GENOME_FIRE_CHECK: 'true' })).toBe(true);
+  expect(trialHeadroomPrecheck({})).toBe(false);
+  expect(trialHeadroomPrecheck({ TRIAL_HEADROOM_PRECHECK: 'true' })).toBe(true);
+  expect(gymProdGatesOn({})).toBe(false);
+  expect(gymProdGatesOn({ GYM_PROD_GATES: 'true' })).toBe(true);
+  expect(requestedHoldoutEpoch({})).toBe(0);
+  expect(requestedHoldoutEpoch({ GYM_HOLDOUT_EPOCH: '2' })).toBe(2);
+  expect(requestedHoldoutEpoch({ GYM_HOLDOUT_EPOCH: '-1' })).toBe(0);
+  expect(requestedHoldoutEpoch({ GYM_HOLDOUT_EPOCH: '1.5' })).toBe(0);
+  expect(requestedHoldoutEpoch({ GYM_HOLDOUT_EPOCH: 'x' })).toBe(0);
+});
+
+it('mutantHoldoutTiers: parses comma tiers 1-8, defaults 2,3, drops invalid and falls back when empty', () => {
+  expect(mutantHoldoutTiers({})).toEqual([2, 3]);
+  expect(mutantHoldoutTiers({ DREAM_TRIAL_MUTANT_TIERS: '4,5' })).toEqual([4, 5]);
+  expect(mutantHoldoutTiers({ DREAM_TRIAL_MUTANT_TIERS: '1,8' })).toEqual([1, 8]);
+  expect(mutantHoldoutTiers({ DREAM_TRIAL_MUTANT_TIERS: '0,9,3' })).toEqual([3]);
+  expect(mutantHoldoutTiers({ DREAM_TRIAL_MUTANT_TIERS: 'abc' })).toEqual([2, 3]);
+  expect(mutantHoldoutTiers({ DREAM_TRIAL_MUTANT_TIERS: '' })).toEqual([2, 3]);
+  expect(mutantHoldoutTiers({ DREAM_TRIAL_MUTANT_TIERS: '2,2,3' })).toEqual([2, 2, 3]);
+});
+
+it('makerSpeciesKey: remote host/species → species; non-slash remote model → runtime@model; bare runtime', () => {
+  expect(makerSpeciesKey('remote', 'host/atomic@llama-router')).toBe('atomic@llama-router');
+  expect(makerSpeciesKey('remote', 'atomic@llama-router')).toBe('remote@atomic@llama-router');
+  expect(makerSpeciesKey('remote', null)).toBe('remote');
+  expect(makerSpeciesKey('remote', '/host/x')).toBe('remote@/host/x');
+  expect(makerSpeciesKey('atomic', 'host/x')).toBe('atomic@host/x');
+  expect(makerSpeciesKey('atomic', 'llama-router')).toBe('atomic@llama-router');
+  expect(makerSpeciesKey('opencode', null)).toBe('opencode');
+  expect(makerSpeciesKey('opencode', undefined)).toBe('opencode');
+});
+
+it('genome: parses lines_json, filters non-strings, tolerates malformed JSON; missing row → null', () => {
+  const ins = (id: string, lines_json: string) => db.prepare(`INSERT INTO maker_genomes (id, parent_id, gene, lines_json, origin, status, created_at, updated_at)
+    VALUES (?, NULL, 'g', ?, 'dream', 'active', 'now', 'now')`).run(id, lines_json);
+  ins('gA', '["x","y"]'); ins('gB', 'not json'); ins('gC', '[1, "a", true, "b"]');
+  expect(genome(db, 'gA')?.lines).toEqual(['x', 'y']);
+  expect(genome(db, 'gB')?.lines).toEqual([]);
+  expect(genome(db, 'gC')?.lines).toEqual(['a', 'b']);
+  expect(genome(db, 'missing')).toBeNull();
+});
+
+it('frozenHoldoutCommits: deciding commits of the current epoch, sorted; calibration rows excluded', () => {
+  db.prepare("INSERT INTO gym_holdout (commit_sha, created_at, epoch, role) VALUES ('c02','now',0,'deciding'), ('c00','now',0,'deciding'), ('c01','now',0,'calibration')").run();
+  expect(frozenHoldoutCommits(db)).toEqual(['c00', 'c02']);
+});
+
+it('holdoutEpoch: a wanted epoch not present waits at the current epoch while a genome is in trial (warns once)', () => {
+  db.prepare("INSERT INTO gym_holdout (commit_sha, created_at, epoch) VALUES ('a','now',0), ('b','now',1)").run();
+  mutant('g1', ['A']); // status 'trial'
+  vi.stubEnv('GYM_HOLDOUT_EPOCH', '2');
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect(holdoutEpoch(db, 'gym_holdout')).toBe(1); // max(0,1)=1, not the wanted 2
+  expect(warn).toHaveBeenCalled();
+  warn.mockClear();
+  holdoutEpoch(db, 'gym_holdout');
+  expect(warn).not.toHaveBeenCalled();
+  // without a trial genome the wanted epoch is returned even if absent
+  db.prepare("UPDATE maker_genomes SET status = 'retired' WHERE id = 'g1'").run();
+  expect(holdoutEpoch(db, 'gym_holdout')).toBe(2);
+  warn.mockRestore();
+});
+
+it('mutantDecidingTiers: a manifest-frozen epoch decides on its own frozen tiers; configured ignored for it', () => {
+  expect(mutantDecidingTiers(db, { DREAM_TRIAL_MUTANT_TIERS: '4,5' })).toEqual([4, 5]);
+  expect(mutantDecidingTiers(db, {})).toEqual([2, 3]);
+  const freeze = (epoch: number) => db.prepare("INSERT INTO gym_holdout_freezes (epoch, manifest_sha256, frozen_at, holdout_size, counts_json, manifest_json) VALUES (?, 'sha', 'now', 40, '{}', '{}')").run(epoch);
+  const mt = (tier: number): MutantTask => ({ commit: `m:${tier}`, base: 'b', source: 's.ts', tests: ['s.test.ts'], sourceLines: 1, mutant: 'x', tier });
+  freeze(1);
+  const ins = db.prepare(`INSERT INTO gym_mutant_holdout (key, task_json, created_at, epoch, role) VALUES (?, ?, 'now', 1, 'deciding')`);
+  for (const t of [mt(3), mt(4), mt(5), mt(6)]) ins.run(t.commit, JSON.stringify(t));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect(mutantDecidingTiers(db, { DREAM_TRIAL_MUTANT_TIERS: '2,3', GYM_HOLDOUT_EPOCH: '1' })).toEqual([3, 4, 5, 6]);
+  expect(warn).toHaveBeenCalled();
+  // manifest frozen but no deciding mutant tasks → configured returned
+  warn.mockClear();
+  freeze(2);
+  expect(mutantDecidingTiers(db, { DREAM_TRIAL_MUTANT_TIERS: '7,8', GYM_HOLDOUT_EPOCH: '2' })).toEqual([7, 8]);
+  expect(warn).not.toHaveBeenCalled();
+  // malformed task_json → tier NaN, filtered out → no frozen tiers → configured returned
+  freeze(3);
+  db.prepare("INSERT INTO gym_mutant_holdout (key, task_json, created_at, epoch, role) VALUES ('bad', 'notjson', 'now', 3, 'deciding')").run();
+  expect(mutantDecidingTiers(db, { GYM_HOLDOUT_EPOCH: '3' })).toEqual([2, 3]);
+  warn.mockRestore();
+});
+
+const noEx = (): HoldoutExclusions => ({ frozen: new Set<string>(), tg: new Set<string>(), trialAttempted: new Set<string>(),
+  exposedCommits: new Set<string>(), exposedSources: new Set<string>(), exposedRuns: new Set<string>(), dreamGenomes: 0 });
+const mtier = (commit: string, source: string, tier: number): MutantTask => ({ commit, base: 'b', source, tests: ['t'], sourceLines: 1, mutant: 'x', tier });
+
+it('generateMutants: round-robin tiers, breaks on null, caps per source', () => {
+  let i = 0;
+  const make = (tier: number) => mtier(`c${i}`, `s${i++}`, tier);
+  expect(generateMutants(noEx(), make, [2, 3], 4).map((t) => t.tier)).toEqual([2, 3, 2, 3]);
+  expect(generateMutants(noEx(), () => null, [2], 3)).toEqual([]);
+  let j = 0;
+  const same = (tier: number) => mtier(`x${j++}`, 'only.ts', tier);
+  expect(generateMutants(noEx(), same, [2], 5, 1)).toHaveLength(1);
+});
+
+it('generateMutants: skips already-tried (frozen) and excluded commits', () => {
+  const ex: HoldoutExclusions = { ...noEx(), frozen: new Set(['frozen1']), exposedCommits: new Set(['excl']) };
+  let k = 0;
+  const order = ['frozen1', 'excl', 'n2', 'n3'];
+  const make = (tier: number) => { const commit = order[k++]!; return mtier(commit, `s${commit}`, tier); };
+  expect(generateMutants(ex, make, [2], 2).map((t) => t.commit)).toEqual(['n2', 'n3']);
+});
+
+it('parseFireCheck: validates goal_sha256 (64 lowercase hex) and integer counts (0<=found<=lines)', () => {
+  const sha = 'a'.repeat(64);
+  expect(parseFireCheck(null)).toBeNull();
+  expect(parseFireCheck('x')).toBeNull();
+  expect(parseFireCheck({})).toBeNull();
+  expect(parseFireCheck({ goal_sha256: 'short' })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: 'A'.repeat(64) })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: 'x' + sha, genome_lines: 1, genome_lines_found: 1 })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: sha + 'x', genome_lines: 1, genome_lines_found: 1 })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: 'a', genome_lines: 1, genome_lines_found: 1 })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: sha })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: sha, genome_lines: 2, genome_lines_found: 1 })).toEqual({ goal_sha256: sha, genome_lines: 2, genome_lines_found: 1 });
+  expect(parseFireCheck({ goal_sha256: sha, genome_lines: 0, genome_lines_found: 0 })).toEqual({ goal_sha256: sha, genome_lines: 0, genome_lines_found: 0 });
+  expect(parseFireCheck({ goal_sha256: sha, genome_lines: 2, genome_lines_found: 3 })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: sha, genome_lines: -1, genome_lines_found: 0 })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: sha, genome_lines: 1, genome_lines_found: -1 })).toBeNull();
+  expect(parseFireCheck({ goal_sha256: sha, genome_lines: 1.5, genome_lines_found: 0 })).toBeNull();
+});
+
+it('fireCheckVoid: baseline/undefined genome or non-settling status → null; no evidence → reason; found<want → reason', () => {
+  ensureBaseline(db); mutant('g1', ['A']);
+  const sha = 'a'.repeat(64);
+  expect(fireCheckVoid(db, undefined, 'success', null)).toBeNull();
+  expect(fireCheckVoid(db, BASELINE_GENOME, 'success', null)).toBeNull();
+  expect(fireCheckVoid(db, 'g1', 'pending', null)).toBeNull();
+  expect(fireCheckVoid(db, 'g1', 'success', null)).toBe('fire_check: no evidence that the genome lines reached the maker');
+  expect(fireCheckVoid(db, 'g1', 'failure', null)).toBe('fire_check: no evidence that the genome lines reached the maker');
+  expect(fireCheckVoid(db, 'g1', 'success', { goal_sha256: sha, genome_lines: 1, genome_lines_found: 1 })).toBeNull();
+  expect(fireCheckVoid(db, 'g1', 'success', { goal_sha256: sha, genome_lines: 0, genome_lines_found: 0 })).toBe('fire_check: 0 of 1 genome lines in the maker prompt');
+  // missing genome → want = max(1, 0) = 1
+  expect(fireCheckVoid(db, 'ghost', 'success', { goal_sha256: sha, genome_lines: 0, genome_lines_found: 0 })).toBe('fire_check: 0 of 1 genome lines in the maker prompt');
+});
+
+it('genomeDelivery: counts trimmed lines present in the assignment; baseline always delivered', () => {
+  ensureBaseline(db);
+  const baseline = genome(db, BASELINE_GENOME)!;
+  expect(genomeDelivery(db, baseline, 'any text')).toMatchObject({ delivered: true, reason: null, genome_lines: 0, genome_lines_found: 0 });
+  mutant('g2', ['A', 'B']);
+  const g2 = genome(db, 'g2')!;
+  expect(genomeDelivery(db, g2, 'A then B')).toMatchObject({ delivered: true, reason: null, genome_lines: 2, genome_lines_found: 2 });
+  expect(genomeDelivery(db, g2, 'no match')).toMatchObject({ delivered: false, reason: 'fire_check: 0 of 2 genome lines in the maker prompt', genome_lines_found: 0 });
+  mutant('g3', ['  A  ']);
+  const g3 = genome(db, 'g3')!;
+  expect(genomeDelivery(db, g3, 'A').genome_lines_found).toBe(1);
+  expect(genomeDelivery(db, g3, 'no match').genome_lines_found).toBe(0);
+});
+
+it('TRIAL_HEADROOM_PRECHECK: the parent\'s whole holdout comes before any mutant attempt', () => {
+  vi.stubEnv('TRIAL_HEADROOM_PRECHECK', 'true');
+  ensureBaseline(db); mutant('g1', ['A']);
+  const attempt = (genome: string, commit: string, reason = 'tests green, source only') => db.prepare(`INSERT INTO loop_runs (id, loop_name, mode, status, findings_json, plan_json, gates_json, next_actions_json, metadata, created_at, updated_at)
+    VALUES (?, 'evolution-gym', 'closed', 'completed', '[]', '{}', '[]', '[]', ?, datetime('now'), datetime('now'))`).run(`${genome}-${commit}-${reason.length}`, JSON.stringify({ gym: { commit, species: 'atomic@llama-router', genome }, gym_result: { status: 'success', reason } }));
+  expect(nextTrialAttempt(db, 'atomic@llama-router', ['c00', 'c02'])).toEqual({ genomeId: BASELINE_GENOME, commit: 'c00' });
+  attempt(BASELINE_GENOME, 'c00');
+  // parent c02 before any mutant attempt (precheck): without precheck the mutant c00 would come next
+  expect(nextTrialAttempt(db, 'atomic@llama-router', ['c00', 'c02'])).toEqual({ genomeId: BASELINE_GENOME, commit: 'c02' });
+});
+
+it('nextTrialAttempt: canServe false skips a task for both parent and mutant (paired order holds)', () => {
+  ensureBaseline(db); mutant('g1', ['A']);
+  // c00 unservable → c02 served for the parent first
+  expect(nextTrialAttempt(db, 'atomic@llama-router', ['c00', 'c02'], (c) => c !== 'c00')).toEqual({ genomeId: BASELINE_GENOME, commit: 'c02' });
+});
+
+it('INFRA_GIVE_UP is 3', () => { expect(INFRA_GIVE_UP).toBe(3); });
