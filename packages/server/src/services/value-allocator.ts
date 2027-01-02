@@ -181,7 +181,7 @@ const EXPERIMENT_ARMS: Array<{ id: string; flag: boolean; match: (consumer: stri
 ];
 const flagOn = (v: string | undefined): boolean => !!v && !['off', 'false', '0'].includes(v.trim().toLowerCase());
 export function experimentOf(consumer: string, now: number, env: NodeJS.ProcessEnv): { id: string; stop_by: string | null } | null {
-  let defs: ReturnType<typeof experimentDefs> = [];
+  let defs: ReturnType<typeof experimentDefs>;
   try { defs = experimentDefs(); } catch { return null; }
   for (const arm of EXPERIMENT_ARMS) {
     if (!arm.match(consumer)) continue;
