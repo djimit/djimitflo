@@ -5,6 +5,7 @@ import { runMigrations } from '../database/migrate';
 import { buildEvolutionEvidence, cachedEvolutionEvidence } from '../services/evolution-evidence';
 import { ExperienceRetrievalService } from '../services/experience-retrieval-service';
 import { SkillEvolutionEngine } from '../services/skill-evolution-engine';
+import { embeddingFailure, observeExperience } from '../services/learning-history';
 
 let db: Database.Database;
 let service: ExperienceRetrievalService;
@@ -120,4 +121,137 @@ it('tracks failed paired evaluations only for the originating task, actor and sk
   expect(report()).toMatchObject({ paired_records: 0 });
   db.exec("UPDATE skill_outcomes SET agent_id='a',skill_content_hash='other'");
   expect(report()).toMatchObject({ paired_records: 0 });
+});
+
+const observeOne = (metadata: Record<string, unknown>, runMeta = '{}', lessons: string[] = []) => {
+  observeExperience(db, { id: 'r', status: 'failed', metadata: runMeta },
+    [{ id: 'm', metadata: JSON.stringify(metadata), status: 'completed' }], 'failure', lessons);
+  const row = db.prepare('SELECT attempts FROM learning_history ORDER BY seq DESC LIMIT 1').get() as { attempts: string };
+  return JSON.parse(row.attempts)[0] as Record<string, unknown>;
+};
+
+it('tracks embedding failure counts by reason and only in shadow mode', () => {
+  embeddingFailure(db, 'timeout');
+  embeddingFailure(db, 'timeout');
+  embeddingFailure(db, 'http_404');
+  expect(report().embedding_errors).toEqual({ timeout: 2, http_404: 1 });
+});
+
+it('does not track embedding failures when shadow is off', () => {
+  vi.stubEnv('LEARNING_HISTORY_MODE', 'off');
+  embeddingFailure(db, 'timeout');
+  vi.stubEnv('LEARNING_HISTORY_MODE', 'shadow');
+  expect(report().embedding_errors).toEqual({});
+});
+
+it('does not observe experience when shadow is off', () => {
+  vi.stubEnv('LEARNING_HISTORY_MODE', 'off');
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{}' }, [], 'failure', []);
+  vi.stubEnv('LEARNING_HISTORY_MODE', 'shadow');
+  expect(db.prepare("SELECT name FROM sqlite_master WHERE name='learning_history'").get()).toBeUndefined();
+});
+
+it('classifies demonstration runs by proof_run_id in run metadata', () => {
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{"proof_run_id":"p1"}' }, [], 'failure', []);
+  expect(report()).toMatchObject({ demos: 1, failures: 0 });
+});
+
+it('classifies demonstration runs by generated_by in run metadata', () => {
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{"generated_by":"proof-run-service"}' },
+    [{ id: 'm', metadata: '{}', status: 'completed' }], 'failure', []);
+  expect(report()).toMatchObject({ demos: 1, failures: 0 });
+});
+
+it('rejects more than 128 makers and records the write error', () => {
+  const makers = Array.from({ length: 129 }, (_, i) => ({ id: `m${i}`, metadata: '{}', status: 'completed' }));
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{}' }, makers, 'failure', []);
+  expect(report()).toMatchObject({ versions: 0, writeErrors: 1 });
+});
+
+it('accepts exactly 128 makers', () => {
+  const makers = Array.from({ length: 128 }, (_, i) => ({ id: `m${i}`, metadata: '{}', status: 'completed' }));
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{}' }, makers, 'failure', []);
+  expect(report()).toMatchObject({ versions: 1, writeErrors: 0 });
+});
+
+it('rejects makers without a lease id', () => {
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{}' },
+    [{ id: undefined, metadata: '{}', status: 'completed' }], 'failure', []);
+  expect(report()).toMatchObject({ versions: 0, writeErrors: 1 });
+});
+
+it('sorts maker attempts by lease id', () => {
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{}' }, [
+    { id: 'c', metadata: '{}', status: 'completed' },
+    { id: 'a', metadata: '{}', status: 'completed' },
+    { id: 'b', metadata: '{}', status: 'completed' },
+  ], 'failure', []);
+  const row = db.prepare('SELECT attempts FROM learning_history ORDER BY seq DESC LIMIT 1').get() as { attempts: string };
+  expect(JSON.parse(row.attempts).map((a: { lease: string }) => a.lease)).toEqual(['a', 'b', 'c']);
+});
+
+it('counts only non-blank lessons', () => {
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{}' },
+    [{ id: 'm', metadata: '{}', status: 'completed' }], 'failure', ['real', '', '  ', 'lesson2']);
+  const row = db.prepare('SELECT lesson_count FROM learning_history ORDER BY seq DESC LIMIT 1').get() as { lesson_count: number };
+  expect(row.lesson_count).toBe(2);
+});
+
+it('parses a valid skill route into the attempt', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const attempt = observeOne({ skill_route: { capability_id: 'cap', version: 'v1', artifact_digest: digest } });
+  expect(attempt.skill).toEqual({ capability: 'cap', version: 'v1', digest });
+});
+
+it('rejects a skill route with an unanchored digest', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  expect(observeOne({ skill_route: { capability_id: 'cap', version: 'v1', artifact_digest: 'x' + digest } }).skill).toBeNull();
+  expect(observeOne({ skill_route: { capability_id: 'cap', version: 'v1', artifact_digest: digest + 'x' } }).skill).toBeNull();
+});
+
+it('rejects a skill route with empty or whitespace-only version or capability', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  expect(observeOne({ skill_route: { capability_id: 'cap', version: '', artifact_digest: digest } }).skill).toBeNull();
+  expect(observeOne({ skill_route: { capability_id: '  ', version: 'v1', artifact_digest: digest } }).skill).toBeNull();
+});
+
+it('rejects a skill route with non-string version or capability', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  expect(observeOne({ skill_route: { capability_id: 'cap', version: 42, artifact_digest: digest } }).skill).toBeNull();
+  expect(observeOne({ skill_route: { capability_id: null, version: 'v1', artifact_digest: digest } }).skill).toBeNull();
+});
+
+it('rejects a skill route with over-length version or capability', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const long = 'x'.repeat(161);
+  expect(observeOne({ skill_route: { capability_id: 'cap', version: long, artifact_digest: digest } }).skill).toBeNull();
+  expect(observeOne({ skill_route: { capability_id: long, version: 'v1', artifact_digest: digest } }).skill).toBeNull();
+});
+
+it('requires both version and capability to be valid', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  expect(observeOne({ skill_route: { capability_id: 'cap', version: undefined, artifact_digest: digest } }).skill).toBeNull();
+  expect(observeOne({ skill_route: { capability_id: undefined, version: 'v1', artifact_digest: digest } }).skill).toBeNull();
+});
+
+it('parses a valid execution task id into the attempt', () => {
+  expect(observeOne({ execution_task_id: 'task-1' }).task).toBe('task-1');
+});
+
+it('rejects a non-string or over-length execution task id', () => {
+  expect(observeOne({ execution_task_id: 42 }).task).toBeNull();
+  expect(observeOne({ execution_task_id: 'x'.repeat(161) }).task).toBeNull();
+});
+
+it('records positive integer token counts and rejects the rest', () => {
+  expect(observeOne({ runtime_usage: { total_tokens: 100 } }).tokens).toBe(100);
+  expect(observeOne({ runtime_usage: { total_tokens: 0 } }).tokens).toBeNull();
+  expect(observeOne({ runtime_usage: { total_tokens: -5 } }).tokens).toBeNull();
+  expect(observeOne({ runtime_usage: { total_tokens: 1.5 } }).tokens).toBeNull();
+});
+
+it('returns UNAVAILABLE when the report query fails', () => {
+  observeExperience(db, { id: 'r', status: 'failed', metadata: '{}' }, [], 'failure', []);
+  db.exec('DROP TABLE learning_history');
+  expect(report()).toMatchObject({ state: 'UNAVAILABLE' });
 });
