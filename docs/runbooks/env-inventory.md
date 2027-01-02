@@ -6,9 +6,9 @@ Every environment variable read in `packages/server/src` (tests excluded), from 
 Registry = listed in `EVOLUTION_FLAGS` (`packages/server/src/services/evolution-evidence.ts`). Runbook = has a row in a flag table of `docs/runbooks/self-improvement-loop-operations.md`.
 A variable in neither is not wrong, but nothing else in the repository tells an operator that it exists.
 
-- Read by the server: 697
-- In the registry: 208
-- In the runbook: 258
+- Read by the server: 698
+- In the registry: 209
+- In the runbook: 259
 - In neither: 437
 
 | Variable | Registry | Runbook | Read in |
@@ -310,6 +310,7 @@ A variable in neither is not wrong, but nothing else in the repository tells an 
 | `FRONTIER_EXPERT_SOURCE_UNITS_ENABLED` | no | yes | `services/expert-source-units-service.ts`, `services/stall-watch.ts` |
 | `FRONTIER_TECHNIQUE_CARDS_ENABLED` | no | yes | `services/technique-card-service.ts` |
 | `FRONTIER_UNITS_REQUIRE_RELEVANCE` | yes | yes | `services/expert-source-units-service.ts`, `services/value-allocator.ts` |
+| `GAP_SKIP_REASON_MODE` | yes | yes | `services/test-gap-source-service.ts` |
 | `GEMINI_API_KEY` | no | no | `services/social-runtime-providers.ts` |
 | `GEMINI_BASE_URL` | no | no | `services/social-runtime-providers.ts` |
 | `GEMINI_BIN_PATH` | no | no | `execution/executors/gemini-executor.ts`, `services/runtime-command-service.ts` +1 |
