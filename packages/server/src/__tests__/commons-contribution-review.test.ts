@@ -174,6 +174,25 @@ it('counts unsupported IDs without exposing an inspection link', () => {
   expect(review().gaps).toEqual([{reason:'no_question',total:1,ids:[]}]);
 });
 
+it('serves the cached review when rechecked at the same instant', () => {
+  const first = review();
+  db.exec('DROP TABLE memory_candidates');
+  expect(contributionReview(db, now)?.counts).toEqual(first.counts);
+});
+
+it('refreshes the cache when the UTC day changes even within the minute', () => {
+  const midnight = Date.parse('2026-12-23T00:00:00Z');
+  contributionReview(db, midnight - 30_000);
+  db.exec('DROP TABLE memory_candidates');
+  expect(contributionReview(db, midnight + 10_000)?.counts).toBeNull();
+});
+
+it('recomputes when rechecked at an earlier instant on the same day', () => {
+  review();
+  db.exec('DROP TABLE memory_candidates');
+  expect(contributionReview(db, now - 1_000)?.counts).toBeNull();
+});
+
 it('separates responder links from verified status and withholds ambiguous credit', () => {
   chain('created');
   proposal('p',[],'verified');
