@@ -148,7 +148,7 @@ function parseFrontmatter(content: string): Record<string, unknown> | null {
     const key = line.slice(0, idx).trim();
     const val = line.slice(idx + 1).trim();
     if (val.startsWith('[')) {
-      result[key] = val.replace(/[\[\]]/g, '').split(',').map((s) => s.trim());
+      result[key] = val.replace(/[[\]]/g, '').split(',').map((s) => s.trim());
     } else if (val.startsWith('{')) {
       try { result[key] = JSON.parse(val); } catch { result[key] = val; }
     } else {

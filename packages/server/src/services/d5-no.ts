@@ -56,7 +56,7 @@ interface Row { id: string; status: string; created_at: string; source: string |
 const PATH_RE = /(?:[\w@.-]+\/)+[\w.-]+\.(?:ts|tsx|js|mjs|cjs|json|md|py|sh|ya?ml|sql)\b/; // same path shape as namedPathsExist
 
 export function d5NoEvidence(db: Database, now = Date.now()) {
-  let rows: Row[] = [];
+  let rows: Row[];
   try {
     rows = db.prepare(`SELECT s.id, s.status, s.created_at, s.source, s.evidence_refs_json AS refs, s.description, j.decision,
         (SELECT substr(d.reason, 12, instr(d.reason || ' ', ' ') - 12) FROM judgments d WHERE d.judgment = 'proposal_near_duplicate'

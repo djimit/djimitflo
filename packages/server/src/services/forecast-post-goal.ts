@@ -24,7 +24,7 @@ export function postGoalForecastScores(db: Database, now = Date.now(), sinceDays
   } catch { /* no table yet: nothing scored */ }
   const pairs = new Map<string, Array<[number, number]>>(); const seen = new Set<string>(); let late = 0;
   for (const r of rows) {
-    let answers: Record<string, unknown> = {}; try { answers = JSON.parse(r.answers || '{}'); } catch { continue; }
+    let answers: Record<string, unknown>; try { answers = JSON.parse(r.answers || '{}'); } catch { continue; }
     const p = forecastOf(r.judgment, answers as never); if (p === null) continue;
     if (r.at >= r.resolved_at) { late++; continue; } // written after the outcome: not a forecast
     const key = `${r.judgment}|${r.sid}`; if (seen.has(key)) continue; seen.add(key);

@@ -163,7 +163,7 @@ export function startOllamaProbe(db: Database, intervalMs = PROBE_INTERVAL_MS, e
 
 /** Evidence (under `inference.failover`): mode, the persisted state, transitions in the window (null = audit table missing). */
 export function autoFailoverEvidence(db: Database, since: string, env: NodeJS.ProcessEnv = process.env) {
-  let transitions: Array<{ action: string; n: number }> | null = null;
+  let transitions: Array<{ action: string; n: number }> | null;
   try {
     transitions = db.prepare(`SELECT action, COUNT(*) AS n FROM audit_events WHERE action IN ('inference_ollama_limited', 'inference_ollama_recovered')
       AND timestamp >= ? GROUP BY action`).all(since) as Array<{ action: string; n: number }>;

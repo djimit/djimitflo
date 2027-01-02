@@ -40,13 +40,13 @@ export function ollamaUsage7d(db: Database, now = Date.now()) {
   const since = new Date(now - WEEK_MS).toISOString();
   type Ledger = { tokens: number; calls: number; calls_without_tokens: number };
   type Leases = { tokens: number; leases: number; leases_without_tokens: number };
-  let ledger: Ledger | null = null;
+  let ledger: Ledger | null;
   try {
     ledger = db.prepare(`SELECT COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0) AS tokens, COUNT(*) AS calls,
         COALESCE(SUM(tokens_in IS NULL AND tokens_out IS NULL), 0) AS calls_without_tokens
       FROM llm_model_calls WHERE created_at >= ? AND (provider = 'ollama' OR provider LIKE 'ollama:%')`).get(since) as Ledger;
   } catch { ledger = null; }
-  let leases: Leases | null = null;
+  let leases: Leases | null;
   try {
     leases = db.prepare(`SELECT COALESCE(SUM(json_extract(metadata, '$.token_accounting.total_tokens')), 0) AS tokens, COUNT(*) AS leases,
         COALESCE(SUM(json_extract(metadata, '$.token_accounting.total_tokens') IS NULL), 0) AS leases_without_tokens

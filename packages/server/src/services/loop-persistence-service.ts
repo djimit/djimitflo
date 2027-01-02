@@ -68,7 +68,7 @@ export class LoopPersistenceService {
       return safeGit(repositoryPath, args);
     } catch (error) {
       const stderr = (error as { stderr?: Buffer | string }).stderr?.toString() || '';
-      throw new Error(stderr.trim() || `git ${args.join(' ')} failed`);
+      throw new Error(stderr.trim() || `git ${args.join(' ')} failed`, { cause: error });
     }
   }
 

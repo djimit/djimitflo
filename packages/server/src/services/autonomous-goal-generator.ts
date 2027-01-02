@@ -15,7 +15,7 @@ export class AutonomousGoalGenerator {
   }
 
   generateFromSelfImprovements(): number {
-    let improvements: Array<{ id: string; title: string; description: string; type: string; priority: number; source: string }> = [];
+    let improvements: Array<{ id: string; title: string; description: string; type: string; priority: number; source: string }>;
     try {
       improvements = this.db.prepare(
         "SELECT * FROM self_improvements WHERE status = 'scheduled' ORDER BY priority DESC LIMIT 5"
@@ -98,7 +98,7 @@ export class AutonomousGoalGenerator {
    * unresolved finding no longer creates a fresh duplicate every cycle.
    */
   generateFromSecurityFindings(): number {
-    let scans: Array<{ id: string; findings_json: string }> = [];
+    let scans: Array<{ id: string; findings_json: string }>;
     try {
       scans = this.db.prepare(
         "SELECT * FROM security_scans WHERE created_at > datetime('now', '-1 day') ORDER BY id DESC LIMIT 1"

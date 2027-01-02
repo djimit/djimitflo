@@ -100,7 +100,7 @@ export function fallbackRefusal(db: Database, env: NodeJS.ProcessEnv = process.e
 /** Evidence: fallback leases per role over the window, limit hits and auth refusals (null when the table is missing). */
 export function outageFallbackEvidence(db: Database, since: string, env: NodeJS.ProcessEnv = process.env) {
   type Row = { role: string; n: number; limit_hits: number; auth_missing: number };
-  let rows: Row[] | null = null;
+  let rows: Row[] | null;
   try {
     rows = db.prepare(`SELECT role, COUNT(*) AS n,
         COALESCE(SUM(json_extract(metadata, '$.subscription_limit_hit_at') IS NOT NULL), 0) AS limit_hits,

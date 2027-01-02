@@ -66,7 +66,7 @@ async function proposalVector(text: string, fetchFn: typeof fetch) {
   if (!skip) gone.set(fetchFn, { key, until: Date.now() + 3600_000 });
   const started = Date.now();
   let vector: Float32Array | null = null;
-  let status = 'unavailable';
+  let status: string;
   try {
     const res = await fetchFn(`${base.replace(/\/$/, '')}/api/embed`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),

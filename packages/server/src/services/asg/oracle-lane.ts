@@ -67,7 +67,7 @@ export function asgBeforeMaker(
   if (!lane) return null;
   let g: GroundingRow | undefined;
   try { g = db.prepare('SELECT s.title, s.description, s.grounding_json FROM goals x JOIN self_improvements s ON s.id = x.improvement_id WHERE x.id = ?').get(run.goal_id) as GroundingRow | undefined; } catch { g = undefined; }
-  let grounding: { target?: string; artifactPath?: string; acceptanceTest?: string } = {};
+  let grounding: { target?: string; artifactPath?: string; acceptanceTest?: string };
   try { grounding = JSON.parse(g?.grounding_json || '{}'); } catch { grounding = {}; }
   const test = typeof grounding.artifactPath === 'string' ? grounding.artifactPath : null;
   const source = lane.lane === 'test-gap' ? (typeof grounding.target === 'string' ? grounding.target : null)
@@ -83,8 +83,7 @@ export function asgBeforeMaker(
   const decision = decideRoute(spec, extractFeatures(spec, ws), defaultRegistry(), { executableStates: ['eligible', 'active'], remainingBudget: Number.MAX_SAFE_INTEGER });
   const targets: Record<string, string | null> = {};
   for (const p of [source, test]) if (p && safeWorkspacePath(p)) targets[p] = digestOf(ws.read(p));
-  let head: string | null = null;
-  try { head = git(lease.worktree_path, ['rev-parse', 'HEAD']).trim() || null; } catch { head = null; }
+  const head = (() => { try { return git(lease.worktree_path, ['rev-parse', 'HEAD']).trim() || null; } catch { return null; } })();
   return { mode: eff.mode, requested: eff.requested, blocked_by: eff.blocked_by, attempt_id: `${lease.id}:asg`, lane: lane.lane, spec, decision, route_executed: 'MICRO', base: { head, targets } };
 }
 

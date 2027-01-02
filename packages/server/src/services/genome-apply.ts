@@ -219,7 +219,7 @@ export function recentGenomeRetirements(db: Database, sinceIso: string): Array<{
 export function genomeApplyEvidence(db: Database, env: NodeJS.ProcessEnv = process.env) {
   const stats = genomeApplyStats(db, env);
   const statusOf = (id: string) => { try { return (db.prepare('SELECT status FROM maker_genomes WHERE id = ?').get(id) as { status: string } | undefined)?.status ?? null; } catch { return null; } };
-  let leases: Record<string, number> | null = null;
+  let leases: Record<string, number> | null;
   try {
     leases = Object.fromEntries((db.prepare(`SELECT CASE WHEN json_extract(metadata, '$.genome_apply.arm') = 'holdout' THEN 'holdout'
         WHEN json_extract(metadata, '$.genome_apply.delivered') = 1 THEN 'delivered' ELSE 'undelivered' END AS k, COUNT(*) AS n

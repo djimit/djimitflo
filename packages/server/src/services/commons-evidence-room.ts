@@ -143,7 +143,7 @@ export function sweepEvidenceRoom(db: Database, now = Date.now(), env: NodeJS.Pr
       const set = kinds.get(m.t) ?? new Set<string>(); if (m.k) set.add(m.k); kinds.set(m.t, set);
     }
   } catch { /* agent_messages absent: no threads yet */ }
-  let rows: OutcomeRow[] = [];
+  let rows: OutcomeRow[];
   try {
     // verified = the maker outcome succeeded; regression = it failed with outcome_class regressed (infra / no change are not
     // regressions). Terminal runs only (completed / blocked): the draft PR step has run by then.

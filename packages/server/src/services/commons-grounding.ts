@@ -41,7 +41,7 @@ type SearchMode = 'best-effort' | 'strict' | { incomplete: boolean };
 export function candidateFiles(text: string, root: string, max = 5, mode: SearchMode = 'best-effort'): string[] {
   const hits = new Map<string, number>();
   for (const kw of keywords(text)) {
-    let out = '';
+    let out: string;
     try {
       // Keep private replay terms out of process arguments.
       const pattern = mode === 'strict' ? ['-f', '-'] : ['-e', kw];
@@ -49,7 +49,7 @@ export function candidateFiles(text: string, root: string, max = 5, mode: Search
         { encoding: 'utf8', input: mode === 'strict' ? kw + '\n' : undefined, stdio: ['pipe', 'pipe', 'ignore'], timeout: 5_000 });
     } catch (error) {
       if ((error as { status?: number }).status !== 1) {
-        if (mode === 'strict') throw new Error('incomplete code search');
+        if (mode === 'strict') throw new Error('incomplete code search', { cause: error });
         if (typeof mode === 'object') mode.incomplete = true;
       }
       continue;
@@ -108,11 +108,11 @@ const SIGNAL_SOURCE_FILES: Record<string, string> = {
   commons: 'packages/server/src/services/agent-connection-state.ts',
 };
 export function signalSeedFile(db: Database, evidenceRefsJson: string | null | undefined, root: string, probe?: { incomplete: boolean }): string | null {
-  let refs: unknown = [];
+  let refs: unknown;
   try { refs = JSON.parse(evidenceRefsJson || '[]'); } catch { if (probe) probe.incomplete = true; return null; }
   const signature = (Array.isArray(refs) ? refs : []).map((r) => /^signal:([0-9a-f]{8,64})$/.exec(String(r))?.[1]).find(Boolean);
   if (!signature) return null;
-  let source: string | null = null;
+  let source: string | null;
   try {
     source = (db.prepare("SELECT json_extract(answers_json, '$.source') AS source FROM judgments WHERE judgment = 'commons_signal' AND subject_id = ? AND mode = 'on' ORDER BY created_at DESC LIMIT 1")
       .get(signature) as { source: string | null } | undefined)?.source ?? null;

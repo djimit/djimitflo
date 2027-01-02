@@ -47,7 +47,7 @@ export function mutate(source: string, count: number, random: () => number): str
 
 /** Tier from the species' last 20 mutant outcomes: above 70 % success harder, below 30 % easier (1–3). */
 export function mutantTier(db: Database, speciesKey: string): number {
-  let rows: Array<{ ok: number; tier: number }> = [];
+  let rows: Array<{ ok: number; tier: number }>;
   try {
     rows = db.prepare(`SELECT json_extract(metadata, '$.gym_result.status') = 'success' AS ok, COALESCE(json_extract(metadata, '$.gym.tier'), 1) AS tier
       FROM loop_runs WHERE loop_name = 'evolution-gym' AND json_extract(metadata, '$.gym.species') = ? AND json_extract(metadata, '$.gym.commit') LIKE 'mut:%'
@@ -61,10 +61,10 @@ export function mutantTier(db: Database, speciesKey: string): number {
 
 /** A fresh mutant-repair task for the species, or null when the checkout has no testable service left to mutate. */
 export function mutantTask(db: Database, repo: string, speciesKey: string, tried: Set<string | null>, fixedTier?: number): MutantTask | null {
-  let base = '';
+  let base: string;
   try { base = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5_000 }).trim(); } catch { return null; }
   const servicesDir = path.join(repo, 'packages/server/src/services');
-  let files: string[] = [];
+  let files: string[];
   try { files = fs.readdirSync(servicesDir).filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts')).sort(); } catch { return null; }
   const candidates = files.map((f) => ({ source: `packages/server/src/services/${f}`, test: `packages/server/src/__tests__/${f.replace(/\.ts$/, '.test.ts')}` }))
     .filter((c) => fs.existsSync(path.join(repo, c.test)));
