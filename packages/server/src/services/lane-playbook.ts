@@ -45,7 +45,7 @@ function avoidLine(card: Record<string, any>): string | null {
  */
 export function playbookFor(db: Database, lane: string): Playbook | null {
   type Row = { run_id: string; kind: 'skill' | 'anti_pattern'; card_json: string };
-  let rows: Row[] = [];
+  let rows: Row[];
   try {
     rows = db.prepare(`SELECT run_id, kind, card_json FROM skill_cards WHERE lane = ? AND status IN ('survived', 'candidate')
       ORDER BY CASE kind WHEN 'skill' THEN 0 ELSE 1 END, CASE status WHEN 'survived' THEN 0 ELSE 1 END, created_at DESC, run_id`).all(lane) as Row[];

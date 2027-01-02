@@ -60,7 +60,7 @@ export const requestedHoldoutEpoch = (env: NodeJS.ProcessEnv = process.env): num
 const warned = new Set<string>();
 export function holdoutEpoch(db: Database, table: 'gym_holdout' | 'gym_mutant_holdout' | 'gym_write_test_holdout', env: NodeJS.ProcessEnv = process.env): number {
   const want = requestedHoldoutEpoch(env);
-  let epochs: number[] = [];
+  let epochs: number[];
   try { epochs = (db.prepare(`SELECT DISTINCT epoch FROM ${table}`).all() as Array<{ epoch: number }>).map((r) => r.epoch); } catch { return want; }
   if (!epochs.length || epochs.includes(want) || !db.prepare("SELECT 1 FROM maker_genomes WHERE status = 'trial' LIMIT 1").get()) return want;
   const current = Math.max(...epochs);
@@ -124,7 +124,7 @@ export function mutantDecidingTiers(db: Database, env: NodeJS.ProcessEnv = proce
   const configured = mutantHoldoutTiers(env);
   const epoch = holdoutEpoch(db, 'gym_mutant_holdout', env);
   if (!manifestFrozen(db, epoch)) return configured;
-  let frozen: number[] = [];
+  let frozen: number[];
   try {
     frozen = [...new Set((db.prepare(`SELECT task_json FROM gym_mutant_holdout WHERE epoch = ? AND ${DECIDING}`).all(epoch) as Array<{ task_json: string }>)
       .map((r) => { try { return Number((JSON.parse(r.task_json) as MutantTask).tier); } catch { return NaN; } }))].filter(Number.isInteger).sort((a, b) => a - b);

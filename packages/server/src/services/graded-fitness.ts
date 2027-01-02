@@ -120,7 +120,7 @@ export function recordMakerGraded(db: Database, runId: string, leaseId: string, 
   let lease: { status: string; worktree_path: string | null; metadata: string } | undefined;
   try { lease = db.prepare("SELECT status, worktree_path, metadata FROM worker_leases WHERE id = ? AND role = 'maker'").get(leaseId) as typeof lease; } catch { return; }
   if (!lease || lease.status !== 'completed' || !lease.worktree_path) return; // only a maker that passed its checks
-  let meta: Record<string, unknown> = {};
+  let meta: Record<string, unknown>;
   try { meta = JSON.parse(lease.metadata || '{}'); } catch { return; }
   if (meta.graded) return;
   const proposal = db.prepare(`SELECT s.evidence_refs_json AS evidence, json_extract(s.grounding_json, '$.artifactPath') AS artifact, json_extract(s.grounding_json, '$.target') AS target
@@ -159,7 +159,7 @@ export function gradedEvidence(db: Database, since: string, env: NodeJS.ProcessE
   try { rows = db.prepare(`SELECT domain, evidence_refs_json AS refs FROM skill_outcomes WHERE created_at >= ? AND evidence_refs_json LIKE '%"graded:%' LIMIT 20000`).all(since) as typeof rows; } catch { /* no table */ }
   const pools: Record<string, number[]> = { gym_write_test: [], gym_repair: [], prod_test_gap: [], prod_exports: [], prod_mutation: [] };
   for (const r of rows) {
-    let refs: string[] = [];
+    let refs: string[];
     try { refs = JSON.parse(r.refs); } catch { continue; }
     const g = Array.isArray(refs) ? parseGraded(refs.map(String)) : null;
     if (!g) continue;

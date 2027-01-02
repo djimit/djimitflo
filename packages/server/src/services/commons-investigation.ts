@@ -131,7 +131,7 @@ function anchorFor(db: Database, topicRef: string, root: string): Anchor {
   let p: { id: string; title: string; description: string; grounding_json: string | null; refs: string | null } | undefined;
   try { p = db.prepare('SELECT id, title, description, grounding_json, evidence_refs_json AS refs FROM self_improvements WHERE id = ?').get(id) as typeof p; } catch { p = undefined; }
   if (!p) return none(`proposal ${id} not found`);
-  let runId: string | null = null;
+  let runId: string | null;
   try {
     runId = (db.prepare(`SELECT r.id FROM loop_runs r JOIN goals g ON g.id = r.goal_id WHERE g.improvement_id = ? OR json_extract(g.metadata, '$.improvement_id') = ?
       ORDER BY r.updated_at DESC, r.rowid DESC LIMIT 1`).get(id, id) as { id: string } | undefined)?.id ?? null;
@@ -311,7 +311,7 @@ export interface InvestigationReply { evidence_status: 'artefact' | 'unverified'
  */
 export function classifyInvestigationReply(db: Database, threadId: string, raw: unknown, env: NodeJS.ProcessEnv = process.env): InvestigationReply | null {
   if (investigationMode(env) === 'off' || !isInvestigationThread(db, threadId)) return null;
-  let allowed: string[] = [];
+  let allowed: string[];
   try {
     allowed = (db.prepare("SELECT DISTINCT e.value AS ref FROM agent_messages m, json_each(m.payload_json, '$.evidence') e WHERE json_extract(m.payload_json, '$.thread_id') = ? AND json_extract(m.payload_json, '$.action') = 'social.question'")
       .all(threadId) as Array<{ ref: string }>).map((r) => r.ref);
@@ -385,7 +385,7 @@ function milestones(db: Database, improvementId: string, now: number): Milestone
     const runs = db.prepare(`SELECT id, status, gates_json, metadata, created_at FROM loop_runs WHERE goal_id = ? AND status IN (${TERMINAL_RUN.map(() => '?').join(',')}) ORDER BY created_at, rowid`)
       .all(g.id, ...TERMINAL_RUN) as Array<{ id: string; status: string; gates_json: string | null; metadata: string | null; created_at: string }>;
     for (const r of runs) {
-      let gates: unknown = [];
+      let gates: unknown;
       try { gates = JSON.parse(r.gates_json || '[]'); } catch { gates = []; }
       const failed = (Array.isArray(gates) ? gates : []).map(json).filter((x) => x.status === 'fail');
       const lease = json((db.prepare("SELECT metadata FROM worker_leases WHERE loop_run_id = ? AND role = 'maker' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(r.id) as { metadata: string } | undefined)?.metadata);
@@ -427,7 +427,7 @@ export function sweepInvestigationOutcomes(db: Database, now = Date.now(), env: 
   for (const origin of originated(db, new Date(now - OUTCOME_WINDOW_DAYS * 86_400_000).toISOString())) {
     const chain = lineage(db, origin.improvement_id);
     for (const improvementId of chain) {
-      let list: Milestone[] = [];
+      let list: Milestone[];
       try { list = milestones(db, improvementId, now); } catch { list = []; }
       for (const m of list) {
         const outcome = redactDeep({ kind: m.kind, improvement_id: m.improvementId, origin_improvement_id: origin.improvement_id, lineage: chain.slice(0, chain.indexOf(improvementId) + 1),

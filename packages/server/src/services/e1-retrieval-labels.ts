@@ -63,7 +63,7 @@ export function loggedQueries(db: Database): LoggedQuery[] {
   }
   for (const p of all<{ id: string; topic: string; question: string; context_json: string; at: string | null }>(`SELECT p.id, p.topic, p.question, p.context_json, MIN(j.created_at) AS at
     FROM judgments j JOIN specialist_panels p ON p.id = j.subject_id WHERE j.judgment = 'kb_retrieval' AND j.subject_type = 'specialist_panel' GROUP BY p.id ORDER BY at, p.id`)) {
-    let context: unknown = {}; try { context = JSON.parse(p.context_json); } catch { /* raw text */ context = p.context_json; }
+    let context: unknown; try { context = JSON.parse(p.context_json); } catch { /* raw text */ context = p.context_json; }
     const query = `${p.topic}\n${JSON.stringify(context).slice(0, 2_000)}`.slice(0, MAX_QUERY);
     out.push({ kind: 'panel_kb', id: p.id, at: p.at, query, display: `${p.topic}\n\n${p.question}`.slice(0, MAX_QUERY) });
   }

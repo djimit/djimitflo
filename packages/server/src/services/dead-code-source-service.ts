@@ -213,7 +213,7 @@ export function discoverDeadCode(repoPath: string, db?: Database, now = new Date
 export function deadCodeCheckEnv(db: Database, goalId: string | null | undefined): Record<string, string> {
   if (!goalId) return {};
   const row = db.prepare('SELECT s.evidence_refs_json AS refs FROM goals g JOIN self_improvements s ON s.id = g.improvement_id WHERE g.id = ?').get(goalId) as { refs: string | null } | undefined;
-  let refs: string[] = [];
+  let refs: string[];
   try { refs = JSON.parse(row?.refs || '[]'); } catch { return {}; }
   const remove = refs.find((r) => r.startsWith('dead-code-remove:'))?.slice('dead-code-remove:'.length);
   if (!remove) return {};
