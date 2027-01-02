@@ -226,7 +226,7 @@ export async function checkContentSafety(db: Database, subject: { type: string; 
     }
     try { record('error', (error instanceof Error ? error.message : String(error)).slice(0, 120)); } catch { /* never break the caller */ }
     return null;
-  }
+  } finally { pause?.release(); }
 }
 
 /** The text a fleet discovery event is checked on (bus ingest and retryContentSafetyErrors: same text, same hash). */

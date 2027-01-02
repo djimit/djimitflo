@@ -49,6 +49,7 @@ export async function nvidiaVector(text: string, fetchFn: typeof fetch, inputTyp
     ledger(Boolean(vector), vector ? 'ok' : 'invalid_vector');
     return vector;
   } catch (e) { ledger(false, (e instanceof Error ? e.message : String(e)).slice(0, 80)); return null; }
+  finally { pause?.release(); }
 }
 
 // A retired NVIDIA endpoint must not silently change the vector space of KB readers/writers.

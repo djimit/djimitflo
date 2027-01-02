@@ -90,3 +90,50 @@ it('does not turn transient, auth or 404 embedding failures into a retired vecto
     expect(f).toHaveBeenCalledTimes(2);
   }
 });
+
+it.each(['on','shadow'])('bounds concurrent recovery probes only in active mode (%s)', async mode => {
+  vi.useFakeTimers(); vi.stubEnv('NVIDIA_BACKOFF_MODE', mode);
+  const gone = { ok: false, status: 410 };
+  let release!: () => void;
+  const delayed = new Promise(resolve => { release = () => resolve(gone); });
+  const f = vi.fn().mockResolvedValue(gone).mockResolvedValueOnce(gone).mockReturnValueOnce(delayed);
+  const query = () => nvidiaVector('example', f, 'query');
+  await query();
+  vi.advanceTimersByTime(600_001);
+  const pending = query();
+  await Promise.all(Array.from({ length: 20 }, query));
+  expect(f).toHaveBeenCalledTimes(mode === 'on' ? 2 : 22);
+  await nvidiaVector('example', f, 'passage');
+  expect(f).toHaveBeenCalledTimes(mode === 'on' ? 3 : 23);
+  release(); await pending;
+});
+
+it('releases a recovery probe after a transport failure', async () => {
+  vi.useFakeTimers(); vi.stubEnv('NVIDIA_BACKOFF_MODE','on');
+  const f = vi.fn().mockResolvedValueOnce({ok:false,status:410}).mockRejectedValue(new Error('offline'));
+  await nvidiaVector('x',f,'query');
+  vi.advanceTimersByTime(600_001);
+  expect(await nvidiaVector('x',f,'query')).toBeNull();
+  expect(await nvidiaVector('x',f,'query')).toBeNull();
+  expect(f).toHaveBeenCalledTimes(3);
+});
+
+it('reserves one safety recovery check and leaves acting requests independent', async () => {
+  const db = setup();
+  vi.useFakeTimers(); vi.stubEnv('NVIDIA_BACKOFF_MODE','on');
+  const missing = {ok:false,status:404};
+  let release!: () => void;
+  const delayed = new Promise(resolve => { release = () => resolve(missing); });
+  const f = vi.fn().mockResolvedValue(missing).mockResolvedValueOnce(missing).mockReturnValueOnce(delayed);
+  const check = (acting = false) => checkContentSafety(db,{type:'social_reply',id:'s'},'example',f,false,acting);
+  await check();
+  vi.advanceTimersByTime(600_001);
+  const probe = check();
+  expect(await check()).toBeNull();
+  expect(f).toHaveBeenCalledTimes(2);
+  await check(true);
+  expect(f).toHaveBeenCalledTimes(3);
+  release(); await probe;
+  expect(db.prepare('SELECT count(*) n FROM judgments WHERE decision != ?').get('error')).toEqual({n:0});
+  db.close();
+});
